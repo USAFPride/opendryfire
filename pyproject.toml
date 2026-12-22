@@ -25,7 +25,6 @@ dependencies = [
     # defensively and falls back to system_profiler, then to plain device
     # indices, so other platforms lose naming but keep working.
     "pyobjc-framework-avfoundation>=12.2.2; sys_platform == 'darwin'",
-    "reportlab>=5.0.0",
     "scipy>=1.18.0",
     "sounddevice>=0.5.6",
 ]
