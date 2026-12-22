@@ -91,6 +91,11 @@ to be false, but the bundled plan sets `F15` to `timed = true` and
 `start_par = 2.5`. The CLI checks were skipped after that failure. The macOS
 15 job was still queued when reviewed, so it supplies no validation yet.
 
+Upstream tracking: [aysark/opendryfire#1](https://github.com/aysark/opendryfire/issues/1),
+opened to clarify the F15 test-versus-plan inconsistency, is open as of
+2026-12-22. The report links the Ubuntu CI failure and identifies upstream
+commit `92afb11` as the change that made F15 timed.
+
 This assertion mismatch predates the fork. At upstream commit `92afb11`,
 the test already expected an untimed F15; `git blame` attributes that assertion
 to initial commit `7cac278`. The plan's `timed = true` and `start_par = 2.5`
