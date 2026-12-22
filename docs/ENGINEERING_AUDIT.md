@@ -50,10 +50,9 @@ environments. No specific vulnerability is claimed for ReportLab.
 
 **Open.** Audit native libraries and dependencies resolved for other platforms,
 including Darwin-only PyObjC. Review build dependencies separately.
-The workflow syncs with `--frozen` but lacks an explicit freshness check or
-advisory scan. Consider checking freshness before sync and scanning the resolved
-packages across platform markers. The workflow references checkout and setup-uv by major
-version tags. Consider pinning reviewed commits and arranging updates.
+The workflow now checks lock freshness before frozen sync and pins checkout
+and setup-uv to full commit SHAs. Advisory scanning across platform markers
+and a process for updating the pins remain open.
 
 ## Hosted CI observations (2026-12-22)
 
@@ -104,6 +103,26 @@ shows no changes to the test, plan or plan loader. Resolve the upstream
 test-versus-plan intent before changing either; no application or test fix is
 claimed by this CI run.
 
+[PR run 51037142474](https://github.com/USAFPride/opendryfire/actions/runs/51037142474)
+at `7de3e55` passed both Linux ARM64 and Windows dependency compatibility jobs.
+The native `ubuntu-24.04-arm` job verified `aarch64`, installed the Linux
+audio/video libraries, checked lock freshness, synced frozen dependencies,
+ran `uv pip check` and imported NumPy, OpenCV, SciPy, sounddevice and cffi.
+Windows passed its lock, installation, package compatibility and import checks.
+Both used Python 3.12 and uv 0.14.0 with the pinned actions. These jobs establish
+dependency compatibility; they do not run the full test suite or exercise
+camera or audio hardware.
+
+Ubuntu 24.04 again reported 198 passed and one failed in 27.80 seconds, with
+the same upstream F15 assertion described above. CLI checks were skipped.
+macOS 15 was canceled before any steps ran; the overall run is canceled.
+
+Workflow concurrency now groups runs by workflow name, event type and PR
+number (falling back to the Git ref), with `cancel-in-progress: true`.
+Superseded runs within that group are canceled; unrelated PRs and event types
+have separate groups. This records the configured policy, not proof that it
+caused the observed cancellations. Documentation path filtering remains deferred.
+
 ## Licensing and attribution
 
 **Verified.** [LICENSE](../LICENSE) contains Apache License 2.0.
@@ -122,7 +141,7 @@ third-party compliance remain unverified.
 | Platform | Verified in repository | Still to verify |
 | --- | --- | --- |
 | macOS | Primary documented platform and sole OS classifier. CI includes macOS. AVFoundation supports named devices, with a system_profiler fallback for names. | Recheck device identity after reconnects, effects, permissions and delivered formats on representative hardware. |
-| Linux | Ubuntu CI installed libGL, GLib and PortAudio, but pytest collection failed when PortAudio could not connect to PulseAudio. | Restore synthetic test and CLI coverage, then validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
+| Linux | Ubuntu 24.04 ran 199 synthetic tests: 198 passed and the upstream F15 assertion failed. Native ARM64 dependency checks passed. | Resolve the test-versus-plan mismatch, complete CLI checks, then validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
 | Windows | The CI dependency job passed lock, install, package compatibility and native import checks. The Darwin dependency is conditional. Optional tracker export uses `strftime("%-m/%-d/%Y")` and default text encoding in [vault.py](../src/opendryfire/vault.py). | Run synthetic tests, then check date formatting and Unicode round trips in a temporary vault. Hardware support remains unverified. |
 
 Outside macOS, [devices.py](../src/opendryfire/devices.py) normally returns
