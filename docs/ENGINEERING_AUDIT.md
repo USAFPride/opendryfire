@@ -82,6 +82,23 @@ Windows success and Ubuntu failure. [Earlier manual run
 51032908047](https://github.com/USAFPride/opendryfire/actions/runs/51032908047)
 also had an Ubuntu test failure and a macOS job canceled before steps.
 
+[PR run 51035425818](https://github.com/USAFPride/opendryfire/actions/runs/51035425818)
+at `e12fc08` used the pinned toolchain and runners. The Windows dependency
+job passed again. Ubuntu 24.04 completed test collection and ran the suite
+under Python 3.12: 198 passed and one failed in
+`test_block_f_is_untimed_by_default`. The test expects `BLOCKS["F15"].timed`
+to be false, but the bundled plan sets `F15` to `timed = true` and
+`start_par = 2.5`. The CLI checks were skipped after that failure. The macOS
+15 job was still queued when reviewed, so it supplies no validation yet.
+
+This assertion mismatch predates the fork. At upstream commit `92afb11`,
+the test already expected an untimed F15; `git blame` attributes that assertion
+to initial commit `7cac278`. The plan's `timed = true` and `start_par = 2.5`
+were introduced by upstream commit `92afb11`. `git diff 92afb11..e12fc08`
+shows no changes to the test, plan or plan loader. Resolve the upstream
+test-versus-plan intent before changing either; no application or test fix is
+claimed by this CI run.
+
 ## Licensing and attribution
 
 **Verified.** [LICENSE](../LICENSE) contains Apache License 2.0.
