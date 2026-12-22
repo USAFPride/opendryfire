@@ -48,3 +48,35 @@ jobs:
           uv run dryfire --help
           uv run dryfire plan
           uv run dryfire targets
+
+  windows-dependencies:
+    name: Windows dependency compatibility
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: '3.12'
+
+      - name: Check lockfile consistency
+        run: uv lock --check
+
+      - name: Install frozen dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Check installed dependencies
+        run: uv pip check --python .venv\Scripts\python.exe
+
+      - name: Import native Python dependencies
+        run: |
+          @'
+          import importlib
+
+          for name in ('numpy', 'cv2', 'scipy', 'sounddevice', 'cffi'):
+              module = importlib.import_module(name)
+              print(name, module.__version__)
+          '@ | .\.venv\Scripts\python.exe -I -
