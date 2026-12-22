@@ -35,6 +35,13 @@ The runtime requirements are NumPy, OpenCV, SciPy, sounddevice and Darwin-only
 PyObjC AVFoundation. The dev group adds pytest. Hatchling is declared separately
 as the build backend in [pyproject.toml](../pyproject.toml).
 
+On Windows, `uv sync --frozen --python 3.12` succeeded with CPython 3.12.16
+and installed 13 packages into `.venv`. Imports succeeded for NumPy 2.5.2,
+OpenCV (`cv2`) 5.0.0, SciPy 1.18.0, sounddevice 0.5.6 and cffi 2.1.1.
+The OpenCV distribution version is 5.0.0.93. `uv pip check` against that
+environment exited with code 0 and reported all 13 installed packages
+compatible. These checks did not exercise camera or audio hardware.
+
 After removal of ReportLab and its unused dependencies, the completed Windows
 runtime and development `pip-audit` scans each exited with code 0 and reported
 zero known vulnerabilities. These are results for the scanned Windows Python
