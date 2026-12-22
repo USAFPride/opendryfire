@@ -16,10 +16,10 @@ jobs:
         # macOS is the primary target; Linux runs to catch anything that
         # accidentally depends on a macOS-only path. The suite needs no camera,
         # microphone or cartridge, so both are meaningful.
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-15, ubuntu-24.04]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
       # opencv-python needs libGL and glib even when only importing, and
       # sounddevice binds PortAudio at import time in dryfire.audio.
@@ -31,36 +31,42 @@ jobs:
             libgl1 libglib2.0-0 libportaudio2
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          python-version: '3.12'
+          version: '0.14.0'
+
+      - name: Check lockfile consistency
+        run: uv lock --check
 
       - name: Sync dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --python 3.12
 
       - name: Run tests
-        run: uv run pytest src/tests -q
+        run: uv run --frozen --python 3.12 pytest src/tests -q
 
       # A plan that does not load is shipped breakage, and the CLI is the only
       # surface most people touch. Both are cheap to check.
       - name: Check the bundled plan and CLI entry point
         run: |
-          uv run dryfire --help
-          uv run dryfire plan
-          uv run dryfire targets
+          uv run --frozen --python 3.12 dryfire --help
+          uv run --frozen --python 3.12 dryfire plan
+          uv run --frozen --python 3.12 dryfire targets
 
   windows-dependencies:
     name: Windows dependency compatibility
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           python-version: '3.12'
+          version: '0.14.0'
 
       - name: Check lockfile consistency
         run: uv lock --check
