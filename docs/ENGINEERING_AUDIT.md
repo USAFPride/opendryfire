@@ -3,7 +3,8 @@
 Reviewed 2026-12-22 against `92afb11` and the pre-existing working-tree changes
 to `pyproject.toml` and `uv.lock`. Evidence comes from repository inspection,
 a parsed TOML comparison and a lock check. No application, tests, builds or
-hardware sessions were run. CI observations describe workflow configuration.
+hardware sessions were run locally. CI observations below come from the
+2026-12-22 GitHub Actions logs and distinguish job results from hardware tests.
 
 ## Governance
 
@@ -54,6 +55,33 @@ advisory scan. Consider checking freshness before sync and scanning the resolved
 packages across platform markers. The workflow references checkout and setup-uv by major
 version tags. Consider pinning reviewed commits and arranging updates.
 
+## Hosted CI observations (2026-12-22)
+
+[Manual run 51033221195](https://github.com/USAFPride/opendryfire/actions/runs/51033221195)
+used commit `476e52d`. Its Windows dependency compatibility job succeeded:
+`uv lock --check`, frozen Python 3.12 sync, `uv pip check` and imports of NumPy,
+OpenCV, SciPy, sounddevice and cffi all passed. This job did not run pytest,
+the CLI checks or hardware capture.
+
+Ubuntu installed the listed native libraries and synced dependencies, but
+`uv run pytest src/tests -q` stopped during collection with three errors.
+Importing `opendryfire.audio` initialized sounddevice/PortAudio, which raised
+`PortAudioError` (-9999): `PulseAudio_Initialize: Can't connect to server`.
+No test cases ran, and the later CLI checks were skipped. The unpinned Ubuntu
+job selected CPython 3.14.4 from `/usr/bin/python3`; Windows explicitly used
+Python 3.12. The log attributes the collection failure to PortAudio's missing
+PulseAudio server, not to a demonstrated Python 3.14 incompatibility.
+
+Both jobs logged a runner warning that `actions/checkout@v4` and
+`astral-sh/setup-uv@v5` target deprecated Node.js 20 and were forced onto
+Node.js 24. setup-uv also emitted Node deprecation warnings for `punycode`
+and, on Windows, `url.parse()`. These warnings did not fail the Windows job.
+The macOS job was canceled before any steps ran, so macOS validation remains
+open. The overall workflow conclusion is canceled, despite the completed
+Windows success and Ubuntu failure. [Earlier manual run
+51032908047](https://github.com/USAFPride/opendryfire/actions/runs/51032908047)
+also had an Ubuntu test failure and a macOS job canceled before steps.
+
 ## Licensing and attribution
 
 **Verified.** [LICENSE](../LICENSE) contains Apache License 2.0.
@@ -72,8 +100,8 @@ third-party compliance remain unverified.
 | Platform | Verified in repository | Still to verify |
 | --- | --- | --- |
 | macOS | Primary documented platform and sole OS classifier. CI includes macOS. AVFoundation supports named devices, with a system_profiler fallback for names. | Recheck device identity after reconnects, effects, permissions and delivered formats on representative hardware. |
-| Linux | Ubuntu CI installs libGL, GLib and PortAudio for synthetic tests and CLI checks. | Validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
-| Windows | No Windows CI job. The Darwin dependency is conditional. Optional tracker export uses `strftime("%-m/%-d/%Y")` and default text encoding in [vault.py](../src/opendryfire/vault.py). | Check clean installation and synthetic tests, then date formatting and Unicode round trips in a temporary vault. Hardware support remains unverified. |
+| Linux | Ubuntu CI installed libGL, GLib and PortAudio, but pytest collection failed when PortAudio could not connect to PulseAudio. | Restore synthetic test and CLI coverage, then validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
+| Windows | The CI dependency job passed lock, install, package compatibility and native import checks. The Darwin dependency is conditional. Optional tracker export uses `strftime("%-m/%-d/%Y")` and default text encoding in [vault.py](../src/opendryfire/vault.py). | Run synthetic tests, then check date formatting and Unicode round trips in a temporary vault. Hardware support remains unverified. |
 
 Outside macOS, [devices.py](../src/opendryfire/devices.py) normally returns
 an empty name list and [camera.py](../src/opendryfire/camera.py) uses
