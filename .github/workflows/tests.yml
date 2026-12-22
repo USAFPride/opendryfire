@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }}
@@ -86,3 +90,49 @@ jobs:
               module = importlib.import_module(name)
               print(name, module.__version__)
           '@ | .\.venv\Scripts\python.exe -I -
+
+  linux-arm64-dependencies:
+    name: Linux ARM64 dependency compatibility
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Verify native ARM64 runner
+        run: |
+          uname -m
+          test "$(uname -m)" = aarch64
+
+      - name: Install native audio/video libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libglib2.0-0 libportaudio2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: '3.12'
+          version: '0.14.0'
+
+      - name: Check lockfile consistency
+        run: uv lock --check
+
+      - name: Install frozen dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Check installed dependencies
+        run: uv pip check --python .venv/bin/python
+
+      - name: Import native Python dependencies
+        run: |
+          .venv/bin/python -I - <<'PY'
+          import importlib
+          import platform
+
+          assert platform.machine() == 'aarch64', platform.machine()
+          for name in ('numpy', 'cv2', 'scipy', 'sounddevice', 'cffi'):
+              module = importlib.import_module(name)
+              print(name, module.__version__)
+          PY
