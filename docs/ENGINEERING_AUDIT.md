@@ -161,7 +161,7 @@ third-party compliance remain unverified.
 | --- | --- | --- |
 | macOS | Primary documented platform and sole OS classifier. CI includes macOS. AVFoundation supports named devices, with a system_profiler fallback for names. | Recheck device identity after reconnects, effects, permissions and delivered formats on representative hardware. |
 | Linux | Ubuntu 24.04 ran 199 synthetic tests: 198 passed and the upstream F15 assertion failed. Native ARM64 dependency checks passed. | Resolve the test-versus-plan mismatch, complete CLI checks, then validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
-| Windows | Dependency compatibility CI passed lock, install, package compatibility and native imports. Generic OpenCV capture and default audio-device selection are used. | Run the full synthetic suite, verify camera preview and audio enumeration on Windows hardware, and check vault date formatting plus Unicode round trips in a temporary vault. |
+| Windows | Dependency compatibility CI passed lock, install, package compatibility and native imports. A Logitech C922 was exercised through OpenCV; microphone enumeration and the sounds command succeeded. The regression suite passed. | Verify full-duplex audio timing, vault date formatting and Unicode round trips in a temporary vault, plus camera reconnect behavior. |
 
 Outside macOS, [devices.py](../src/opendryfire/devices.py) normally returns
 an empty name list and [camera.py](../src/opendryfire/camera.py) uses
@@ -177,12 +177,13 @@ and stability across reconnects are not established. The code reports a
 macOS-specific permission hint when opening fails.
 
 Local Windows checks on 2026-12-23 used the existing Python 3.12 `.venv`.
-No webcam was physically connected, and the Windows Camera app was absent.
-`dryfire probe` therefore reported `none opened` and exited 1. This is not a
-camera compatibility failure: webcam preview and camera hardware validation
-are deferred until a webcam is connected. WMI camera/device enumeration was
-also denied by the sandbox. Confirm preview and reconnect/index behavior on a
-Windows machine with an accessible webcam.
+The Logitech C922 was opened through OpenCV's DirectShow backend at index 0.
+A 60-second continuous read completed in 60.31 seconds with 1,484 frames,
+zero capture failures and consistent 640x480, RGB-compatible three-channel
+frames. Release succeeded; reopening index 0 and reading another frame
+succeeded, followed by clean release. The image was displayed. Separate
+measurements recorded 29.9 FPS and 30.0 FPS. Manual exposure control was
+unavailable on this Windows camera path. Reconnect behavior remains pending.
 
 Audio uses sounddevice's host API and default input/output selection; the
 settings expose no Windows-specific enumeration or persisted device identity.
@@ -192,8 +193,10 @@ reconnect behavior and both session paths on a Windows machine. In the local
 check, direct `sounddevice.query_devices()` succeeded and listed 25 endpoints.
 MME, DirectSound and WASAPI listed outputs only; WDM-KS listed Realtek
 microphone, stereo-mix and line-in inputs. No microphone appeared under the
-first three host APIs. This establishes enumeration on this host, not capture,
-default-device usability or full-duplex timing.
+first three host APIs. A subsequent Windows hardware check confirmed
+microphone enumeration succeeded, and the `sounds` command completed. This
+establishes enumeration and command completion on this host, not full-duplex
+timing.
 
 Session, calibration and configuration paths are built with `pathlib` beneath
 `Path.home() / ".dryfire"`, which is structurally portable, but the Windows
@@ -215,13 +218,12 @@ afterward; that assertion remains unverified. It uses the existing
 `target_name` and `notes`. No result from failed pytest basetemp attempts is
 counted.
 
-On Windows hardware, a Logitech C922 was opened through OpenCV's DirectShow
-backend at index 0. A 60-second continuous read completed in 60.31 seconds
-with 1,484 frames, zero capture failures and consistent 640x480,
-RGB-compatible three-channel frames. Release succeeded; reopening index 0 and
-reading another frame succeeded, followed by clean release. The image was
-displayed. Reconnect behavior remains pending. Raspberry Pi validation remains
-pending.
+Batch 15 Windows regression run: **226 passed, 2 skipped, 1 xfailed, 13
+warnings**. One skip is the pre-existing vault symlink test; the additional
+skip is the new pre-write symlink containment test. Both skip when Windows host
+policy denies directory-symlink creation, so the escape check is not exercised
+on that host. The xfail remains the expected F15 mismatch. Raspberry Pi
+validation remains pending.
 
 An earlier five-second microphone capture attempt from the C922 through MME,
 DirectSound, WASAPI and WDM-KS failed inside the Codex sandbox with PortAudio
