@@ -454,9 +454,9 @@ uniformly strict; malformed detector and session state can still produce
 uncaught parse/type errors. Vault root is explicitly user-selected, so writes
 inside that root remain intentional; path validation does not provide
 concurrency-safe protection against a symlink being swapped between validation
-and file access. CI token permissions and automated dependency advisory
-permissions are now least-privilege; automated dependency advisory monitoring
-and third-party/native redistribution notices remain open.
+and file access. CI token permissions are now least-privilege. Automated
+dependency advisory monitoring and third-party/native redistribution notices
+remain open.
 
 ### Least-privilege CI permissions
 
@@ -468,3 +468,17 @@ dependency checks are unchanged. Static compatibility review found no step
 that requires broader token permissions. The workflow itself was not executed
 locally; its test and platform checks remain governed by CI. Dependency
 advisory monitoring and complete third-party/native notice review remain open.
+
+### Primary-platform closure
+
+Batch 13 is closed for the verified primary-platform scope. Successful CI run
+[51367135067](https://github.com/USAFPride/opendryfire/actions/runs/51367135067)
+provides the repository CI result for this batch, alongside the Windows
+regression run recorded above (**211 passed, 1 skipped, 1 xfailed, 13 warnings
+in 40.42 seconds**). macOS CI is still pending and is not counted as validated
+by this closure.
+
+Open security concerns remain the incomplete validation and error handling for
+plan, detector, session, and other persisted JSON data; the race window if a
+vault symlink changes after containment validation; dependency advisory
+monitoring; and complete third-party/native redistribution notice review.
