@@ -185,6 +185,52 @@ one, so the legacy API is the correct one to match against.
 
 Fallbacks: pyobjc → `system_profiler SPCameraDataType` → bare indices.
 
+### Cross-platform discovery records
+
+Discovery results use `VideoDevice` as a platform-neutral record: display name,
+OpenCV index, backend hint, optional stable identifier, advertised formats, and
+an `IdentityStatus`. Existing positional construction and numeric `--camera`
+selection remain supported. Duplicate display names are ambiguous and must be
+resolved with a more specific name or a numeric index.
+
+The status describes evidence for the device-to-index mapping. `verified`
+means the platform adapter has a demonstrated mapping to the selected OpenCV
+backend; `unverified` means a native device was enumerated but index ordering
+has not been proven; `unavailable` means discovery could not establish an
+identity. A stable identifier is metadata, not proof that OpenCV opened that
+device. Unknown mappings must never be presented as verified.
+
+The current macOS AVFoundation ordering, format-based identity check,
+`system_profiler` fallback and Continuity Camera effects remain intact. Windows
+and Linux native enumeration are deferred to separate batches. Their adapters
+must not infer OpenCV indexes from a native list without evidence. Future
+Windows work should evaluate DirectShow/Media Foundation mapping; Linux should
+evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Neither work should add a
+mandatory Python dependency without a demonstrated need. OS-provided APIs and
+any optional executable/library must receive a separate redistribution and
+license review.
+
+Acceptance tests for platform adapters:
+
+- mock native enumeration success, empty results, exceptions and malformed
+  records; failures return no misleading devices and keep numeric selection
+  usable;
+- verify repeated and duplicate display names remain ambiguous;
+- verify stable identifiers are optional metadata and do not imply verified
+  OpenCV mapping;
+- verify records retain backend hints and report unverified mappings until an
+  adapter proves the index relationship;
+- retain macOS AVFoundation ordering, system_profiler fallback, unique-format
+  identity checks and Continuity preflight behavior;
+- on Windows and Linux ARM64 hardware, compare listed devices with actual
+  OpenCV opens, including multiple cameras, reconnect/reorder, delivered
+  formats, and stable-ID persistence; record backend and OS versions;
+- verify numeric indices still open through the existing capture path on all
+  supported platforms.
+
+These are discovery and identity tests only. They do not alter frame capture,
+laser detection, calibration, timing, or scoring.
+
 ### Center Stage is a correctness bug, not a cosmetic one
 
 Continuity Camera's Center Stage crops and pans the frame to follow people. Under

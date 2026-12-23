@@ -531,6 +531,8 @@ guarantee directory-entry durability after sudden power loss on every OS.
 
 Batch 15 Windows regression run: **226 passed, 2 skipped, 1 xfailed, 13 warnings in 42.25 seconds**. One skip is the pre-existing vault symlink test; the additional skip is the new pre-write symlink containment test. Both skip when Windows host policy denies directory-symlink creation, so the escape check is not exercised on that host. The xfail remains the expected F15 mismatch. Atomic serialization/replacement failure tests passed and confirmed that the original file remains intact and temporary files are cleaned up.
 
+Batch 20A Windows regression run: **231 passed, 2 skipped, 1 xfailed, 13 warnings in 36.10 seconds**.
+
 ## Scheduled dependency vulnerability audit
 
 GitHub Actions now schedules a weekly Python dependency audit and allows

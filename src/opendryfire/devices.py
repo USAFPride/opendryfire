@@ -34,6 +34,7 @@ import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
+from enum import Enum
 
 try:  # pragma: no cover - platform dependent
     import AVFoundation as _AV
@@ -53,6 +54,12 @@ _OPENCV_VISIBLE_TYPES = (
 )
 
 
+class IdentityStatus(str, Enum):
+    VERIFIED = "verified"
+    UNVERIFIED = "unverified"
+    UNAVAILABLE = "unavailable"
+
+
 @dataclass(frozen=True)
 class VideoDevice:
     index: int
@@ -64,6 +71,9 @@ class VideoDevice:
     # — the only evidence available that the index mapping was right.
     formats: tuple[tuple[int, int], ...] = ()
     builtin: bool = False
+    backend_hint: str = "avfoundation"
+    stable_id: str | None = None
+    identity_status: IdentityStatus = IdentityStatus.VERIFIED
 
     @property
     def is_continuity(self) -> bool:
@@ -80,7 +90,7 @@ class VideoDevice:
 
 
 def list_devices() -> list[VideoDevice]:
-    """Video devices, indexed the way OpenCV indexes them."""
+    """Discover devices and report whether their OpenCV index is verified."""
     if HAVE_AVF:
         try:
             return _list_avfoundation()

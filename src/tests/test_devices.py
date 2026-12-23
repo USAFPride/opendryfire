@@ -14,7 +14,9 @@ import pytest
 from opendryfire.devices import (
     CameraNotFound,
     EffectState,
+    IdentityStatus,
     VideoDevice,
+    list_devices,
     resolve,
 )
 
@@ -157,3 +159,50 @@ def test_a_format_both_cameras_offer_identifies_nothing():
     wolf on a size every webcam supports."""
     assert identify((1920, 1080), [MACBOOK, IPHONE]) is None
     assert identify((3000, 2000), [MACBOOK, IPHONE]) is None
+
+
+def test_device_record_keeps_legacy_positional_constructor_and_defaults():
+    device = VideoDevice(2, "USB Camera", "model", "uid", ((640, 480),), True)
+    assert device.index == 2
+    assert device.name == "USB Camera"
+    assert device.backend_hint == "avfoundation"
+    assert device.stable_id is None
+    assert device.identity_status is IdentityStatus.VERIFIED
+
+
+def test_device_record_accepts_unverified_mapping_and_stable_identifier():
+    device = VideoDevice(
+        0, "USB Camera", backend_hint="dshow", stable_id="opaque-id",
+        identity_status=IdentityStatus.UNVERIFIED,
+    )
+    assert device.identity_status is IdentityStatus.UNVERIFIED
+    assert device.stable_id == "opaque-id"
+    assert device.backend_hint == "dshow"
+
+
+def test_duplicate_display_names_remain_ambiguous():
+    devices = [VideoDevice(0, "USB Camera"), VideoDevice(1, "USB Camera")]
+    with pytest.raises(CameraNotFound, match="ambiguous"):
+        resolve("USB Camera", devices)
+
+
+def test_discovery_provider_failure_returns_empty_list(monkeypatch):
+    monkeypatch.setattr("opendryfire.devices.HAVE_AVF", True)
+
+    def fail():
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr("opendryfire.devices._list_avfoundation", fail)
+    monkeypatch.setattr("opendryfire.devices.platform.system", lambda: "Other")
+    assert list_devices() == []
+
+
+def test_system_profiler_failure_returns_empty_list(monkeypatch):
+    monkeypatch.setattr("opendryfire.devices.HAVE_AVF", False)
+    monkeypatch.setattr("opendryfire.devices.platform.system", lambda: "Darwin")
+    monkeypatch.setattr("opendryfire.devices.shutil.which", lambda _: "system_profiler")
+    monkeypatch.setattr(
+        "opendryfire.devices._list_system_profiler",
+        lambda: (_ for _ in ()).throw(RuntimeError("provider unavailable")),
+    )
+    assert list_devices() == []
