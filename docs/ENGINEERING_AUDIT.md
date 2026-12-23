@@ -176,11 +176,24 @@ indices. Generic preview may work, but named-camera selection, identity checks
 and stability across reconnects are not established. The code reports a
 macOS-specific permission hint when opening fails.
 
+Local Windows checks on 2026-12-23 used the existing Python 3.12 `.venv`.
+No webcam was physically connected, and the Windows Camera app was absent.
+`dryfire probe` therefore reported `none opened` and exited 1. This is not a
+camera compatibility failure: webcam preview and camera hardware validation
+are deferred until a webcam is connected. WMI camera/device enumeration was
+also denied by the sandbox. Confirm preview and reconnect/index behavior on a
+Windows machine with an accessible webcam.
+
 Audio uses sounddevice's host API and default input/output selection; the
 settings expose no Windows-specific enumeration or persisted device identity.
 The CI import check confirms the dependency loads, not that Windows devices are
 listed or that 48 kHz full-duplex capture works. Test enumeration, selection,
-reconnect behavior and both session paths on a Windows machine.
+reconnect behavior and both session paths on a Windows machine. In the local
+check, direct `sounddevice.query_devices()` succeeded and listed 25 endpoints.
+MME, DirectSound and WASAPI listed outputs only; WDM-KS listed Realtek
+microphone, stereo-mix and line-in inputs. No microphone appeared under the
+first three host APIs. This establishes enumeration on this host, not capture,
+default-device usability or full-duplex timing.
 
 Session, calibration and configuration paths are built with `pathlib` beneath
 `Path.home() / ".dryfire"`, which is structurally portable, but the Windows
@@ -189,7 +202,12 @@ user-provided paths and writes UTF-8, while tracker-date formatting uses
 `strftime("%-m/%-d/%Y")`, a POSIX directive not supported by Windows' CRT;
 tracker export may fail on Windows. Default encoding is otherwise not used in
 the export writes inspected. Verify Unicode names and data in a temporary
-directory before claiming vault portability.
+directory before claiming vault portability. An isolated Windows temporary
+directory check passed nested Unicode path creation, UTF-8 session-text write
+and read, and UTF-8 JSON configuration round trips with Unicode keys/values.
+This checks Python/path and text behavior; it does not exercise the app's
+tracker append path, whose date formatting remains a blocker for Windows vault
+validation.
 
 The fork PR run
 [51039970976](https://github.com/USAFPride/opendryfire/actions/runs/51039970976)
