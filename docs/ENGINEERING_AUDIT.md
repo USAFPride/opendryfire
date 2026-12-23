@@ -545,3 +545,68 @@ components, source code, or dependencies unavailable to that advisory source.
 Platform-specific lock alternatives are not independently audited on Windows
 or macOS by this job. Findings require maintainer review and deliberate
 dependency changes.
+
+## Third-party licensing and redistribution review (Windows x64 and Linux ARM64)
+
+Reviewed the locked Python distributions and platform wheel selections for
+Windows x64 and Linux ARM64. Direct runtime dependencies are NumPy 2.5.2,
+opencv-python 5.0.0.93, SciPy 1.18.0 and sounddevice 0.5.6. Their published
+license declarations are respectively a multi-license expression including
+BSD-3-Clause, 0BSD, MIT, Zlib and CC0; OpenCV Python packaging MIT plus OpenCV
+Apache-2.0; SciPy BSD; and sounddevice MIT. Transitive runtime packages include
+cffi 2.1.1 and pycparser 3.0; the lock also includes development packages
+pytest 9.1.1, pluggy 1.6.0, packaging 26.3, iniconfig 2.3.0, pygments 2.21.0
+and colorama 0.4.6 on applicable platforms. PyObjC packages are Darwin-only
+and are not part of the Windows/Linux runtime selection.
+
+The project remains Apache-2.0. Its distribution declares and includes
+`LICENSE` and `NOTICE`, preserving Aysar Khalid's attribution. This audit does
+not change those terms or imply that third-party packages inherit the project
+license. The OpenCV wheel project identifies bundled third-party notices in
+`LICENSE-3RD-PARTY.txt`; its wheel distribution also documents FFmpeg under
+LGPL-2.1 and Qt under LGPL-3.0 in non-headless Linux wheels. The selected
+`opencv-python` package is non-headless, so Linux ARM64 redistribution must
+retain and satisfy applicable Qt/FFmpeg and other bundled component notices
+and license terms. Windows wheels may carry different binaries and obligations
+than Linux wheels.
+
+`sounddevice` wheels include PortAudio binaries on Windows; Linux system
+PortAudio is installed separately by CI and is not included in the Python
+wheel. Distribution of a combined application bundle must account for the
+license and notices of any separately bundled PortAudio/native libraries and
+their transitive system components. NumPy and SciPy wheels also contain native
+numerical libraries; upstream license/notice files for their bundled BLAS,
+LAPACK and other components must travel with redistributed wheels or bundles.
+The other pure-Python packages retain their individual upstream license terms;
+all applicable copyright, license and notice files must be preserved.
+
+Limitations: this was a metadata and upstream packaging documentation review,
+not a file-by-file extraction of every Windows x64 and Linux ARM64 wheel.
+Artifact hashes in `uv.lock` identify selected files but do not establish
+license compliance. A complete redistribution clearance still requires
+extracting both platform wheel sets, inventorying every embedded binary and
+license/notice file (especially OpenCV, PortAudio, NumPy and SciPy), checking
+Qt/FFmpeg LGPL obligations for the Linux wheel, and reviewing any system
+libraries shipped in an installer or container. Until that inventory is
+completed, project-level Apache-2.0 attribution is verified, but the combined
+third-party redistribution notice package remains unverified.
+
+### Locked artifact identities verified (Python 3.12)
+
+The following exact wheel identities and SHA-256 hashes were read from
+`uv.lock`; wheel contents were not downloaded or extracted in this audit:
+
+| Package | Windows x64 wheel | Linux ARM64 manylinux wheel |
+| --- | --- | --- |
+| NumPy 2.5.2 | `numpy-2.5.2-cp312-cp312-win_amd64.whl` — `28ac63476ec7651484215ee7fa15a1f78b57c14621f01e392afe17b9a1390ce4` | `numpy-2.5.2-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl` — `8ee9c4eeb8454b3660a8b53493563c3e121c2fc94fbd72b848ef814ed7b676a9` |
+| SciPy 1.18.0 | `scipy-1.18.0-cp312-cp312-win_amd64.whl` — `71ccc8faa2dd16ac310233203474a8b5cb67f10dedd54a3116d34943f4b19132` | `scipy-1.18.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl` — `52a96e21517c7292375c0e27dd796a811f03fcea5fd4d108fdfea8145dcf17ab` |
+
+Artifact access was unavailable during this pass, so no statements are made
+about the actual wheel members or bundled license files for these hashes.
+OpenCV and sounddevice platform wheel hashes were not independently recorded
+in this inspection. Binary redistribution clearance is not established.
+Outstanding obligations include extracting the exact Windows and Linux
+artifacts, inventorying bundled native libraries and their notices (including
+OpenCV, NumPy, SciPy and PortAudio), preserving all upstream license files,
+and reviewing applicable LGPL-2.1 FFmpeg and LGPL-3.0 Qt obligations in the
+non-headless Linux OpenCV wheel before redistribution.
