@@ -247,3 +247,71 @@ full-duplex audio. For run
 on commit `718fc66`, Ubuntu 24.04 test and CLI checks passed, and Linux ARM64
 and Windows dependency compatibility jobs passed. The macOS 15 job was
 canceled before any steps executed, so this run has no macOS validation.
+
+## Wheel and distribution audit (2026-12-23)
+
+Built `opendryfire-0.1.0-py3-none-any.whl` on Windows with uv 0.14.0. The
+83,159-byte archive contains all 14 `opendryfire` Python modules, the bundled
+`plans/lean-track.toml` resource, and `dist-info/licenses/LICENSE` plus
+`dist-info/licenses/NOTICE`. Metadata declares Apache-2.0, Python `>=3.12`,
+the runtime dependencies and the Darwin-only PyObjC marker. The wheel is
+`py3-none-any`; native dependencies are installed separately.
+
+Installed that wheel into a new isolated Windows x64 environment using Python
+3.12.16. uv resolved and installed seven packages; `uv pip check` passed.
+Imports succeeded, `load_plan()` loaded the bundled Lean Track plan, and
+`importlib.resources` found and read the 3,725-byte `lean-track.toml`. Uninstall
+removed the package and its `dryfire` entry point while retaining dependencies.
+This verified install, imports, resource access, dependency consistency and
+uninstall on Windows x64.
+
+The lockfile pins dependency versions and artifact hashes and contains Windows
+x64 and Linux ARM64 artifacts for relevant packages. Linux ARM64 CI passed
+frozen dependency installation, `pip check` and native imports. A clean wheel
+installation and uninstall were not run on Linux ARM64. The top-level
+`pyproject.toml` dependency ranges are not independently reproducible without
+the lockfile; use frozen sync when reproducing the locked environment.
+
+Offline install and runtime remain unverified. The wheel does not include
+OpenCV system libraries, PortAudio, desktop GUI support or camera/audio device
+drivers. Validate those OS components and runtime device access separately on
+Windows x64 and Linux ARM64 before claiming offline operation.
+
+## Network, offline operation and dependency licensing audit (2026-12-23)
+
+A source search across `src/opendryfire` found no HTTP client, socket usage,
+telemetry, analytics or automatic update check. The only process launch found
+is macOS camera enumeration through the local `system_profiler` command. URLs
+in source are documentation references. The package has no application-level
+network dependency identified by this review. Package building and dependency
+installation do use the configured package index; `uv.lock` records PyPI
+artifact URLs and hashes, so a clean installation needs network access or a
+pre-populated local cache/artifact mirror.
+
+The built wheel is pure Python and includes the bundled TOML plan. On Windows
+x64, the isolated wheel installation previously verified imports, loaded the
+bundled plan and read it through `importlib.resources`. The runtime resolves
+that plan from a directory beside `plans.py`, and plan files are UTF-8 TOML.
+This supports offline import and resource access after installation when all
+runtime dependencies are already installed. No network-disconnected execution
+was performed, so strict offline operation has not been demonstrated. Camera,
+audio and GUI access still depends on the host OS, drivers, devices and native
+libraries; the prior Linux PortAudio initialization failure remains relevant.
+
+The project declares Apache-2.0 and the wheel includes both `LICENSE` and
+`NOTICE`. The NOTICE carries the required Aysar Khalid attribution. Runtime
+packages include NumPy, OpenCV, SciPy and sounddevice, with cffi/pycparser
+transitives and Darwin-only PyObjC packages. These dependencies are installed
+as separate distributions rather than bundled into the project wheel. This
+audit did not inspect the license text and bundled notices for every
+platform-resolved dependency wheel or native component (including OpenCV,
+PortAudio, numerical libraries and Darwin frameworks). Therefore the project
+wheel's own notices are verified, but a complete third-party redistribution
+notice inventory is still required before redistributing a combined/offline
+bundle. Keep upstream license and notice files with any such bundle and review
+platform-specific system library obligations; the lockfile hashes establish
+artifact identity, not license compliance.
+
+**Status:** no application network, telemetry or update behavior found;
+bundled resource access was verified after installation; strict offline
+execution and complete third-party/native redistribution review remain open.
