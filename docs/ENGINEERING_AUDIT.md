@@ -639,12 +639,15 @@ security findings and licensing analysis remain in their original sections.
 - Raspberry Pi hardware validation remains outstanding. ARM64 dependency CI
   verifies package compatibility only; it does not establish camera, audio,
   desktop, permission or reconnect behavior on Raspberry Pi hardware.
-- PR #1 run [51336030993](https://github.com/USAFPride/opendryfire/actions/runs/51336030993)
+- PR #1 snapshot at commit `1505d0b`: Ubuntu, Windows, Linux ARM64 and Locked
+  Python dependency audit checks passed; macOS completed with failure. At this
+  snapshot, PR #1 was open, draft and mergeable without conflicts. These are
+  the verified check and review-state results for that snapshot; they do not
+  assert the PR's current live state.
+- Historical PR run [51336030993](https://github.com/USAFPride/opendryfire/actions/runs/51336030993)
   passed Ubuntu test and CLI checks and Linux ARM64 and Windows dependency
-  compatibility jobs. Its macOS 15 job was canceled before execution. This is
-  the verified PR-run evidence available in this audit, not a live PR status
-  check. Current review state, mergeability and branch protection should be
-  verified in ChatGPT before acceptance.
+  compatibility jobs. Its macOS 15 job was canceled before execution. Keep
+  that historical result distinct from the later `1505d0b` snapshot above.
 
 ### Distribution-specific blocker
 
