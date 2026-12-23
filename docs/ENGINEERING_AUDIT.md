@@ -75,9 +75,7 @@ Both jobs logged a runner warning that `actions/checkout@v4` and
 `astral-sh/setup-uv@v5` target deprecated Node.js 20 and were forced onto
 Node.js 24. setup-uv also emitted Node deprecation warnings for `punycode`
 and, on Windows, `url.parse()`. These warnings did not fail the Windows job.
-The macOS job was canceled before any steps ran, so macOS validation remains
-open. The overall workflow conclusion is canceled, despite the completed
-Windows success and Ubuntu failure. [Earlier manual run
+The macOS job was canceled before any steps ran in this manual run. [Earlier manual run
 51032908047](https://github.com/USAFPride/opendryfire/actions/runs/51032908047)
 also had an Ubuntu test failure and a macOS job canceled before steps.
 
@@ -88,7 +86,15 @@ under Python 3.12: 198 passed and one failed in
 `test_block_f_is_untimed_by_default`. The test expects `BLOCKS["F15"].timed`
 to be false, but the bundled plan sets `F15` to `timed = true` and
 `start_par = 2.5`. The CLI checks were skipped after that failure. The macOS
-15 job was still queued when reviewed, so it supplies no validation yet.
+15 job was still queued when reviewed, so it supplied no validation in that run.
+
+The separate upstream run
+[34073072587](https://github.com/aysark/opendryfire/actions/runs/34073072587)
+ran on commit `92afb11` on 2026-09-07. GitHub's run API reports both
+`ubuntu-latest` and `macos-latest` jobs failed at `Run tests`, with subsequent
+CLI checks skipped. The upstream job logs are unavailable: the Actions logs
+endpoint returned HTTP 410. This run establishes that macOS CI failed, but its
+specific failure cannot be attributed from the retained API metadata.
 
 Upstream tracking: [aysark/opendryfire#1](https://github.com/aysark/opendryfire/issues/1),
 opened to clarify the F15 test-versus-plan inconsistency, is open as of
@@ -155,7 +161,7 @@ third-party compliance remain unverified.
 | --- | --- | --- |
 | macOS | Primary documented platform and sole OS classifier. CI includes macOS. AVFoundation supports named devices, with a system_profiler fallback for names. | Recheck device identity after reconnects, effects, permissions and delivered formats on representative hardware. |
 | Linux | Ubuntu 24.04 ran 199 synthetic tests: 198 passed and the upstream F15 assertion failed. Native ARM64 dependency checks passed. | Resolve the test-versus-plan mismatch, complete CLI checks, then validate actual capture, audio duplex, desktop windows and device permissions on a Linux workstation. |
-| Windows | The CI dependency job passed lock, install, package compatibility and native import checks. The Darwin dependency is conditional. Optional tracker export uses `strftime("%-m/%-d/%Y")` and default text encoding in [vault.py](../src/opendryfire/vault.py). | Run synthetic tests, then check date formatting and Unicode round trips in a temporary vault. Hardware support remains unverified. |
+| Windows | Dependency compatibility CI passed lock, install, package compatibility and native imports. Generic OpenCV capture and default audio-device selection are used. | Run the full synthetic suite, verify camera preview and audio enumeration on Windows hardware, and check vault date formatting plus Unicode round trips in a temporary vault. |
 
 Outside macOS, [devices.py](../src/opendryfire/devices.py) normally returns
 an empty name list and [camera.py](../src/opendryfire/camera.py) uses
@@ -163,7 +169,37 @@ an empty name list and [camera.py](../src/opendryfire/camera.py) uses
 Device reordering could associate a calibration with the wrong camera.
 The camera-open error also gives macOS-specific permissions advice.
 
-Before expanding support claims, record OS, backend and device versions,
-compare requested and delivered frame sizes and rates, reconnect devices
-and verify the selected lens. Check 48 kHz full-duplex audio, calibration
-windows and both session paths. Keep these results separate from CI evidence.
+Windows-specific observations: `devices.list_devices()` only enumerates via
+AVFoundation or macOS `system_profiler`; on Windows it returns an empty list.
+`camera.Camera` and preview enumeration then use OpenCV `CAP_ANY` and numeric
+indices. Generic preview may work, but named-camera selection, identity checks
+and stability across reconnects are not established. The code reports a
+macOS-specific permission hint when opening fails.
+
+Audio uses sounddevice's host API and default input/output selection; the
+settings expose no Windows-specific enumeration or persisted device identity.
+The CI import check confirms the dependency loads, not that Windows devices are
+listed or that 48 kHz full-duplex capture works. Test enumeration, selection,
+reconnect behavior and both session paths on a Windows machine.
+
+Session, calibration and configuration paths are built with `pathlib` beneath
+`Path.home() / ".dryfire"`, which is structurally portable, but the Windows
+job does not exercise creation or round trips there. Vault export accepts
+user-provided paths and writes UTF-8, while tracker-date formatting uses
+`strftime("%-m/%-d/%Y")`, a POSIX directive not supported by Windows' CRT;
+tracker export may fail on Windows. Default encoding is otherwise not used in
+the export writes inspected. Verify Unicode names and data in a temporary
+directory before claiming vault portability.
+
+The fork PR run
+[51039970976](https://github.com/USAFPride/opendryfire/actions/runs/51039970976)
+ran on 2026-12-22 at commit `81d4142`. Windows and Linux ARM64 dependency jobs
+passed, including Python 3.12 lock, frozen install, `pip check` and native
+imports. Ubuntu ran 198 tests successfully and failed on the documented F15
+assertion. Unlike the earlier canceled macOS jobs, `macos-15` completed test
+collection and also failed during `Run tests`; CLI checks were skipped. Its
+specific failure is not summarized here because logs were not reviewed in this
+audit. These CI checks do not establish Windows camera, audio-device,
+filesystem or vault behavior. Before expanding support claims,
+record OS, backend and device versions, compare requested and delivered camera
+formats, reconnect devices, and check 48 kHz full-duplex audio.
