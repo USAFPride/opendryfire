@@ -528,3 +528,20 @@ preserves the old file and surfaces the error. Atomic replacement does not
 guarantee directory-entry durability after sudden power loss on every OS.
 
 Batch 15 Windows regression run: **226 passed, 2 skipped, 1 xfailed, 13 warnings in 42.25 seconds**. One skip is the pre-existing vault symlink test; the additional skip is the new pre-write symlink containment test. Both skip when Windows host policy denies directory-symlink creation, so the escape check is not exercised on that host. The xfail remains the expected F15 mismatch. Atomic serialization/replacement failure tests passed and confirmed that the original file remains intact and temporary files are cleaned up.
+
+## Scheduled dependency vulnerability audit
+
+GitHub Actions now schedules a weekly Python dependency audit and allows
+manual dispatch. It exports the frozen `uv.lock` environment with
+`--all-groups`, covering runtime and development dependencies, then runs pinned
+`pip-audit` 2.9.0 in strict reporting mode. The job has `contents: read` only
+and does not update dependency declarations or lockfiles; findings fail the
+job and appear in its output.
+
+Coverage is limited to Python distributions represented in the Linux-resolved
+lock export and advisories known to pip-audit's configured vulnerability
+service. It does not scan native OS libraries, drivers, bundled system
+components, source code, or dependencies unavailable to that advisory source.
+Platform-specific lock alternatives are not independently audited on Windows
+or macOS by this job. Findings require maintainer review and deliberate
+dependency changes.
