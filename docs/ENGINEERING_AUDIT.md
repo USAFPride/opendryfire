@@ -198,16 +198,22 @@ default-device usability or full-duplex timing.
 Session, calibration and configuration paths are built with `pathlib` beneath
 `Path.home() / ".dryfire"`, which is structurally portable, but the Windows
 job does not exercise creation or round trips there. Vault export accepts
-user-provided paths and writes UTF-8, while tracker-date formatting uses
-`strftime("%-m/%-d/%Y")`, a POSIX directive not supported by Windows' CRT;
-tracker export may fail on Windows. Default encoding is otherwise not used in
-the export writes inspected. Verify Unicode names and data in a temporary
-directory before claiming vault portability. An isolated Windows temporary
+user-provided paths and now reads and writes UTF-8 explicitly. Tracker dates
+now use numeric month/day/year formatting without a POSIX-only `strftime`
+directive. Verify Unicode names and data in a temporary directory before
+claiming vault portability. An isolated Windows temporary
 directory check passed nested Unicode path creation, UTF-8 session-text write
 and read, and UTF-8 JSON configuration round trips with Unicode keys/values.
 This checks Python/path and text behavior; it does not exercise the app's
-tracker append path, whose date formatting remains a blocker for Windows vault
-validation.
+tracker append path on Windows hardware.
+
+Windows portability regression run: **200 passed, 1 xfailed, 13 warnings in
+40.54 seconds**. The xfail is the strict expected failure for the upstream F15
+mismatch. This result predates the Unicode content round-trip assertion added
+afterward; that assertion remains unverified. It uses the existing
+`Session.save()` / `Session.load()` JSON contract to check Unicode in serialized
+`target_name` and `notes`. No result from failed pytest basetemp attempts is
+counted.
 
 The fork PR run
 [51039970976](https://github.com/USAFPride/opendryfire/actions/runs/51039970976)

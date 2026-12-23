@@ -163,7 +163,7 @@ def session_note(
 
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
     return path, body
 
 
@@ -180,8 +180,9 @@ def append_to_tracker(
     just before its closing marker.
     """
     path = paths.tracker
-    existing = path.read_text() if path.exists() else ""
-    stamp = date.today().strftime("%-m/%-d/%Y")
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    today = date.today()
+    stamp = f"{today.month}/{today.day}/{today.year}"
     line = f"- {stamp} — {format_summary_line(session, target)}"
 
     if MARKER_BEGIN in existing and MARKER_END in existing:
@@ -196,7 +197,7 @@ def append_to_tracker(
 
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(updated)
+        path.write_text(updated, encoding="utf-8")
     return path, line
 
 

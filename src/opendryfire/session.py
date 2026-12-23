@@ -160,12 +160,12 @@ class Session:
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.finished = self.finished or datetime.now().isoformat(timespec="seconds")
-        path.write_text(json.dumps(self.to_dict(), indent=2))
+        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
         return path
 
     @classmethod
     def load(cls, path: Path) -> "Session":
-        d = json.loads(path.read_text())
+        d = json.loads(path.read_text(encoding="utf-8"))
         reps = [
             Rep(
                 index=r["index"],
