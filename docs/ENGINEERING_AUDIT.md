@@ -506,3 +506,25 @@ here. Pytest is deferred to standard PowerShell.
 Windows regression run: **223 passed, 1 skipped, 1 xfailed, 13 warnings in 40.37 seconds**. The skipped case is the vault symlink test where the host denies symlink creation; the expected failure remains the F15 mismatch.
 
 Remaining validation gaps: nested session rep/shot fields are not fully schema-validated; some calibration load conversion and JSON errors lack a uniform recovery message; other state readers (including detector and dot measurement, intentionally outside this batch) still need consistent malformed-input handling. Audio bounds are positivity and finiteness checks, not measured operational upper limits. No detection or scoring behavior was changed.
+
+## Filesystem write and containment review (2026-12-23)
+
+Session JSON, preferences and audio calibration now use same-directory
+temporary files, flush and fsync the completed contents, and replace the
+destination atomically. Existing POSIX mode bits are copied to the replacement;
+Windows uses the platform replacement behavior. Failed serialization or
+replacement leaves the prior destination intact and cleans up the temporary
+file. Vault note and tracker writes use the same pattern, with resolved-root
+containment rechecked before reads, after directory creation and immediately
+before replacement. Regression coverage checks failed replacement preservation,
+temporary cleanup and symlink escape refusal where the host supports symlinks.
+
+Residual risk: path validation and replacement still have a narrow TOCTOU
+window because portable Python path APIs do not provide one cross-platform,
+directory-handle-relative no-follow replace primitive. An attacker able to
+mutate the selected vault concurrently could race the final check. On Windows,
+open handles or antivirus software may also cause `os.replace` to fail; this
+preserves the old file and surfaces the error. Atomic replacement does not
+guarantee directory-entry durability after sudden power loss on every OS.
+
+Batch 15 Windows regression run: **226 passed, 2 skipped, 1 xfailed, 13 warnings in 42.25 seconds**. One skip is the pre-existing vault symlink test; the additional skip is the new pre-write symlink containment test. Both skip when Windows host policy denies directory-symlink creation, so the escape check is not exercised on that host. The xfail remains the expected F15 mismatch. Atomic serialization/replacement failure tests passed and confirmed that the original file remains intact and temporary files are cleaned up.

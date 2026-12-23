@@ -70,6 +70,15 @@ class VaultPaths:
             raise ValueError(f"{label} resolves outside the configured vault") from exc
         return destination
 
+    def _recheck_destination(self, path: Path, label: str) -> None:
+        """Revalidate immediately before I/O; this narrows, but cannot erase, TOCTOU."""
+        root = self.root.expanduser().resolve()
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{label} resolves outside the configured vault") from exc
+
     @property
     def tracker(self) -> Path:
         return self._within_root(self.tracker_name, "vault tracker name")
@@ -183,8 +192,10 @@ def session_note(
     body = "\n".join(lines)
 
     if write:
+        paths._recheck_destination(path, "vault session note")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        paths._recheck_destination(path, "vault session note")
+        _write_vault_text(paths, path, body, "vault session note")
     return path, body
 
 
@@ -201,6 +212,7 @@ def append_to_tracker(
     just before its closing marker.
     """
     path = paths.tracker
+    paths._recheck_destination(path, "vault tracker")
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
     today = date.today()
     stamp = f"{today.month}/{today.day}/{today.year}"
@@ -217,9 +229,38 @@ def append_to_tracker(
         updated = existing.rstrip() + block
 
     if write:
+        paths._recheck_destination(path, "vault tracker")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(updated, encoding="utf-8")
+        paths._recheck_destination(path, "vault tracker")
+        _write_vault_text(paths, path, updated, "vault tracker")
     return path, line
+
+
+def _write_vault_text(paths: VaultPaths, path: Path, text: str, label: str) -> None:
+    """Replace a vault file atomically after a final resolved containment check."""
+    import os
+    import tempfile
+
+    paths._recheck_destination(path, label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    paths._recheck_destination(path, label)
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        paths._recheck_destination(path, label)
+        if mode is not None and os.name != "nt":
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def current_week(plan_start: date, today: date | None = None) -> int:

@@ -63,6 +63,7 @@ from .geometry import (
 )
 from .plans import PlanError, bundled_plans, load_plan
 from .session import Rep, Session, ShotRecord, calibration_path, sessions_dir
+from .storage import atomic_write_json
 from .targets import TARGETS, group_stats
 from .ui import click_calibration, draw_overlay, scoreboard
 from .vault import VaultPaths, append_to_tracker, session_note
@@ -165,8 +166,7 @@ def _prefs() -> dict:
 
 
 def _save_prefs(d: dict) -> None:
-    ROOT.mkdir(parents=True, exist_ok=True)
-    (ROOT / "config.json").write_text(json.dumps(d, indent=2))
+    atomic_write_json(ROOT / "config.json", d)
 
 
 def _plan(args):  # noqa: ANN001, ANN201
@@ -1047,10 +1047,7 @@ def cmd_audiocal(args) -> int:  # noqa: ANN001
     for line in cal.lines():
         print(f"  {line}")
 
-    ROOT.mkdir(parents=True, exist_ok=True)
-    (ROOT / "audio.json").write_text(
-        json.dumps({"floor": cal.floor, "ratio": cal.ratio}, indent=2)
-    )
+    atomic_write_json(ROOT / "audio.json", {"floor": cal.floor, "ratio": cal.ratio})
     print(f"\nSaved to {ROOT / 'audio.json'}")
     if not cal.ok:
         print("\nRe-run after improving the setup; the current floor will miss shots.")

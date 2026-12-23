@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .targets import GroupStats, ScaledTarget, group_stats
+from .storage import atomic_write_json
 
 # A laser cartridge fires the instant the striker falls, so the flash and the
 # click are simultaneous in the world. This window only has to absorb the
@@ -160,9 +161,8 @@ class Session:
         return d
 
     def save(self, path: Path) -> Path:
-        path.parent.mkdir(parents=True, exist_ok=True)
         self.finished = self.finished or datetime.now().isoformat(timespec="seconds")
-        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        atomic_write_json(path, self.to_dict())
         return path
 
     @classmethod
