@@ -19,6 +19,8 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+
 from .targets import GroupStats, ScaledTarget, group_stats
 
 # A laser cartridge fires the instant the striker falls, so the flash and the
@@ -165,8 +167,25 @@ class Session:
 
     @classmethod
     def load(cls, path: Path) -> "Session":
-        d = json.loads(path.read_text(encoding="utf-8"))
-        reps = [
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("session JSON must contain an object")
+            required = {"block", "started", "setup_key", "target_name", "scale", "stand_distance_ft", "sim_distance_yd"}
+            missing = required - set(d)
+            allowed = required | {"reps", "par_history", "notes", "finished"}
+            if missing or set(d) - allowed:
+                raise ValueError(f"session metadata fields invalid (missing: {sorted(missing)}, unknown: {sorted(set(d) - allowed)})")
+            for key in required - {"scale", "stand_distance_ft", "sim_distance_yd"}:
+                if not isinstance(d[key], str):
+                    raise ValueError(f"session {key} must be text")
+            for key in ("scale", "stand_distance_ft", "sim_distance_yd"):
+                value = d[key]
+                if type(value) not in (int, float) or not np.isfinite(value) or value < 0 or (key == "scale" and value == 0):
+                    raise ValueError(f"session {key} must be finite and in range")
+            if not isinstance(d.get("reps", []), list) or not isinstance(d.get("par_history", []), list):
+                raise ValueError("session reps and par_history must be arrays")
+            reps = [
             Rep(
                 index=r["index"],
                 shots=[ShotRecord(**s) for s in r.get("shots", [])],
@@ -175,9 +194,11 @@ class Session:
                 valid=r.get("valid", True),
                 note=r.get("note", ""),
             )
-            for r in d.pop("reps", [])
-        ]
-        return cls(reps=reps, **d)
+                for r in d.pop("reps", [])
+            ]
+            return cls(reps=reps, **d)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, KeyError) as exc:
+            raise ValueError(f"invalid session JSON: {exc}; preserve the file and inspect or restore it") from exc
 
 
 def pair_events(

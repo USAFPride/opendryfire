@@ -482,3 +482,27 @@ Open security concerns remain the incomplete validation and error handling for
 plan, detector, session, and other persisted JSON data; the race window if a
 vault symlink changes after containment validation; dependency advisory
 monitoring; and complete third-party/native redistribution notice review.
+
+## Batch 14 persisted settings validation (2026-12-23)
+
+General preferences (`config.json`) and saved audio onset settings
+(`audio.json`) now require JSON objects with recognized keys and validated
+field types and ranges. Missing files retain their previous defaults. Malformed
+JSON, wrong top-level types, unknown fields and invalid values now raise clear
+file-specific errors rather than silently falling back. Session loading checks
+required metadata, optional collection types, text fields and finite numeric
+ranges while retaining older sessions that omit optional fields. Regression
+tests cover valid and missing settings plus malformed values. Dot-measurement
+and detector-specific settings were intentionally left unchanged.
+
+Calibration review found the Batch 13 checks for matrix shape/finiteness,
+dimensions, scale, distance, point pairs and drift signature. Remaining gaps
+include stricter required-field and semantic consistency checks, JSON parse
+errors without calibration-specific context, and a load path that does not
+uniformly wrap all malformed array conversion errors. Session rep and shot
+records also need deeper nested validation beyond the metadata scope completed
+here. Pytest is deferred to standard PowerShell.
+
+Windows regression run: **223 passed, 1 skipped, 1 xfailed, 13 warnings in 40.37 seconds**. The skipped case is the vault symlink test where the host denies symlink creation; the expected failure remains the F15 mismatch.
+
+Remaining validation gaps: nested session rep/shot fields are not fully schema-validated; some calibration load conversion and JSON errors lack a uniform recovery message; other state readers (including detector and dot measurement, intentionally outside this batch) still need consistent malformed-input handling. Audio bounds are positivity and finiteness checks, not measured operational upper limits. No detection or scoring behavior was changed.

@@ -144,9 +144,23 @@ def _prefs() -> dict:
     p = ROOT / "config.json"
     if p.exists():
         try:
-            return json.loads(p.read_text())
-        except json.JSONDecodeError:
-            return {}
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("config.json must contain a JSON object")
+            allowed = {"camera", "vault", "vault_sessions", "vault_tracker", "vault_plan_note"}
+            if set(data) - allowed:
+                raise ValueError("config.json contains unknown settings")
+            if "camera" in data and (
+                type(data["camera"]) not in (int, str)
+                or (type(data["camera"]) is int and data["camera"] < 0)
+            ):
+                raise ValueError("config.json camera must be a non-negative index or device name")
+            for key in allowed - {"camera"}:
+                if key in data and not isinstance(data[key], str):
+                    raise ValueError(f"config.json {key} must be text")
+            return data
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"invalid config.json: {exc}; repair or remove this file") from exc
     return {}
 
 
@@ -986,11 +1000,20 @@ def _load_onset_config() -> OnsetConfig:
     p = ROOT / "audio.json"
     if p.exists():
         try:
-            d = json.loads(p.read_text())
-            return OnsetConfig(**{k: v for k, v in d.items()
-                                  if k in OnsetConfig.__annotations__})
-        except (json.JSONDecodeError, TypeError):
-            pass
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("audio.json must contain a JSON object")
+            allowed = OnsetConfig.__annotations__
+            if set(d) - set(allowed):
+                raise ValueError("audio.json contains unknown settings")
+            for key, value in d.items():
+                if type(value) not in ((int,) if key == "warmup_blocks" else (int, float)):
+                    raise ValueError(f"audio.json {key} has the wrong type")
+                if not np.isfinite(value) or value <= 0:
+                    raise ValueError(f"audio.json {key} must be finite and positive")
+            return OnsetConfig(**d)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"invalid audio.json: {exc}; run dryfire audiocal again") from exc
     return OnsetConfig()
 
 
