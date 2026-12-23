@@ -215,6 +215,22 @@ afterward; that assertion remains unverified. It uses the existing
 `target_name` and `notes`. No result from failed pytest basetemp attempts is
 counted.
 
+On Windows hardware, a Logitech C922 was opened through OpenCV's DirectShow
+backend at index 0. A 60-second continuous read completed in 60.31 seconds
+with 1,484 frames, zero capture failures and consistent 640x480,
+RGB-compatible three-channel frames. Release succeeded; reopening index 0 and
+reading another frame succeeded, followed by clean release. The image was
+displayed. Reconnect behavior remains pending. Raspberry Pi validation remains
+pending.
+
+An earlier five-second microphone capture attempt from the C922 through MME,
+DirectSound, WASAPI and WDM-KS failed inside the Codex sandbox with PortAudio
+errors. Those sandbox failures were not reproduced outside the sandbox. A
+five-second C922 WASAPI capture then succeeded on device 21 at 48 kHz stereo:
+240,000 samples per channel, peak amplitude 0.20834433. This confirms standalone
+capture on that host. Full-duplex audio timing, physical USB disconnect/reconnect
+behavior and Raspberry Pi validation remain pending.
+
 The fork PR run
 [51039970976](https://github.com/USAFPride/opendryfire/actions/runs/51039970976)
 ran on 2026-12-22 at commit `81d4142`. Windows and Linux ARM64 dependency jobs
@@ -225,5 +241,9 @@ collection and also failed during `Run tests`; CLI checks were skipped. Its
 specific failure is not summarized here because logs were not reviewed in this
 audit. These CI checks do not establish Windows camera, audio-device,
 filesystem or vault behavior. Before expanding support claims,
-record OS, backend and device versions, compare requested and delivered camera
-formats, reconnect devices, and check 48 kHz full-duplex audio.
+record OS, backend and device versions, reconnect devices, and check 48 kHz
+full-duplex audio. For run
+[51336030993](https://github.com/USAFPride/opendryfire/actions/runs/51336030993)
+on commit `718fc66`, Ubuntu 24.04 test and CLI checks passed, and Linux ARM64
+and Windows dependency compatibility jobs passed. The macOS 15 job was
+canceled before any steps executed, so this run has no macOS validation.
