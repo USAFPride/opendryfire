@@ -610,3 +610,71 @@ artifacts, inventorying bundled native libraries and their notices (including
 OpenCV, NumPy, SciPy and PortAudio), preserving all upstream license files,
 and reviewing applicable LGPL-2.1 FFmpeg and LGPL-3.0 Qt obligations in the
 non-headless Linux OpenCV wheel before redistribution.
+
+## Consolidated readiness summary
+
+This summary consolidates the evidence above; detailed measurements, CI runs,
+security findings and licensing analysis remain in their original sections.
+
+### Completed requirements
+
+- Python 3.12 locked Windows x64 dependency installation, compatibility and
+  imports passed. Linux ARM64 dependency compatibility passed in CI. The
+  Windows regression suite most recently reported **226 passed, 2 skipped,
+  1 xfailed, 13 warnings in 42.25 seconds**. The skips are symlink tests
+  blocked by host policy; the xfail is the documented F15 mismatch.
+- Vault path validation rejects traversal, absolute, drive-qualified and UNC
+  paths, resolves destinations under the selected root, and rechecks
+  containment around writes. Session, preferences, audio settings and vault
+  exports use same-directory atomic replacement with failure cleanup tests.
+- Persisted preferences, audio settings and session metadata have regression
+  coverage for compatibility and malformed values. Batch 13 and Batch 15
+  details are recorded above.
+- CI has read-only job permissions and a weekly/manual locked Python dependency
+  audit. Packaging checks verified the project wheel includes Apache-2.0
+  `LICENSE` and attribution `NOTICE`; the project license is unchanged.
+
+### Primary acceptance blockers
+
+- Raspberry Pi hardware validation remains outstanding. ARM64 dependency CI
+  verifies package compatibility only; it does not establish camera, audio,
+  desktop, permission or reconnect behavior on Raspberry Pi hardware.
+- PR #1 run [51336030993](https://github.com/USAFPride/opendryfire/actions/runs/51336030993)
+  passed Ubuntu test and CLI checks and Linux ARM64 and Windows dependency
+  compatibility jobs. Its macOS 15 job was canceled before execution. This is
+  the verified PR-run evidence available in this audit, not a live PR status
+  check. Current review state, mergeability and branch protection should be
+  verified in ChatGPT before acceptance.
+
+### Distribution-specific blocker
+
+- Binary redistribution clearance is not established. Exact wheel contents
+  and notices remain uninspected. Before shipping a combined bundle, inventory
+  native NumPy, SciPy, OpenCV and PortAudio components and notices, and resolve
+  the Linux OpenCV wheel's LGPL-2.1 FFmpeg and LGPL-3.0 Qt obligations.
+
+### Deferred improvements
+
+- Resolve the canceled/failed macOS CI compatibility work. It is secondary
+  platform compatibility work and does not replace the primary Raspberry Pi
+  hardware acceptance blocker.
+- Validate nested session rep/shot schemas and complete strict validation for
+  remaining persisted detector/dot state and calibration error paths.
+- Reduce the residual vault symlink TOCTOU window; current portable checks
+  narrow but cannot eliminate concurrent path replacement races.
+- Extend advisory review to platform-native libraries, build dependencies and
+  Windows/macOS-specific lock selections; maintain action pins.
+- Complete hardware validation on representative macOS, Windows and Linux
+  devices, including reconnect behavior and full-duplex audio timing.
+- Refresh stale test counts in README and CLAUDE.md and establish repository
+  vulnerability reporting and ownership guidance.
+
+### Batch 16 closure
+
+Batch 16 consolidated the recorded engineering, security, CI and packaging
+evidence into this readiness summary. It is closed for documentation. Primary
+acceptance remains blocked on Raspberry Pi hardware validation; macOS CI
+compatibility is secondary work. Combined binary redistribution remains a
+separate distribution-specific blocker until exact artifacts and LGPL/native
+notices are reviewed. PR #1 run evidence is recorded above; live PR state is
+not asserted here.
