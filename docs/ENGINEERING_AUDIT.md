@@ -315,3 +315,138 @@ artifact identity, not license compliance.
 **Status:** no application network, telemetry or update behavior found;
 bundled resource access was verified after installation; strict offline
 execution and complete third-party/native redistribution review remain open.
+
+## Read-only security review (2026-12-23)
+
+Scope: inspected `src/opendryfire`, `pyproject.toml`, `uv.lock`, the tracked
+GitHub Actions workflow, and the data/privacy descriptions in the repository.
+This was a static review. No application code, tests, workflow, dependency
+versions or temporary directories were changed. No live vulnerability database
+scan was available: `uv` is not installed in this environment, and no advisory
+feed was queried. Findings below are prioritized from the reviewed source;
+they are not a penetration test.
+
+### Findings by severity
+
+**High: none identified in the reviewed surface.** No unsafe executable
+serialization (`pickle`, `eval`, or `exec`), shell command construction,
+network client, credential access, or remote upload path was found. Runtime
+persistence uses JSON and TOML. The only subprocess call invokes the fixed
+`system_profiler SPCameraDataType -json` argument list on macOS, with no shell,
+user-supplied command or interpolated argument.
+
+**Medium — validate persisted configuration and calibration/session schemas.**
+TOML plans have useful structural checks, but numeric range/type validation is
+incomplete: for example a positive denominator can be infinite, and block
+counts, duration, par values and strings are converted without comprehensive
+bounds. Local JSON loaders are inconsistent: preferences recover from malformed
+JSON, while detector configuration and calibration/session loading can raise
+uncaught parse/type errors; `TargetFrame.from_dict` accepts array shapes and
+numeric values without a complete invariant check. These files are normally
+user-owned data under `~/.dryfire`, so the primary impact is malformed or
+corrupted local input causing crashes, invalid geometry or resource-heavy
+settings rather than remote code execution. Priority: define strict schemas,
+finite-number and reasonable-size/range checks, then report actionable recovery
+errors; apply the same policy to all JSON state readers.
+
+**Medium — constrain optional vault output paths.** `dryfire vault` accepts
+user-selected root, session-folder and tracker-name values. `VaultPaths` joins
+folder/name values directly to the chosen root, without rejecting absolute
+paths or `..` components. This is user-configured local file output, and export
+is opt-in, so no untrusted remote trigger was found; however, a mistaken or
+malicious config can direct Markdown writes outside the selected vault. The
+append operation also reads and rewrites the selected tracker file. Priority:
+validate folder/name as relative paths confined under the explicit vault root,
+resolve the destination and verify containment, and make the overwrite/append
+behavior explicit before writing.
+
+**Low — make CI token permissions explicit.** `.github/workflows/tests.yml`
+uses ordinary `pull_request` (not `pull_request_target`), does not reference
+secrets, and pins `actions/checkout` and `astral-sh/setup-uv` to full commit
+SHAs. It does not declare workflow/job `permissions`, so GitHub repository
+settings determine the token default. The current jobs appear not to need API
+write access. Priority: set least privilege explicitly, normally
+`permissions: contents: read`, to protect against future repository-default
+changes and make the trust boundary reviewable. The workflow runs dependency
+installation and tests on pull-request code, so maintain the full-SHA pinning
+and review updates to action SHAs before changing them.
+
+**Low — add automated dependency advisory review.** `uv.lock` pins versions
+and artifact hashes, which supports repeatable artifact selection but does not
+show whether those versions have known advisories. The current workflow checks
+lock consistency, frozen installation and imports, but has no vulnerability
+scanner or Dependabot configuration in the reviewed files. No specific
+vulnerable package was confirmed in this audit. Priority: enable a maintained
+advisory source (such as GitHub dependency alerts/Dependabot) and periodically
+review direct and transitive findings, with native components considered too.
+
+### Filesystem, credentials and privacy observations
+
+Persistent session, calibration, detector and preference state is stored under
+`~/.dryfire` by default. Session JSON includes training measurements and
+timestamps; optional Markdown export can copy summaries into a user-selected
+notes vault. No credential/token fields or upload behavior were found. Camera
+frames and microphone samples are processed for capture/scoring/calibration;
+this review found no code saving those raw media streams as session records.
+The application does not set restrictive permissions on its state directory or
+files, so confidentiality depends on the operating system account and its
+filesystem permissions. Users should treat `~/.dryfire` and any configured
+vault as personal data and back them up accordingly. This review did not
+inspect a real user's files.
+
+### Remediation order
+
+1. Constrain vault destinations and validate numeric/configuration schemas;
+   handle malformed local JSON consistently with actionable errors.
+2. Enable automated dependency advisory monitoring and review platform-native
+   library advisories during dependency updates.
+
+No confirmed remote exploit or credential exposure was identified. The medium
+items are local-input and local-file-write hardening opportunities; the
+workflow and advisory items are preventive controls.
+
+## Batch 13 security hardening and regression results (2026-12-23)
+
+Vault output destinations now reject absolute paths and parent traversal, then
+resolve destinations and require them to remain beneath the resolved vault
+root. This also rejects a session-folder symlink that resolves outside the
+root. Ordinary nested relative paths and the existing default folder and
+tracker names remain supported. The tracker append implementation and its
+marker-bounded behavior are unchanged.
+
+`TargetFrame.from_dict` now requires a finite 3x3 homography, two non-negative
+integer image dimensions, a positive finite scale, a non-negative finite
+stand distance, finite coordinate pairs, and a finite one-dimensional drift
+signature capped at 4096 values. Existing calibration persistence is covered
+by the save/load round-trip test, which continues to verify scoring behavior
+after loading. Invalid calibration data raises `ValueError`; missing keys and
+basic type conversion failures include a recalibration hint.
+
+Standard PowerShell regression run: **207 passed, 1 skipped, 1 xfailed,
+13 warnings in 39.78 seconds**. The skipped test is the vault symlink-escape
+case: its host could not create a directory symlink, so the test reports a
+skip rather than treating an OS privilege/policy restriction as an application
+failure. The containment check is exercised when symlink creation is
+available. The xfail is the pre-existing strict expected failure for the
+upstream F15 mismatch. These are synthetic regression results, not camera or
+audio hardware observations.
+
+Remaining security concerns: plan and other persisted JSON schemas are not yet
+uniformly strict; malformed detector and session state can still produce
+uncaught parse/type errors. Vault root is explicitly user-selected, so writes
+inside that root remain intentional; path validation does not provide
+concurrency-safe protection against a symlink being swapped between validation
+and file access. CI token permissions and automated dependency advisory
+permissions are now least-privilege; automated dependency advisory monitoring
+and third-party/native redistribution notices remain open.
+
+### Least-privilege CI permissions
+
+Each job in `.github/workflows/tests.yml` now declares `permissions:
+contents: read`. This is sufficient for the workflow's checkout steps and the
+jobs do not request API write access or use secrets. The push, pull-request and
+manual triggers, pinned action SHAs, matrix jobs, and Windows/Linux ARM64
+dependency checks are unchanged. Static compatibility review found no step
+that requires broader token permissions. The workflow itself was not executed
+locally; its test and platform checks remain governed by CI. Dependency
+advisory monitoring and complete third-party/native notice review remain open.

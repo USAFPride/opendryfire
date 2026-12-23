@@ -13,6 +13,8 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.os }}
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -60,6 +62,8 @@ jobs:
 
   windows-dependencies:
     name: Windows dependency compatibility
+    permissions:
+      contents: read
     runs-on: windows-2022
 
     steps:
@@ -93,6 +97,8 @@ jobs:
 
   linux-arm64-dependencies:
     name: Linux ARM64 dependency compatibility
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04-arm
 
     steps:

@@ -49,13 +49,26 @@ class VaultPaths:
     tracker_name: str = DEFAULT_TRACKER_NAME
     plan_note: str = ""
 
+    def _within_root(self, value: str, label: str) -> Path:
+        """Resolve a configured relative destination and refuse vault escapes."""
+        candidate = Path(value)
+        if not value or candidate.is_absolute() or any(part == ".." for part in candidate.parts):
+            raise ValueError(f"{label} must be a non-empty relative path inside the vault")
+        root = self.root.expanduser().resolve()
+        destination = (root / candidate).resolve()
+        try:
+            destination.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{label} resolves outside the configured vault") from exc
+        return destination
+
     @property
     def tracker(self) -> Path:
-        return self.root / self.tracker_name
+        return self._within_root(self.tracker_name, "vault tracker name")
 
     @property
     def sessions(self) -> Path:
-        return self.root / self.session_folder
+        return self._within_root(self.session_folder, "vault session folder")
 
     def exists(self) -> bool:
         return self.root.is_dir()
