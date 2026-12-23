@@ -5,12 +5,34 @@ from opendryfire.geometry import TargetFrame
 from opendryfire.vault import VaultPaths
 
 
-@pytest.mark.parametrize("name", ["../outside.md", "sub/../../outside.md", "C:/outside.md", "/outside.md"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../outside.md",
+        "sub/../../outside.md",
+        "C:/outside.md",
+        "C:outside.md",
+        "/outside.md",
+        r"\\server\share\outside.md",
+        "//server/share/outside.md",
+    ],
+)
 def test_vault_tracker_rejects_paths_outside_root(tmp_path, name):
     paths = VaultPaths(root=tmp_path / "vault", tracker_name=name)
 
     with pytest.raises(ValueError, match="relative path|outside"):
         _ = paths.tracker
+
+
+def test_vault_allows_nested_relative_paths(tmp_path):
+    paths = VaultPaths(
+        root=tmp_path / "vault",
+        tracker_name="notes/tracker.md",
+        session_folder="sessions/archive",
+    )
+
+    assert paths.tracker == (tmp_path / "vault" / "notes" / "tracker.md").resolve()
+    assert paths.sessions == (tmp_path / "vault" / "sessions" / "archive").resolve()
 
 
 def test_vault_rejects_symlink_escape(tmp_path):

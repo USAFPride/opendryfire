@@ -16,6 +16,7 @@ overwrites a line a human wrote.
 
 from __future__ import annotations
 
+import ntpath
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -52,7 +53,14 @@ class VaultPaths:
     def _within_root(self, value: str, label: str) -> Path:
         """Resolve a configured relative destination and refuse vault escapes."""
         candidate = Path(value)
-        if not value or candidate.is_absolute() or any(part == ".." for part in candidate.parts):
+        windows_drive, _ = ntpath.splitdrive(value)
+        if (
+            not value
+            or candidate.is_absolute()
+            or windows_drive
+            or value.startswith(("\\\\", "//"))
+            or any(part == ".." for part in candidate.parts)
+        ):
             raise ValueError(f"{label} must be a non-empty relative path inside the vault")
         root = self.root.expanduser().resolve()
         destination = (root / candidate).resolve()

@@ -414,6 +414,15 @@ root. Ordinary nested relative paths and the existing default folder and
 tracker names remain supported. The tracker append implementation and its
 marker-bounded behavior are unchanged.
 
+The follow-up cross-platform check also parses configured values using Windows
+drive syntax on every platform. Drive-qualified values (including `C:relative`)
+and UNC spellings with either slash style are rejected on POSIX as well as
+Windows, where `pathlib.Path` alone would interpret some of them as ordinary
+relative names. Regression cases cover drive-absolute, drive-relative, UNC,
+POSIX absolute, and traversal values; a nested relative tracker and session
+path remains accepted and resolved under the vault root. Existing rejection
+assertions remain in place.
+
 `TargetFrame.from_dict` now requires a finite 3x3 homography, two non-negative
 integer image dimensions, a positive finite scale, a non-negative finite
 stand distance, finite coordinate pairs, and a finite one-dimensional drift
@@ -422,14 +431,23 @@ by the save/load round-trip test, which continues to verify scoring behavior
 after loading. Invalid calibration data raises `ValueError`; missing keys and
 basic type conversion failures include a recalibration hint.
 
-Standard PowerShell regression run: **207 passed, 1 skipped, 1 xfailed,
-13 warnings in 39.78 seconds**. The skipped test is the vault symlink-escape
+The earlier Standard PowerShell regression run, before the cross-platform path
+cases, reported **207 passed, 1 skipped, 1 xfailed, 13 warnings in 39.78
+seconds**. The skipped test is the vault symlink-escape
 case: its host could not create a directory symlink, so the test reports a
 skip rather than treating an OS privilege/policy restriction as an application
 failure. The containment check is exercised when symlink creation is
 available. The xfail is the pre-existing strict expected failure for the
 upstream F15 mismatch. These are synthetic regression results, not camera or
 audio hardware observations.
+
+After adding the cross-platform path cases, the Windows regression run
+completed with **211 passed, 1 skipped, 1 xfailed, 13 warnings in 40.42
+seconds**. The warnings are NumPy 2.5 deprecation warnings emitted from
+`sounddevice.py` during integration tests. The symlink escape test was skipped
+because the host did not permit directory symlink creation; the xfail remains
+the expected F15 mismatch. These are synthetic regression results, not camera
+or audio hardware observations.
 
 Remaining security concerns: plan and other persisted JSON schemas are not yet
 uniformly strict; malformed detector and session state can still produce
