@@ -888,3 +888,18 @@ still have unverified OpenCV index mappings, so the GUI requires an explicit
 numeric index for those devices. MSMF remains the default and may still take
 about 29 seconds to initialize; cancellation of a blocked native open or read
 waits for that call to return before camera release.
+
+#### Batch 23 GUI preference persistence validation
+
+GUI preference persistence validation succeeded. The preview stores camera
+index, backend, requested resolution and FPS, and window geometry in the
+GUI-only `~/.dryfire/gui.json` file. Save and Restore Defaults are explicit;
+invalid saved values leave defaults in place with a visible warning. The CLI
+`config.json` and shared capture defaults remain separate. Synthetic tests
+cover save/reload, atomic storage, invalid and off-screen values, unsupported
+backend selection, and preference controls during asynchronous capture stop.
+
+The final regression run reported **281 passed, 2 skipped, zero failures, 13
+warnings in 36.62 seconds**. The warnings remain the known sounddevice 0.5.6 /
+NumPy 2.5.2 shape-assignment deprecation. Tests used isolated temporary
+directories; no personal GUI or CLI configuration was included in the patch.

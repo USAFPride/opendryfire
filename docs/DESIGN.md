@@ -915,3 +915,21 @@ over a bounded window, before the GUI's latest-frame queue drops frames. The
 GUI reports size from the delivered frame and measured capture FPS, not driver
 property claims or timer repaint frequency. These settings affect generic
 preview only; no calibration or scoring format is changed.
+
+## 24. GUI-only persistent preview preferences
+
+The desktop shell stores explicit preview settings and window geometry in
+`~/.dryfire/gui.json`, separate from the CLI's `config.json`. A strict schema
+accepts only numeric camera index 0–99, supported backend, listed resolution
+and FPS choices, and bounded window coordinates and size. This reuses the
+project's atomic JSON writer. Malformed, unsupported or unreadable preferences
+leave the GUI at defaults with a visible warning and do not overwrite the file.
+DirectShow preferences are rejected on other platforms. Saved window positions
+outside all available screens are ignored.
+
+Save is explicit. Restore Defaults changes controls and window geometry in
+memory; Save is needed to replace the stored choices. Both actions are disabled
+while capture or asynchronous shutdown owns the camera. The saved camera
+selection is a numeric index, so native names with unverified index mappings
+are never persisted as if their identity had been established. These settings
+do not modify shared capture defaults, calibration or scoring state.

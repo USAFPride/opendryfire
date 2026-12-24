@@ -14,9 +14,11 @@ from opendryfire.gui import MainWindow, PAGES, WebcamCaptureWorker
 
 
 @pytest.fixture(autouse=True)
-def no_native_discovery(monkeypatch):
+def isolated_gui_state(monkeypatch, tmp_path):
     from opendryfire import devices
+    from opendryfire import gui
     monkeypatch.setattr(devices, "list_devices", lambda: [])
+    monkeypatch.setattr(gui, "gui_prefs_path", lambda: tmp_path / "gui.json")
 
 
 @pytest.fixture(scope="module")
@@ -32,6 +34,124 @@ def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     assert window.pages.currentIndex() == 2
     label = window.pages.currentWidget().findChild(QLabel, "pageDescription")
     assert label.text() == PAGES[2][1]
+    window.close()
+
+
+def test_gui_save_and_restore_defaults_without_touching_cli_config(app, monkeypatch, tmp_path):
+    import json
+    from opendryfire import gui
+
+    monkeypatch.setattr(gui.platform, "system", lambda: "Windows")
+    path = tmp_path / "gui.json"
+    monkeypatch.setattr(gui, "gui_prefs_path", lambda: path)
+    cli_config = tmp_path / "config.json"
+    cli_config.write_text('{"camera": 9}', encoding="utf-8")
+    window = MainWindow()
+    window.camera_index.setValue(4)
+    window.backend_selector.setCurrentIndex(1)
+    window.resolution_selector.setCurrentIndex(0)
+    window.fps_selector.setCurrentIndex(0)
+    window.resize(700, 500)
+    window.save_preferences_button.click()
+    assert "saved" in window.preferences_status.text().lower()
+    assert json.loads(path.read_text(encoding="utf-8"))["camera_index"] == 4
+    assert cli_config.read_text(encoding="utf-8") == '{"camera": 9}'
+    window.close()
+
+    restored = MainWindow()
+    assert restored.camera_index.value() == 4
+    assert restored.backend_selector.currentData() == "dshow_mjpg"
+    assert restored.resolution_selector.currentData() == (640, 480)
+    assert restored.fps_selector.currentData() == 30
+    assert restored.size().width() == 700
+    assert restored.size().height() == 500
+    restored.restore_defaults_button.click()
+    assert restored.camera_index.value() == 0
+    assert restored.backend_selector.currentData() == "default"
+    assert restored.resolution_selector.currentData() == (1280, 720)
+    assert restored.fps_selector.currentData() == 60
+    assert restored.size().width() == 900
+    assert "Click Save" in restored.preferences_status.text()
+    assert json.loads(path.read_text(encoding="utf-8"))["camera_index"] == 4
+    restored.close()
+
+
+def test_invalid_gui_preferences_show_warning_and_keep_defaults(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+
+    path = tmp_path / "gui.json"
+    path.write_text('{broken', encoding="utf-8")
+    monkeypatch.setattr(gui, "gui_prefs_path", lambda: path)
+    window = MainWindow()
+    assert window.camera_index.value() == 0
+    assert window.backend_selector.currentData() == "default"
+    assert "ignored" in window.preferences_status.text()
+    assert path.read_text(encoding="utf-8") == '{broken'
+    window.close()
+
+
+def test_gui_preferences_save_failure_is_visible(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+
+    def fail(*args):
+        raise OSError("mock disk failure")
+
+    monkeypatch.setattr(gui, "save_gui_preferences", fail)
+    window = MainWindow()
+    window.save_preferences_button.click()
+    assert "mock disk failure" in window.preferences_status.text()
+    assert not (tmp_path / "gui.json").exists()
+    window.close()
+
+
+def test_directshow_preference_on_other_platform_uses_defaults(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+    from opendryfire.gui_preferences import GuiPreferences, save_gui_preferences
+
+    path = tmp_path / "gui.json"
+    save_gui_preferences(path, GuiPreferences(2, "dshow_mjpg", 1920, 1080, 30))
+    monkeypatch.setattr(gui, "gui_prefs_path", lambda: path)
+    monkeypatch.setattr(gui.platform, "system", lambda: "Darwin")
+    window = MainWindow()
+    assert window.backend_selector.currentData() == "default"
+    assert window.camera_index.value() == 0
+    assert "ignored" in window.preferences_status.text()
+    window.close()
+
+
+def test_saved_window_position_off_screen_is_ignored(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+    from opendryfire.gui_preferences import GuiPreferences, save_gui_preferences
+
+    path = tmp_path / "gui.json"
+    save_gui_preferences(path, GuiPreferences(window_geometry=(10000, 10000, 700, 500)))
+    monkeypatch.setattr(gui, "gui_prefs_path", lambda: path)
+    window = MainWindow()
+    assert window.size().width() == 900
+    assert "off screen" in window.preferences_status.text()
+    window.close()
+
+
+def test_preference_controls_remain_disabled_until_worker_finishes(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+
+    class QuickWorker(gui.WebcamCaptureWorker):
+        def run(self):
+            self._stop_event.wait(0.03)
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", QuickWorker)
+    window = MainWindow()
+    window.start_preview()
+    assert not window.save_preferences_button.isEnabled()
+    assert not window.restore_defaults_button.isEnabled()
+    window.save_preferences()
+    window.restore_defaults()
+    assert not (tmp_path / "gui.json").exists()
+    window.stop_preview()
+    assert not window.save_preferences_button.isEnabled()
+    assert _wait_for(lambda: window._worker is None)
+    assert window.save_preferences_button.isEnabled()
+    assert window.restore_defaults_button.isEnabled()
     window.close()
 
 

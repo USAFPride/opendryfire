@@ -13,7 +13,7 @@ import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QThread, QTimer, Qt, Slot
+from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot
 from PySide6.QtGui import QImage, QPixmap
 
 from PySide6.QtWidgets import (
@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .gui_preferences import GuiPreferences, gui_prefs_path, load_gui_preferences, save_gui_preferences
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -92,7 +94,7 @@ def _thread_identity() -> str:
 PAGES = (
     ("Camera preview", "Camera preview is not implemented yet."),
     ("Device settings", "Device settings are not implemented yet."),
-    ("Preferences", "Preferences are not implemented yet."),
+    ("Preferences", "Save preview preferences or restore defaults."),
     ("Diagnostics", "Diagnostics are not implemented yet."),
 )
 
@@ -301,12 +303,77 @@ class MainWindow(QMainWindow):
                 label = QLabel(description, page)
                 label.setObjectName("pageDescription")
                 page_layout.addWidget(label)
+                if title == "Preferences":
+                    self.save_preferences_button = QPushButton("Save", page)
+                    self.restore_defaults_button = QPushButton("Restore Defaults", page)
+                    self.preferences_status = QLabel("GUI preferences are saved separately.", page)
+                    page_layout.addWidget(self.save_preferences_button)
+                    page_layout.addWidget(self.restore_defaults_button)
+                    page_layout.addWidget(self.preferences_status)
+                    self.save_preferences_button.clicked.connect(self.save_preferences)
+                    self.restore_defaults_button.clicked.connect(self.restore_defaults)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
         layout.addWidget(self.navigation)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
+        self._load_preferences()
+
+    def _load_preferences(self) -> None:
+        try:
+            prefs = load_gui_preferences(gui_prefs_path())
+            if prefs.backend == _DSHOW_MJPG and platform.system() != "Windows":
+                raise ValueError("DirectShow preference is unavailable on this platform")
+            self._apply_preferences(prefs)
+        except ValueError as exc:
+            _LOG.warning("GUI preferences ignored: %s", exc)
+            self.preferences_status.setText(f"GUI preferences ignored: {exc}")
+
+    def _apply_preferences(self, prefs: GuiPreferences) -> None:
+        self.camera_choice.setCurrentIndex(0)
+        self.camera_index.setValue(prefs.camera_index)
+        self.backend_selector.setCurrentIndex(self.backend_selector.findData(prefs.backend))
+        for row in range(self.resolution_selector.count()):
+            if tuple(self.resolution_selector.itemData(row)) == (prefs.width, prefs.height):
+                self.resolution_selector.setCurrentIndex(row)
+                break
+        self.fps_selector.setCurrentIndex(self.fps_selector.findData(prefs.fps))
+        if prefs.window_geometry is not None:
+            rect = QRect(*prefs.window_geometry)
+            if any(screen.availableGeometry().intersects(rect)
+                   for screen in QApplication.screens()):
+                self.setGeometry(rect)
+            else:
+                self.preferences_status.setText("Saved window position is off screen; using default.")
+
+    def save_preferences(self) -> None:
+        if self._worker is not None:
+            return
+        width, height = self.resolution_selector.currentData()
+        prefs = GuiPreferences(
+            camera_index=(self.camera_index.value() if self.camera_choice.currentData() is None
+                          else self.camera_choice.currentData()),
+            backend=self.backend_selector.currentData(), width=width, height=height,
+            fps=self.fps_selector.currentData(),
+            window_geometry=(self.x(), self.y(), self.width(), self.height()),
+        )
+        try:
+            prefs = GuiPreferences.from_dict(prefs.to_dict())
+            save_gui_preferences(gui_prefs_path(), prefs)
+        except (OSError, ValueError) as exc:
+            _LOG.warning("Could not save GUI preferences: %s", exc)
+            self.preferences_status.setText(f"Could not save GUI preferences: {exc}")
+            return
+        self.preferences_status.setText("GUI preferences saved.")
+
+    def restore_defaults(self) -> None:
+        if self._worker is not None:
+            return
+        self._apply_preferences(GuiPreferences())
+        self.resize(900, 600)
+        self.move(0, 0)
+        self.preferences_status.setText("Defaults restored. Click Save to keep them.")
 
     def _backend_changed(self) -> None:
         if self._worker is not None:
@@ -343,6 +410,8 @@ class MainWindow(QMainWindow):
         self.camera_index.setEnabled(False)
         self.resolution_selector.setEnabled(False)
         self.fps_selector.setEnabled(False)
+        self.save_preferences_button.setEnabled(False)
+        self.restore_defaults_button.setEnabled(False)
         self._preview_timer.start()
         _LOG.info("Starting preview timer and worker for camera index %s", index)
         self._worker.start()
@@ -364,6 +433,8 @@ class MainWindow(QMainWindow):
                 self.camera_index.setEnabled(False)
                 self.resolution_selector.setEnabled(False)
                 self.fps_selector.setEnabled(False)
+                self.save_preferences_button.setEnabled(False)
+                self.restore_defaults_button.setEnabled(False)
                 _LOG.debug("stop returning while awaiting completion worker=%#x", id(worker))
                 return
             self._worker = None
@@ -375,6 +446,8 @@ class MainWindow(QMainWindow):
         self.camera_index.setEnabled(self.camera_choice.currentData() is None)
         self.resolution_selector.setEnabled(True)
         self.fps_selector.setEnabled(True)
+        self.save_preferences_button.setEnabled(True)
+        self.restore_defaults_button.setEnabled(True)
         self.preview.clear()
         self.preview.setText("Preview stopped")
         _LOG.debug("stop restored controls timer_active=%s start_enabled=%s stop_enabled=%s",
@@ -467,6 +540,8 @@ class MainWindow(QMainWindow):
         self.camera_index.setEnabled(self.camera_choice.currentData() is None)
         self.resolution_selector.setEnabled(True)
         self.fps_selector.setEnabled(True)
+        self.save_preferences_button.setEnabled(True)
+        self.restore_defaults_button.setEnabled(True)
         _LOG.info("Preview worker finished; controls restored")
         _LOG.debug("completion restored controls pending_frame_discarded=%s", frame is not None)
         _LOG.debug("completion exit active=%r timer_active=%s start_enabled=%s stop_enabled=%s",
