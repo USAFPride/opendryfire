@@ -994,3 +994,26 @@ and the offscreen GUI file reported **36 passed**. The base run retained 13
 known sounddevice/NumPy warnings; each run also reported a pytest cache write
 warning caused by this sandbox. These local runs do not prove base-install Qt
 isolation; the new Windows CI phase checks that in a fresh environment.
+
+#### Ubuntu base-install GUI test collection correction
+
+The Ubuntu job after Batch 25 stopped during collection of `test_gui.py` with
+`ModuleNotFoundError: No module named 'PySide6'` at its `QtCore` import. The
+optional-dependency skip guard appeared below that import, so it could not
+skip the module in the base installation. The preceding Ubuntu run failed at
+the same line; the last successful Ubuntu run predates the GUI test file.
+This was an existing collection defect rather than a Batch 25 dependency,
+timing or runner failure. The skip guard now runs before every PySide6 import.
+The Batch 25 exclusion of `test_gui.py` from Windows base tests remains a
+separate, conservative CI selection; the full base suite can now collect the
+module and skip it when Qt is absent.
+
+Local Windows validation used `uv sync --frozen --python 3.12` to remove Qt;
+isolated import and distribution checks confirmed PySide6-Essentials and
+shiboken6 were absent. Before the correction, GUI test collection reproduced
+the same `ModuleNotFoundError`. Afterward the full base regression reported
+**251 passed, 3 skipped, 13 known sounddevice/NumPy warnings in 35.91 seconds**.
+The optional `gui` extra was restored with frozen sync, and the offscreen GUI
+test file reported **36 passed in 0.77 seconds**. Both runs used a workspace
+temporary directory and disabled pytest's cache plugin because this sandbox
+denies writes to the usual pytest cache path.
