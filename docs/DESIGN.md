@@ -987,11 +987,16 @@ synthetic records.
 
 The Live Events page uses the same asynchronous webcam worker and latest-frame
 queue as Camera preview. It displays a scaled live image and accepts generic
-`InputEvent` records from an injectable source with start, stop and poll
-operations. Event timestamps, kind and short detail text appear in a bounded
+`InputEvent` records from an injectable source. `InputEventWorker` initializes,
+owns and closes that source on a dedicated thread; producers implement
+`initialize`, bounded `read_events(timeout)` and `close`. Events cross to the
+GUI through a 100-item queue that drops the oldest on overflow, and the GUI
+drains at most 25 per timer tick. Empty reads use a stop-aware backoff to avoid
+a busy loop. Source failures are reduced to exception type and shown without
+driver text. Event timestamps, kind and short detail text appear in a bounded
 200-line history with a counter and clear action. Start and Stop share the
 existing camera ownership rules; a second capture cannot overlap, Stop returns
-to idle only after camera release, and close follows deferred shutdown. The
+to idle only after camera and event-source cleanup, and close follows deferred shutdown. The
 default event source is passive; this page does not invoke detector, calibration,
 scoring or session-writing services. Synthetic GUI tests validate event display,
 history clearing, invalid event rejection, asynchronous stop and control restore.

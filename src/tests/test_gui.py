@@ -408,27 +408,32 @@ def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, mon
         def latest_frame(self): return None
         def _elapsed(self, event): pass
 
+    import threading
     class Source:
-        def __init__(self): self.started = 0; self.stopped = 0; self.polled = 0
-        def start(self): self.started += 1
-        def stop(self): self.stopped += 1
-        def poll(self):
+        def __init__(self):
+            self.started = 0; self.stopped = 0; self.polled = 0
+            self.ready = threading.Event(); self.closed = threading.Event()
+        def initialize(self): self.started += 1; self.ready.set()
+        def close(self): self.stopped += 1; self.closed.set()
+        def read_events(self, timeout):
             self.polled += 1
-            return [InputEvent("synthetic", float(self.polled))]
+            return [InputEvent("synthetic", float(self.polled))] if self.polled <= 2 else []
 
     monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
     window = MainWindow()
     source = Source()
     window._input_event_source = source
     window.start_live_events()
+    assert source.ready.wait(1)
     assert window._live_events_active and source.started == 1
+    assert _wait_for(lambda: source.polled >= 1)
     window._poll_live_events()
     window._poll_live_events()
     assert window._live_event_count == 2
-    assert source.polled == 2
+    assert source.polled >= 1
     window.stop_live_events()
     assert not window._live_event_timer.isActive()
-    assert source.stopped == 1
+    assert _wait_for(lambda: source.stopped == 1)
     assert window._worker is not None
     assert not window.live_events_start_button.isEnabled()
     worker = window._worker
@@ -437,6 +442,91 @@ def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, mon
     assert window._worker is None
     assert window.live_events_start_button.isEnabled()
     assert not window.live_events_stop_button.isEnabled()
+    window.close()
+
+
+def test_input_event_worker_initializes_delivers_bounded_events_and_cleans_up(app):
+    import threading
+    import time
+    from opendryfire.gui import InputEventWorker
+
+    ready = threading.Event()
+    closed = threading.Event()
+
+    class Producer:
+        def initialize(self): ready.set()
+        def read_events(self, timeout):
+            time.sleep(min(timeout, 0.005))
+            return [InputEvent("synthetic", time.monotonic())]
+        def close(self): closed.set()
+
+    worker = InputEventWorker(Producer())
+    worker.start()
+    assert ready.wait(1)
+    assert _wait_for(lambda: worker.events.qsize() > 0)
+    worker.stop()
+    assert worker.wait(1000)
+    assert closed.is_set()
+    assert worker.events.maxsize == 100
+    events = worker.latest_events(5)
+    assert events and all(event.kind == "synthetic" for event in events)
+
+
+def test_input_event_worker_propagates_source_errors_and_still_cleans_up(app):
+    import threading
+    from opendryfire.gui import InputEventWorker
+
+    closed = threading.Event()
+
+    class FailingProducer:
+        def initialize(self): pass
+        def read_events(self, timeout): raise RuntimeError("private driver text")
+        def close(self): closed.set()
+
+    worker = InputEventWorker(FailingProducer())
+    worker.start()
+    assert worker.wait(1000)
+    assert "RuntimeError" in worker.error
+    assert "private driver text" not in worker.error
+    assert closed.is_set()
+
+
+def test_live_event_source_can_restart_after_stop(app, monkeypatch):
+    from opendryfire import gui
+
+    class FakeWorker(QObject):
+        finished = Signal()
+        error = None
+        def __init__(self, *args, **kwargs): super().__init__(); self.running = False
+        def start(self): self.running = True
+        def stop(self): self.running = False
+        def isRunning(self): return self.running
+        def latest_frame(self): return None
+        def _elapsed(self, event): pass
+
+    class Producer:
+        def __init__(self): self.initialized = 0; self.closed = 0
+        def initialize(self): self.initialized += 1
+        def read_events(self, timeout): return []
+        def close(self): self.closed += 1
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
+    window = MainWindow()
+    source = Producer()
+    window._input_event_source = source
+    for _ in range(2):
+        window.start_live_events()
+        event_worker = window._input_event_worker
+        assert event_worker is not None
+        window.stop_live_events()
+        event_worker.wait(1000)
+        window._input_event_worker_finished()
+        camera_worker = window._worker
+        camera_worker.running = False
+        window._worker_finished(camera_worker)
+        assert window._input_event_worker is None
+    assert source.initialized == 2
+    assert source.closed == 2
     window.close()
 
 

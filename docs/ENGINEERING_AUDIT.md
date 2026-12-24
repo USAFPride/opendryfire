@@ -997,12 +997,17 @@ production data, detector or scoring behavior was changed.
 #### GUI Live Events page
 
 The GUI adds a Live Events page that uses the existing asynchronous webcam
-worker, bounded latest-frame queue and deferred release lifecycle. It shows a
+worker, bounded latest-frame queue and deferred release lifecycle. A dedicated
+`InputEventWorker` initializes and owns the injectable source, polls off the GUI
+thread, closes it in `finally`, sanitizes source errors, and delivers through a
+100-event queue with oldest-first eviction. The UI drains at most 25 events per
+timer tick; empty reads back off with a stop-aware wait. It shows a
 live preview, a counter, timestamped generic event history, and clear/reset
-controls. Its injectable `InputEventSource` interface supports start, stop and
-poll; the default implementation is passive. Synthetic tests cover event
+controls. Its injectable `InputEventSource` interface provides initialize,
+bounded read and close operations; the default implementation is passive. Synthetic tests cover event
 timestamps, count, clear, invalid events, source polling, stop while camera
-ownership remains active and control restoration after completion. The page
+ownership remains active, event-source errors and cleanup, restart, bounded
+delivery, and control restoration after both workers complete. The page
 does not invoke laser detection, calibration, scoring or session persistence.
 No existing session schema, CLI behavior, camera settings or dependencies were
 changed. The recorded prior acceptance baseline remains 311 regression tests;

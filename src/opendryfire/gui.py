@@ -61,16 +61,69 @@ class InputEvent:
 
 
 class InputEventSource:
-    """Interface for a GUI event producer; future integrations may implement poll."""
+    """Blocking producer interface executed and owned by InputEventWorker."""
 
-    def start(self) -> None:  # pragma: no cover - interface default is passive
+    def initialize(self) -> None:  # pragma: no cover - interface default is passive
         pass
 
-    def stop(self) -> None:  # pragma: no cover - interface default is passive
-        pass
-
-    def poll(self) -> list[InputEvent]:  # pragma: no cover - interface default is passive
+    def read_events(self, timeout: float) -> list[InputEvent]:  # pragma: no cover
+        """Return promptly or within timeout so stop requests are observed."""
         return []
+
+    def close(self) -> None:  # pragma: no cover - interface default is passive
+        pass
+
+
+class InputEventWorker(QThread):
+    """Own one event source and deliver events through a bounded latest queue."""
+
+    def __init__(self, source: InputEventSource, parent=None) -> None:
+        super().__init__(parent)
+        self.source = source
+        self.events: queue.Queue[InputEvent] = queue.Queue(maxsize=100)
+        self.error: str | None = None
+        self._stop_event = threading.Event()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def latest_events(self, limit: int = 25) -> list[InputEvent]:
+        result = []
+        while len(result) < limit:
+            try:
+                result.append(self.events.get_nowait())
+            except queue.Empty:
+                break
+        return result
+
+    def run(self) -> None:
+        try:
+            self.source.initialize()
+            while not self._stop_event.is_set():
+                events = self.source.read_events(0.05)
+                for event in events:
+                    if self._stop_event.is_set():
+                        break
+                    if not isinstance(event, InputEvent) or not math.isfinite(event.timestamp):
+                        raise ValueError("input event source returned an invalid event")
+                    try:
+                        self.events.put_nowait(event)
+                    except queue.Full:
+                        try:
+                            self.events.get_nowait()
+                        except queue.Empty:
+                            pass
+                        self.events.put_nowait(event)
+                if not events:
+                    self._stop_event.wait(0.01)
+        except Exception as exc:
+            self.error = f"Input event source failed ({type(exc).__name__})."
+        finally:
+            try:
+                self.source.close()
+            except Exception as exc:
+                if self.error is None:
+                    self.error = f"Input event source cleanup failed ({type(exc).__name__})."
 
 
 class IlluminationAnalyzer:
@@ -596,6 +649,7 @@ class MainWindow(QMainWindow):
         self._illumination_failures_seen = 0
         self._illumination_session_active = False
         self._input_event_source: InputEventSource = InputEventSource()
+        self._input_event_worker: InputEventWorker | None = None
         self._live_events_active = False
         self._live_events_stopping = False
         self._live_event_count = 0
@@ -640,22 +694,20 @@ class MainWindow(QMainWindow):
             self.live_event_status.setText("Camera is busy; stop the current preview first.")
             return
         self._live_events_active = True
-        try:
-            self._input_event_source.start()
-        except Exception:
-            self._live_events_active = False
-            self.live_event_status.setText("Input event source failed to start.")
-            return
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(True)
         self.live_preview.setText("Starting live camera preview…")
         self.live_event_status.setText("Live events active; waiting for camera frames.")
         self._live_event_timer.start()
+        event_worker = InputEventWorker(self._input_event_source, self)
+        self._input_event_worker = event_worker
+        event_worker.finished.connect(self._input_event_worker_finished)
+        event_worker.start()
         self.start_preview()
         if self._worker is None:
             self._live_events_active = False
             self._live_event_timer.stop()
-            self._input_event_source.stop()
+            event_worker.stop()
             self.live_events_start_button.setEnabled(True)
             self.live_events_stop_button.setEnabled(False)
 
@@ -669,13 +721,16 @@ class MainWindow(QMainWindow):
         self._live_events_stopping = True
         self._live_event_timer.stop()
         try:
-            self._input_event_source.stop()
-        except Exception:
-            self.live_event_status.setText("Input event source reported a stop error.")
+            event_worker = self._input_event_worker
+            if event_worker is not None and event_worker.isRunning():
+                event_worker.stop()
+        except RuntimeError:
+            self.live_event_status.setText("Input event source shutdown failed.")
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(False)
         self.live_event_status.setText("Stopping live events; waiting for camera release.")
         self.stop_preview()
+        self._finish_live_event_shutdown_if_ready()
 
     def clear_live_events(self) -> None:
         self._live_event_history.clear()
@@ -701,9 +756,13 @@ class MainWindow(QMainWindow):
         if not self._live_events_active:
             return
         try:
-            events = self._input_event_source.poll()
+            event_worker = self._input_event_worker
+            events = event_worker.latest_events(25) if event_worker is not None else []
             for event in events:
                 self.record_input_event(event)
+            if event_worker is not None and event_worker.error:
+                self.live_event_status.setText(event_worker.error)
+                self.stop_live_events()
         except (TypeError, ValueError):
             self.live_event_status.setText("Input event source returned invalid event data.")
             self.stop_live_events()
@@ -725,6 +784,34 @@ class MainWindow(QMainWindow):
             self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
         self.live_event_status.setText("Live events active; camera frame received.")
+
+    def _input_event_worker_finished(self) -> None:
+        worker = self._input_event_worker
+        if worker is None:
+            return
+        for event in worker.latest_events(100):
+            self.record_input_event(event)
+        if worker.error:
+            self.live_event_status.setText(worker.error)
+            if self._live_events_active:
+                self.stop_live_events()
+        if not self._live_events_active:
+            self._input_event_worker = None
+            self._finish_live_event_shutdown_if_ready()
+
+    def _finish_live_event_shutdown_if_ready(self) -> None:
+        event_worker = self._input_event_worker
+        if self._live_events_active or self._worker is not None:
+            return
+        if event_worker is not None and event_worker.isRunning():
+            return
+        if event_worker is not None:
+            self._input_event_worker = None
+        self._live_events_stopping = False
+        self.live_events_start_button.setEnabled(True)
+        self.live_events_stop_button.setEnabled(False)
+        if self.live_event_status.text().startswith("Stopping"):
+            self.live_event_status.setText("Live events stopped.")
 
     def open_selected_session(self, *_args) -> None:
         item = self.session_list.currentItem()
@@ -1178,12 +1265,14 @@ class MainWindow(QMainWindow):
             self._live_events_stopping = False
             self._live_event_timer.stop()
             try:
-                self._input_event_source.stop()
-            except Exception:
-                pass
-            self.live_events_start_button.setEnabled(True)
-            self.live_events_stop_button.setEnabled(False)
-            self.live_event_status.setText("Live events stopped.")
+                event_worker = self._input_event_worker
+                if event_worker is not None and event_worker.isRunning():
+                    event_worker.stop()
+                elif event_worker is not None:
+                    self._input_event_worker = None
+            except RuntimeError:
+                self.live_event_status.setText("Input event source shutdown failed.")
+            self._finish_live_event_shutdown_if_ready()
         self._refresh_diagnostics()
         _LOG.debug("completion cleared worker reference")
         if self._closing:
@@ -1228,6 +1317,11 @@ class MainWindow(QMainWindow):
             self.stop_preview()
             event.ignore()
             return
+        event_worker = getattr(self, "_input_event_worker", None)
+        if event_worker is not None and event_worker.isRunning():
+            event_worker.stop()
+            event_worker.wait(1000)
+        self._input_event_worker = None
         self.stop_preview()
         self._diagnostics_timer.stop()
         self._live_event_timer.stop()
