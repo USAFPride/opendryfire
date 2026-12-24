@@ -985,6 +985,17 @@ optional fields; it does not introduce a new persistence format or edit saved
 sessions. Tests redirect the session directory to temporary storage and use
 synthetic records.
 
+The Live Events page uses the same asynchronous webcam worker and latest-frame
+queue as Camera preview. It displays a scaled live image and accepts generic
+`InputEvent` records from an injectable source with start, stop and poll
+operations. Event timestamps, kind and short detail text appear in a bounded
+200-line history with a counter and clear action. Start and Stop share the
+existing camera ownership rules; a second capture cannot overlap, Stop returns
+to idle only after camera release, and close follows deferred shutdown. The
+default event source is passive; this page does not invoke detector, calibration,
+scoring or session-writing services. Synthetic GUI tests validate event display,
+history clearing, invalid event rejection, asynchronous stop and control restore.
+
 The first GUI launch shows a setup guide on Camera preview and step-by-step
 instructions under Device settings. Verified discovery records can be selected
 by index; unverified native names remain informational and require a numeric

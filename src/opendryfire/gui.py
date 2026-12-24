@@ -12,6 +12,7 @@ import math
 import os
 import platform
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QPlainTextEdit,
+    QRadioButton,
     QStackedWidget,
     QSpinBox,
     QVBoxLayout,
@@ -47,6 +49,28 @@ _DSHOW_MJPG = "dshow_mjpg"
 _BACKEND_NAMES = {"MSMF", "DSHOW", "AVFOUNDATION", "V4L2", "GSTREAMER", "FFMPEG"}
 _INIT_STAGES = {"VideoCapture opening", "property configuration and frame retries",
                 "identity verification"}
+
+
+@dataclass(frozen=True)
+class InputEvent:
+    """Generic GUI input event; deliberately carries no scoring semantics."""
+
+    kind: str
+    timestamp: float
+    detail: str = ""
+
+
+class InputEventSource:
+    """Interface for a GUI event producer; future integrations may implement poll."""
+
+    def start(self) -> None:  # pragma: no cover - interface default is passive
+        pass
+
+    def stop(self) -> None:  # pragma: no cover - interface default is passive
+        pass
+
+    def poll(self) -> list[InputEvent]:  # pragma: no cover - interface default is passive
+        return []
 
 
 class IlluminationAnalyzer:
@@ -223,6 +247,7 @@ PAGES = (
     ("Preferences", "Save, back up or restore preview preferences."),
     ("Diagnostics", "Current capture status and recent GUI logs."),
     ("Sessions", "Browse saved session records."),
+    ("Live Events", "View camera preview and generic input events."),
 )
 
 
@@ -534,6 +559,32 @@ class MainWindow(QMainWindow):
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
+                elif title == "Live Events":
+                    self.live_preview = QLabel("Live event preview stopped", page)
+                    self.live_preview.setObjectName("liveEventPreview")
+                    self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    self.live_preview.setMinimumSize(320, 200)
+                    self.live_event_status = QLabel("Events stopped.", page)
+                    self.live_event_count = QLabel("Event count: 0", page)
+                    self.live_event_history = QPlainTextEdit(page)
+                    self.live_event_history.setObjectName("liveEventHistory")
+                    self.live_event_history.setReadOnly(True)
+                    event_controls = QHBoxLayout()
+                    self.live_events_start_button = QPushButton("Start live events", page)
+                    self.live_events_stop_button = QPushButton("Stop live events", page)
+                    self.live_events_stop_button.setEnabled(False)
+                    self.live_events_clear_button = QPushButton("Clear history", page)
+                    event_controls.addWidget(self.live_events_start_button)
+                    event_controls.addWidget(self.live_events_stop_button)
+                    event_controls.addWidget(self.live_events_clear_button)
+                    page_layout.addWidget(self.live_preview, 2)
+                    page_layout.addWidget(self.live_event_status)
+                    page_layout.addWidget(self.live_event_count)
+                    page_layout.addLayout(event_controls)
+                    page_layout.addWidget(self.live_event_history, 1)
+                    self.live_events_start_button.clicked.connect(self.start_live_events)
+                    self.live_events_stop_button.clicked.connect(self.stop_live_events)
+                    self.live_events_clear_button.clicked.connect(self.clear_live_events)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
@@ -544,6 +595,14 @@ class MainWindow(QMainWindow):
         self._illumination = IlluminationAnalyzer()
         self._illumination_failures_seen = 0
         self._illumination_session_active = False
+        self._input_event_source: InputEventSource = InputEventSource()
+        self._live_events_active = False
+        self._live_events_stopping = False
+        self._live_event_count = 0
+        self._live_event_history: deque[str] = deque(maxlen=200)
+        self._live_event_timer = QTimer(self)
+        self._live_event_timer.setInterval(40)
+        self._live_event_timer.timeout.connect(self._poll_live_events)
         self._capture_state = "Idle"
         self._set_capture_state("Idle")
         self._setup_frame_seen = False
@@ -572,6 +631,100 @@ class MainWindow(QMainWindow):
         for path in paths:
             self.session_list.addItem(path.name)
         self.session_status.setText(f"{len(paths)} saved session(s). Select one and open it.")
+
+    def start_live_events(self) -> None:
+        """Start the existing asynchronous preview and generic event source."""
+        if self._live_events_active:
+            return
+        if self._worker is not None:
+            self.live_event_status.setText("Camera is busy; stop the current preview first.")
+            return
+        self._live_events_active = True
+        try:
+            self._input_event_source.start()
+        except Exception:
+            self._live_events_active = False
+            self.live_event_status.setText("Input event source failed to start.")
+            return
+        self.live_events_start_button.setEnabled(False)
+        self.live_events_stop_button.setEnabled(True)
+        self.live_preview.setText("Starting live camera preview…")
+        self.live_event_status.setText("Live events active; waiting for camera frames.")
+        self._live_event_timer.start()
+        self.start_preview()
+        if self._worker is None:
+            self._live_events_active = False
+            self._live_event_timer.stop()
+            self._input_event_source.stop()
+            self.live_events_start_button.setEnabled(True)
+            self.live_events_stop_button.setEnabled(False)
+
+    def stop_live_events(self) -> None:
+        """Stop polling immediately and defer control restoration until release."""
+        if not self._live_events_active and self._worker is None:
+            self.live_events_start_button.setEnabled(True)
+            self.live_events_stop_button.setEnabled(False)
+            return
+        self._live_events_active = False
+        self._live_events_stopping = True
+        self._live_event_timer.stop()
+        try:
+            self._input_event_source.stop()
+        except Exception:
+            self.live_event_status.setText("Input event source reported a stop error.")
+        self.live_events_start_button.setEnabled(False)
+        self.live_events_stop_button.setEnabled(False)
+        self.live_event_status.setText("Stopping live events; waiting for camera release.")
+        self.stop_preview()
+
+    def clear_live_events(self) -> None:
+        self._live_event_history.clear()
+        self._live_event_count = 0
+        self.live_event_history.clear()
+        self.live_event_count.setText("Event count: 0")
+
+    def record_input_event(self, event: InputEvent) -> None:
+        """Append a generic synthetic/source event to bounded GUI history."""
+        if not isinstance(event, InputEvent):
+            raise TypeError("event source must return InputEvent records")
+        if not math.isfinite(event.timestamp):
+            raise ValueError("event timestamp must be finite")
+        stamp = f"{event.timestamp:.3f}"
+        detail = " ".join(str(event.detail).split())[:160]
+        line = f"{stamp} | {event.kind[:48]}" + (f" | {detail}" if detail else "")
+        self._live_event_history.append(line)
+        self._live_event_count += 1
+        self.live_event_history.setPlainText("\n".join(self._live_event_history))
+        self.live_event_count.setText(f"Event count: {self._live_event_count}")
+
+    def _poll_live_events(self) -> None:
+        if not self._live_events_active:
+            return
+        try:
+            events = self._input_event_source.poll()
+            for event in events:
+                self.record_input_event(event)
+        except (TypeError, ValueError):
+            self.live_event_status.setText("Input event source returned invalid event data.")
+            self.stop_live_events()
+
+        worker = self._worker
+        if worker is None:
+            return
+        frame = worker.latest_frame()
+        if frame is None:
+            if worker.error:
+                self.live_event_status.setText("Camera error; stopping live events.")
+                self.stop_live_events()
+            return
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        height, width = rgb.shape[:2]
+        image = QImage(rgb.data, width, height, rgb.strides[0],
+                       QImage.Format.Format_RGB888).copy()
+        self.live_preview.setPixmap(QPixmap.fromImage(image).scaled(
+            self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+        self.live_event_status.setText("Live events active; camera frame received.")
 
     def open_selected_session(self, *_args) -> None:
         item = self.session_list.currentItem()
@@ -1020,6 +1173,17 @@ class MainWindow(QMainWindow):
         self._set_capture_state("Closing" if self._closing else "Failed" if error else "Stopped")
         self._snapshot_capture_diagnostics()
         self._worker = None
+        if self._live_events_active or self._live_events_stopping:
+            self._live_events_active = False
+            self._live_events_stopping = False
+            self._live_event_timer.stop()
+            try:
+                self._input_event_source.stop()
+            except Exception:
+                pass
+            self.live_events_start_button.setEnabled(True)
+            self.live_events_stop_button.setEnabled(False)
+            self.live_event_status.setText("Live events stopped.")
         self._refresh_diagnostics()
         _LOG.debug("completion cleared worker reference")
         if self._closing:
@@ -1056,6 +1220,8 @@ class MainWindow(QMainWindow):
                   self.start_button.isEnabled(), self.stop_button.isEnabled())
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
+        if getattr(self, "_live_events_active", False):
+            self.stop_live_events()
         worker = self._worker
         if worker is not None and worker.isRunning():
             self._closing = True
@@ -1064,6 +1230,7 @@ class MainWindow(QMainWindow):
             return
         self.stop_preview()
         self._diagnostics_timer.stop()
+        self._live_event_timer.stop()
         event.accept()
 
 

@@ -994,6 +994,20 @@ directory to temporary storage. Coverage includes empty state, listing, opening,
 rendered fields and malformed-file handling. No existing session schema,
 production data, detector or scoring behavior was changed.
 
+#### GUI Live Events page
+
+The GUI adds a Live Events page that uses the existing asynchronous webcam
+worker, bounded latest-frame queue and deferred release lifecycle. It shows a
+live preview, a counter, timestamped generic event history, and clear/reset
+controls. Its injectable `InputEventSource` interface supports start, stop and
+poll; the default implementation is passive. Synthetic tests cover event
+timestamps, count, clear, invalid events, source polling, stop while camera
+ownership remains active and control restoration after completion. The page
+does not invoke laser detection, calibration, scoring or session persistence.
+No existing session schema, CLI behavior, camera settings or dependencies were
+changed. The recorded prior acceptance baseline remains 311 regression tests;
+the new GUI tests add coverage beyond that baseline.
+
 #### Batch 25 CI coverage
 
 The Windows 2022 job now runs the base synthetic regression suite after a

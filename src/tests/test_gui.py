@@ -10,7 +10,9 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtCore import QEventLoop, QTimer
 
-from opendryfire.gui import IlluminationAnalyzer, MainWindow, PAGES, WebcamCaptureWorker
+from opendryfire.gui import (
+    IlluminationAnalyzer, InputEvent, MainWindow, PAGES, WebcamCaptureWorker,
+)
 from opendryfire.session import Rep, Session, ShotRecord
 
 
@@ -188,8 +190,8 @@ def test_gui_restore_rejects_platform_incompatible_backup(app, monkeypatch, tmp_
 
 def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     window = MainWindow()
-    assert window.navigation.count() == len(PAGES) == 5
-    assert [window.navigation.item(i).text() for i in range(5)] == [p[0] for p in PAGES]
+    assert window.navigation.count() == len(PAGES) == 6
+    assert [window.navigation.item(i).text() for i in range(6)] == [p[0] for p in PAGES]
     window.navigation.setCurrentRow(2)
     assert window.pages.currentIndex() == 2
     label = window.pages.currentWidget().findChild(QLabel, "pageDescription")
@@ -373,6 +375,78 @@ def test_session_browser_reports_malformed_file_without_changing_it(app, tmp_pat
     assert "Could not open broken.json" in window.session_status.text()
     assert "invalid session JSON" in window.session_status.text()
     assert malformed.read_text(encoding="utf-8") == "{broken"
+    window.close()
+
+
+def test_live_events_show_synthetic_timestamped_history_and_clear(app):
+    window = MainWindow()
+    window.record_input_event(InputEvent("synthetic_press", 12.345, "fixture event"))
+    window.record_input_event(InputEvent("synthetic_release", 12.678))
+    assert window._live_event_count == 2
+    assert "Event count: 2" == window.live_event_count.text()
+    history = window.live_event_history.toPlainText()
+    assert "12.345 | synthetic_press | fixture event" in history
+    assert "12.678 | synthetic_release" in history
+    window.clear_live_events()
+    assert window._live_event_count == 0
+    assert window.live_event_history.toPlainText() == ""
+    window.close()
+
+
+def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):
+    from opendryfire import gui
+
+    class FakeWorker(QObject):
+        finished = Signal()
+        error = None
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+            self.running = False
+        def start(self): self.running = True
+        def stop(self): self.running = False
+        def isRunning(self): return self.running
+        def latest_frame(self): return None
+        def _elapsed(self, event): pass
+
+    class Source:
+        def __init__(self): self.started = 0; self.stopped = 0; self.polled = 0
+        def start(self): self.started += 1
+        def stop(self): self.stopped += 1
+        def poll(self):
+            self.polled += 1
+            return [InputEvent("synthetic", float(self.polled))]
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
+    window = MainWindow()
+    source = Source()
+    window._input_event_source = source
+    window.start_live_events()
+    assert window._live_events_active and source.started == 1
+    window._poll_live_events()
+    window._poll_live_events()
+    assert window._live_event_count == 2
+    assert source.polled == 2
+    window.stop_live_events()
+    assert not window._live_event_timer.isActive()
+    assert source.stopped == 1
+    assert window._worker is not None
+    assert not window.live_events_start_button.isEnabled()
+    worker = window._worker
+    worker.running = False
+    window._worker_finished(worker)
+    assert window._worker is None
+    assert window.live_events_start_button.isEnabled()
+    assert not window.live_events_stop_button.isEnabled()
+    window.close()
+
+
+def test_live_events_reject_invalid_event_and_clean_up_source(app):
+    window = MainWindow()
+    with pytest.raises(TypeError, match="InputEvent"):
+        window.record_input_event({"kind": "bad"})
+    with pytest.raises(ValueError, match="timestamp"):
+        window.record_input_event(InputEvent("bad", float("nan")))
+    assert window._live_event_count == 0
     window.close()
 
 
