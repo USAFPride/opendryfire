@@ -903,3 +903,65 @@ The final regression run reported **281 passed, 2 skipped, zero failures, 13
 warnings in 36.62 seconds**. The warnings remain the known sounddevice 0.5.6 /
 NumPy 2.5.2 shape-assignment deprecation. Tests used isolated temporary
 directories; no personal GUI or CLI configuration was included in the patch.
+
+#### GUI diagnostics and dark-preview investigation
+
+The read-only Diagnostics page reports application and library versions, actual
+camera backend, delivered resolution, measured capture FPS, startup to first
+captured frame, cumulative read failures and up to 80 recent GUI log messages.
+It does not write frames or alter camera controls. Synthetic tests cover worker
+metrics, retained completion state, log bounding and page rendering.
+
+An isolated OpenCV 5.0.0 diagnostic read 45 frames per backend from the C922,
+first in the existing room state and then after confirmation that it faced a
+normally lit room. It saved no images or identifiers. DirectShow opened with
+MJPG at 1920×1080/30; MSMF used the GUI default 1280×720/60 format writes.
+Both runs produced the requested frame dimensions and zero read failures. In
+the lit-room repeat, sampled grayscale medians and 90th percentiles were 4/255
+for both backends. Mean gray was approximately 4.15/255 for DirectShow and
+4.06/255 for MSMF; at least 99.94% of sampled pixels were below 32/255.
+The first run was similarly dark. The darkness is present in captured frames
+before Qt rendering and is not specific to DirectShow/MJPEG.
+
+| Read-only property | DirectShow/MJPG | MSMF |
+| --- | ---: | ---: |
+| Automatic exposure | -1 | 0 |
+| Exposure | -11 | -5 |
+| Gain | 0 | 0 |
+| Brightness | 128 | 128 |
+| Contrast | 128 | 128 |
+| Saturation | 128 | 128 |
+| Gamma | -1 | -1 |
+
+Values were unchanged after reading 45 frames. Gamma's -1 readback on both
+backends suggests it is unavailable through this OpenCV path. The differing
+automatic-exposure and exposure values may use backend-specific scales or
+sentinels; readbacks alone do not establish capability or current automatic
+mode. Zero gain and midpoint brightness likewise do not prove writable control.
+The cause of the dark room image remains unresolved. No exposure, gain,
+brightness or automatic-exposure setter, and no software brightness correction,
+was used. A separate native capability query and comparison with another
+camera application would be needed before changing those settings.
+
+**Manual follow-up, 2026-12-24.** Windows Camera, standalone OpenCV and the GUI
+preview all showed normal brightness. The previously dark preview could not be
+reproduced, and its root cause remains unconfirmed. A 30 FPS request produced
+sustained measured rates of 15, 24 and 30 FPS under different lighting and
+preceding lighting conditions. Driver or automatic exposure behavior is a
+plausible explanation; these observations do not establish an application
+defect. No exposure setting or software brightness correction was changed.
+
+Diagnostics now separates requested FPS from measured capture FPS and reports
+Idle, Starting, Capturing, Stopping, Closing, Stopped or Failed state. It
+refreshes only while the page is selected and retains a final worker snapshot
+after Stop. Camera names, arbitrary driver exception text and unrecognized
+backend strings are excluded from diagnostic output; recent GUI logs are
+bounded and redact path-like identifiers. Synthetic tests cover redaction,
+hidden-page refresh, retained statistics and lifecycle status.
+
+The completed Batch 24 regression run reported **287 passed, 2 skipped, zero
+failures, 13 known sounddevice/NumPy warnings in 39.86 seconds**. The added
+tests exercise redaction of path-like camera metadata and exception details,
+requested-versus-measured FPS, lifecycle transitions and final statistics
+after navigation away from Diagnostics. Hardware exposure behavior was not
+changed.

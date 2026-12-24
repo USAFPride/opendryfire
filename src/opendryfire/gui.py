@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import sys
 from collections import deque
+from importlib.metadata import PackageNotFoundError, version
 import queue
 import threading
 import logging
+import math
 import os
 import platform
 import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot
+from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot, qVersion
 from PySide6.QtGui import QImage, QPixmap
 
 from PySide6.QtWidgets import (
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QPushButton,
+    QPlainTextEdit,
     QStackedWidget,
     QSpinBox,
     QVBoxLayout,
@@ -34,6 +37,83 @@ from .gui_preferences import GuiPreferences, gui_prefs_path, load_gui_preference
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
+_BACKEND_NAMES = {"MSMF", "DSHOW", "AVFOUNDATION", "V4L2", "GSTREAMER", "FFMPEG"}
+_INIT_STAGES = {"VideoCapture opening", "property configuration and frame retries",
+                "identity verification"}
+_RECENT_LOG_TEMPLATES = {
+    "preview t=%.3fs index=%s event=%s",
+    "Preview worker opening camera index %s",
+    "Preview camera opened: index=%s backend=%s size=%sx%s",
+    "Preview camera index %s: %s",
+    "Preview worker failed for camera index %s: %s",
+    "Preview camera index %s released",
+    "Camera discovery unavailable; use a numeric index",
+    "GUI preferences ignored; inspect gui.json",
+    "Could not save GUI preferences; check file permissions",
+    "Starting preview timer and worker for camera index %s",
+    "Stopping preview worker",
+    "completion slot early return: sender is missing",
+    "Preview worker finished; closing window",
+    "Preview worker finished; controls restored",
+}
+
+
+def _safe_backend(value: object) -> str:
+    """Allow only known backend labels in diagnostics."""
+    name = str(value).upper()
+    return name if name in _BACKEND_NAMES else "unknown"
+
+
+def _safe_nonnegative_int(value: object) -> str:
+    return str(value) if type(value) is int and 0 <= value <= 100000 else "unknown"
+
+
+def _safe_capture_error(exc: Exception) -> str:
+    """Do not surface driver paths, device IDs or arbitrary exception text."""
+    if isinstance(exc, RuntimeError):
+        message = str(exc)
+        if message == "DirectShow did not negotiate MJPG; try the default backend":
+            return message
+    return "Camera open or capture failed; check the index, connection and permissions."
+
+
+class _RecentGuiLogs(logging.Handler):
+    """Bounded, in-memory GUI events; never stores frame contents."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.lines: deque[str] = deque(maxlen=80)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not isinstance(record.msg, str) or record.msg not in _RECENT_LOG_TEMPLATES:
+            return
+        # Known templates use numeric or allowlisted fields. Keep an additional
+        # guard against a future call passing a path as one of those fields.
+        message = record.getMessage()
+        if any(marker in message.lower() for marker in
+               ("\\", "/", "vid_", "pid_", "serial", "device path", "stable_id")):
+            message = "[diagnostic details redacted]"
+        self.lines.append(f"{record.levelname}: {message[:300]}")
+
+    def recent(self) -> list[str]:
+        self.acquire()
+        try:
+            return list(self.lines)
+        finally:
+            self.release()
+
+
+_RECENT_LOGS = _RecentGuiLogs()
+_LOG.addHandler(_RECENT_LOGS)
+
+
+def _version_text() -> str:
+    try:
+        app_version = version("opendryfire")
+    except PackageNotFoundError:
+        app_version = "unavailable"
+    return (f"OpenDryFire {app_version} | Python {platform.python_version()} | "
+            f"OpenCV {cv2.__version__} | Qt {qVersion()} | NumPy {np.__version__}")
 
 
 class DirectShowPreviewCamera:
@@ -95,7 +175,7 @@ PAGES = (
     ("Camera preview", "Camera preview is not implemented yet."),
     ("Device settings", "Device settings are not implemented yet."),
     ("Preferences", "Save preview preferences or restore defaults."),
-    ("Diagnostics", "Diagnostics are not implemented yet."),
+    ("Diagnostics", "Current capture status and recent GUI logs."),
 )
 
 
@@ -115,6 +195,9 @@ class WebcamCaptureWorker(QThread):
         self._stop_event = threading.Event()
         self.started_at = time.monotonic()
         self._first_frame_logged = False
+        self.startup_duration: float | None = None
+        self.actual_backend: str | None = None
+        self.read_failures_total = 0
         # Observe the actual Qt signal in the emitting thread. This slot only
         # logs; the window's separate receiver handles GUI state.
         self.finished.connect(self._log_finished_emission, Qt.ConnectionType.DirectConnection)
@@ -160,18 +243,26 @@ class WebcamCaptureWorker(QThread):
             self._elapsed(f"camera_constructed duration={time.monotonic()-init_started:.3f}s")
             try:
                 for stage, duration in camera.stage_timings:
-                    self._elapsed(f"{stage} duration={duration:.3f}s")
+                    label = stage if stage in _INIT_STAGES else "initialization stage"
+                    self._elapsed(f"{label} duration={duration:.3f}s")
                 info = camera.info
-                self._elapsed(f"backend_initialized backend={info.backend!r} "
-                              f"size={info.width}x{info.height}")
-                _LOG.info("Preview camera opened: %s", info.summary())
-            except Exception:
-                _LOG.debug("Optional camera metadata unavailable", exc_info=True)
+                self.actual_backend = _safe_backend(info.backend)
+                width = int(info.width)
+                height = int(info.height)
+                self._elapsed(f"backend_initialized backend={self.actual_backend!r} "
+                              f"size={width}x{height}")
+                _LOG.info("Preview camera opened: index=%s backend=%s size=%sx%s",
+                          self.index, self.actual_backend, width, height)
+            except Exception as exc:
+                _LOG.debug("Optional camera metadata unavailable (%s)", type(exc).__name__)
+            if self.backend == _DSHOW_MJPG:
+                self.actual_backend = "DSHOW"
             failed_reads = 0
             while not self._stop_event.is_set():
                 result = camera.read()
                 if result is None:
                     failed_reads += 1
+                    self.read_failures_total += 1
                     if failed_reads >= 30:
                         self.error = "camera returned no frames for 30 consecutive reads"
                         _LOG.error("Preview camera index %s: %s", self.index, self.error)
@@ -187,6 +278,7 @@ class WebcamCaptureWorker(QThread):
                 self.delivery_status = (frame.shape[1], frame.shape[0], measured)
                 if not self._first_frame_logged:
                     self._first_frame_logged = True
+                    self.startup_duration = now - self.started_at
                     self._elapsed("first_successful_frame")
                 try:
                     self.frames.put_nowait(frame)
@@ -198,8 +290,9 @@ class WebcamCaptureWorker(QThread):
                     self.frames.put_nowait(frame)
                 _LOG.debug("Preview frame queued for camera index %s", self.index)
         except Exception as exc:  # surfaced for caller diagnostics
-            self.error = str(exc)
-            _LOG.exception("Preview worker failed for camera index %s", self.index)
+            self.error = _safe_capture_error(exc)
+            _LOG.error("Preview worker failed for camera index %s: %s",
+                       self.index, self.error)
         finally:
             if camera is not None:
                 try:
@@ -242,12 +335,15 @@ class MainWindow(QMainWindow):
                             self.camera_choice.addItem(
                                 f"{device.name} (verified index {device.index})", device.index)
                         else:
-                            unverified.append(device.name)
+                            name = device.name
+                            if device.stable_id and name.lower() in device.stable_id.lower():
+                                name = "Camera (name unavailable)"
+                            unverified.append(name)
                     self.discovered_devices.setText(
                         "Discovered, index unverified: " + ", ".join(unverified)
                         if unverified else "Use a numeric index if your camera is not listed.")
-                except Exception as exc:
-                    _LOG.warning("Camera discovery unavailable: %s", exc)
+                except Exception:
+                    _LOG.warning("Camera discovery unavailable; use a numeric index")
                     self.discovered_devices.setText(
                         "Camera discovery unavailable; use a numeric index.")
                 self.camera_choice.currentIndexChanged.connect(
@@ -312,13 +408,79 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.preferences_status)
                     self.save_preferences_button.clicked.connect(self.save_preferences)
                     self.restore_defaults_button.clicked.connect(self.restore_defaults)
+                elif title == "Diagnostics":
+                    self.diagnostic_versions = QLabel(_version_text(), page)
+                    self.diagnostic_versions.setWordWrap(True)
+                    self.diagnostic_capture = QLabel("No preview session yet.", page)
+                    self.diagnostic_capture.setObjectName("diagnosticCapture")
+                    self.diagnostic_capture.setWordWrap(True)
+                    self.diagnostic_logs = QPlainTextEdit(page)
+                    self.diagnostic_logs.setObjectName("diagnosticLogs")
+                    self.diagnostic_logs.setReadOnly(True)
+                    page_layout.addWidget(self.diagnostic_versions)
+                    page_layout.addWidget(self.diagnostic_capture)
+                    page_layout.addWidget(self.diagnostic_logs, 1)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
         layout.addWidget(self.navigation)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
+        self._last_capture_diagnostics = "No preview session yet."
+        self._capture_state = "Idle"
+        self._diagnostics_timer = QTimer(self)
+        self._diagnostics_timer.setInterval(500)
+        self._diagnostics_timer.timeout.connect(self._refresh_diagnostics)
+        self.navigation.currentRowChanged.connect(self._diagnostics_page_changed)
+        self._diagnostics_page_changed(self.navigation.currentRow())
         self._load_preferences()
+
+    def _diagnostics_page_changed(self, row: int) -> None:
+        if row == 3:
+            self._refresh_diagnostics()
+            self._diagnostics_timer.start()
+        else:
+            self._diagnostics_timer.stop()
+
+    def _snapshot_capture_diagnostics(self) -> None:
+        worker = self._worker
+        if worker is None:
+            return
+        status = getattr(worker, "delivery_status", None)
+        if not isinstance(status, tuple) or len(status) != 3:
+            status = None
+        size = (f"{_safe_nonnegative_int(status[0])}×{_safe_nonnegative_int(status[1])}"
+                if status is not None else "pending")
+        rate = (f"{status[2]:.1f} FPS" if status is not None
+                and isinstance(status[2], (int, float)) and math.isfinite(status[2])
+                else "pending")
+        startup = getattr(worker, "startup_duration", None)
+        startup_text = (f"{startup:.3f} s" if isinstance(startup, (int, float))
+                        and math.isfinite(startup) else "pending")
+        backend = _safe_backend(getattr(worker, "actual_backend", None))
+        failures = _safe_nonnegative_int(getattr(worker, "read_failures_total", 0))
+        requested_fps = _safe_nonnegative_int(getattr(worker, "fps", None))
+        requested_size = (f"{_safe_nonnegative_int(worker.width)}×"
+                          f"{_safe_nonnegative_int(worker.height)}"
+                          if hasattr(worker, "width") and hasattr(worker, "height")
+                          else "unknown")
+        self._last_capture_diagnostics = (
+            f"Status: {self._capture_state} | Camera index: "
+            f"{_safe_nonnegative_int(getattr(worker, 'index', None))} "
+            f"| Backend: {backend}\n"
+            f"Requested: {requested_size} at {requested_fps} FPS | "
+            f"Delivered resolution: {size} | Measured capture FPS: {rate}\n"
+            f"Startup to first captured frame: {startup_text} | Read failures: {failures}"
+        )
+
+    def _refresh_diagnostics(self) -> None:
+        if self.pages.currentIndex() != 3:
+            return
+        self._snapshot_capture_diagnostics()
+        self.diagnostic_capture.setText(self._last_capture_diagnostics)
+        lines = "\n".join(_RECENT_LOGS.recent())
+        if self.diagnostic_logs.toPlainText() != lines:
+            self.diagnostic_logs.setPlainText(lines)
 
     def _load_preferences(self) -> None:
         try:
@@ -326,9 +488,9 @@ class MainWindow(QMainWindow):
             if prefs.backend == _DSHOW_MJPG and platform.system() != "Windows":
                 raise ValueError("DirectShow preference is unavailable on this platform")
             self._apply_preferences(prefs)
-        except ValueError as exc:
-            _LOG.warning("GUI preferences ignored: %s", exc)
-            self.preferences_status.setText(f"GUI preferences ignored: {exc}")
+        except ValueError:
+            _LOG.warning("GUI preferences ignored; inspect gui.json")
+            self.preferences_status.setText("GUI preferences ignored; inspect gui.json.")
 
     def _apply_preferences(self, prefs: GuiPreferences) -> None:
         self.camera_choice.setCurrentIndex(0)
@@ -361,9 +523,9 @@ class MainWindow(QMainWindow):
         try:
             prefs = GuiPreferences.from_dict(prefs.to_dict())
             save_gui_preferences(gui_prefs_path(), prefs)
-        except (OSError, ValueError) as exc:
-            _LOG.warning("Could not save GUI preferences: %s", exc)
-            self.preferences_status.setText(f"Could not save GUI preferences: {exc}")
+        except (OSError, ValueError):
+            _LOG.warning("Could not save GUI preferences; check file permissions")
+            self.preferences_status.setText("Could not save GUI preferences; check file permissions.")
             return
         self.preferences_status.setText("GUI preferences saved.")
 
@@ -385,6 +547,7 @@ class MainWindow(QMainWindow):
     def start_preview(self) -> None:
         if self._worker is not None:
             return
+        self._capture_state = "Starting"
         self.preview.setText("Starting camera…")
         backend = self.backend_selector.currentData()
         index = self.camera_choice.currentData()
@@ -396,7 +559,8 @@ class MainWindow(QMainWindow):
         else:
             self._worker = WebcamCaptureWorker(
                 index, self, backend=backend, width=width, height=height, fps=fps)
-        self.delivered_format.setText("Delivered: waiting for frames")
+        self.delivered_format.setText(
+            f"Requested: {width}×{height} at {fps} FPS | Delivered: waiting for frames")
         self._render_timed = False
         self._worker._elapsed("start_requested")
         worker = self._worker
@@ -423,6 +587,7 @@ class MainWindow(QMainWindow):
                   worker, _thread_identity(), self._preview_timer.isActive(), self._closing)
         if worker is not None:
             if worker.isRunning():
+                self._capture_state = "Closing" if self._closing else "Stopping"
                 _LOG.info("Stopping preview worker")
                 worker.stop()
                 self.preview.setText("Stopping camera…")
@@ -437,7 +602,10 @@ class MainWindow(QMainWindow):
                 self.restore_defaults_button.setEnabled(False)
                 _LOG.debug("stop returning while awaiting completion worker=%#x", id(worker))
                 return
+            self._capture_state = "Failed" if worker.error else "Stopped"
+            self._snapshot_capture_diagnostics()
             self._worker = None
+            self._refresh_diagnostics()
             _LOG.debug("stop cleared already finished worker=%#x", id(worker))
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
@@ -461,6 +629,7 @@ class MainWindow(QMainWindow):
         frame = worker.latest_frame()
         if frame is None:
             if worker.error:
+                self._capture_state = "Failed"
                 self._preview_timer.stop()
                 self.preview.setText(f"Camera error: {worker.error}")
                 self.start_button.setEnabled(True)
@@ -478,10 +647,18 @@ class MainWindow(QMainWindow):
             Qt.TransformationMode.SmoothTransformation,
         )
         self.preview.setPixmap(pixmap)
+        if self._capture_state == "Starting":
+            self._capture_state = "Capturing"
         status = getattr(worker, "delivery_status", None)
         measured = status[2] if status is not None else None
         rate = f"{measured:.1f} FPS measured" if measured is not None else "measuring FPS"
-        self.delivered_format.setText(f"Delivered: {width}×{height}, {rate}")
+        requested_size = (f"{worker.width}×{worker.height}"
+                          if hasattr(worker, "width") and hasattr(worker, "height")
+                          else "unknown")
+        requested_fps = getattr(worker, "fps", "unknown")
+        self.delivered_format.setText(
+            f"Requested: {requested_size} at {requested_fps} FPS | "
+            f"Delivered: {width}×{height}, {rate}")
         if not getattr(self, "_render_timed", False):
             self._render_timed = True
             worker._elapsed("first_gui_render")
@@ -516,7 +693,10 @@ class MainWindow(QMainWindow):
             error, frame is not None, self._closing, self._preview_timer.isActive(),
             self.start_button.isEnabled(), self.stop_button.isEnabled(),
         )
+        self._capture_state = "Closing" if self._closing else "Failed" if error else "Stopped"
+        self._snapshot_capture_diagnostics()
         self._worker = None
+        self._refresh_diagnostics()
         _LOG.debug("completion cleared worker reference")
         if self._closing:
             self._closing = False
@@ -556,6 +736,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.stop_preview()
+        self._diagnostics_timer.stop()
         event.accept()
 
 

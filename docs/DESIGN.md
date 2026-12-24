@@ -933,3 +933,30 @@ while capture or asynchronous shutdown owns the camera. The saved camera
 selection is a numeric index, so native names with unverified index mappings
 are never persisted as if their identity had been established. These settings
 do not modify shared capture defaults, calibration or scoring state.
+
+## 25. Read-only GUI diagnostics
+
+The Diagnostics page reads capture measurements published by the webcam worker.
+It shows package, Python, OpenCV, Qt and NumPy versions; the opened backend;
+actual frame dimensions; requested and measured FPS; elapsed time to the first
+captured frame; and cumulative read failures. Lifecycle status distinguishes
+Idle, Starting, Capturing, Stopping, Closing, Stopped and Failed. The last
+session's measurements remain visible after camera release. A bounded in-memory
+handler retains the latest 80 GUI INFO or higher log messages. Only allowlisted
+backend labels and numeric capture metadata are logged; arbitrary driver
+exception text and camera names are excluded. The Qt timer refreshes only while
+the Diagnostics page is selected. Completion snapshots final statistics even
+if the page is hidden. No frame contents or log files are stored by the page.
+
+An isolated C922 diagnostic compared the existing MSMF preview format with
+DirectShow/MJPEG using readbacks and aggregate grayscale statistics only. Both
+produced nearly uniform dark frames even with the camera aimed at a lit room.
+This points to a shared camera or scene state rather than a DirectShow-only
+rendering effect, but the readbacks do not establish the cause. Exposure, gain,
+brightness and automatic exposure remain unchanged until support and behavior
+can be verified independently. Subsequent manual checks found normal brightness
+in Windows Camera, standalone OpenCV and GUI preview. The earlier darkness is
+no longer reproducible and its cause remains unknown. A requested 30 FPS
+delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
+driver or exposure behavior is plausible, but an application defect has not
+been established.

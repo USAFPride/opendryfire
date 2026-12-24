@@ -37,6 +37,188 @@ def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     window.close()
 
 
+def test_diagnostics_page_shows_versions_capture_metrics_and_recent_logs(app, caplog):
+    import logging
+    from opendryfire import gui
+    caplog.set_level("INFO", logger="opendryfire.gui")
+
+    window = MainWindow()
+    assert "OpenDryFire" in window.diagnostic_versions.text()
+    assert "OpenCV" in window.diagnostic_versions.text()
+    assert "No preview session" in window.diagnostic_capture.text()
+
+    class Worker:
+        index = 3
+        width, height, fps = 1920, 1080, 30
+        actual_backend = "DSHOW"
+        delivery_status = (1920, 1080, 29.9)
+        startup_duration = 0.934
+        read_failures_total = 2
+        error = None
+        def latest_frame(self): return None
+        def isRunning(self): return False
+        def wait(self): return True
+
+    worker = Worker()
+    window._worker = worker
+    gui._LOG.info("Preview worker opening camera index %s", 3)
+    window.navigation.setCurrentRow(3)
+    text = window.diagnostic_capture.text()
+    assert "Camera index: 3" in text
+    assert "Status: Idle" in text
+    assert "Backend: DSHOW" in text
+    assert "Requested: 1920×1080 at 30 FPS" in text
+    assert "1920×1080" in text
+    assert "29.9 FPS" in text
+    assert "0.934 s" in text
+    assert "Read failures: 2" in text
+    assert "Preview worker opening camera index 3" in window.diagnostic_logs.toPlainText()
+    window._worker_finished(worker)
+    assert "Read failures: 2" in window.diagnostic_capture.text()
+    assert "Status: Stopped" in window.diagnostic_capture.text()
+    window.close()
+
+
+def test_diagnostics_refresh_only_on_selected_page_and_retains_final_stats(app):
+    window = MainWindow()
+    assert not window._diagnostics_timer.isActive()
+
+    class Worker:
+        index = 1
+        width, height, fps = 1280, 720, 30
+        actual_backend = "MSMF"
+        delivery_status = (1280, 720, 24.0)
+        startup_duration = 1.2
+        read_failures_total = 0
+        error = None
+        def latest_frame(self): return None
+        def isRunning(self): return False
+        def wait(self): return True
+
+    worker = Worker()
+    window._worker = worker
+    window._refresh_diagnostics()
+    assert "No preview session" in window.diagnostic_capture.text()
+    window.navigation.setCurrentRow(3)
+    assert window._diagnostics_timer.isActive()
+    assert "24.0 FPS" in window.diagnostic_capture.text()
+    window.navigation.setCurrentRow(0)
+    assert not window._diagnostics_timer.isActive()
+    worker.read_failures_total = 3
+    window._refresh_diagnostics()
+    assert "Read failures: 0" in window.diagnostic_capture.text()
+    window._worker_finished(worker)
+    window.navigation.setCurrentRow(3)
+    assert "Status: Stopped" in window.diagnostic_capture.text()
+    assert "Read failures: 3" in window.diagnostic_capture.text()
+    window.close()
+
+
+def test_diagnostics_rejects_path_like_worker_metadata(app):
+    window = MainWindow()
+    private_path = r"C:\private\camera#serial"
+
+    class Worker:
+        index = private_path
+        width, height, fps = private_path, 720, private_path
+        actual_backend = private_path
+        delivery_status = (private_path, 720, private_path)
+        startup_duration = private_path
+        read_failures_total = private_path
+
+    window._worker = Worker()
+    window.navigation.setCurrentRow(3)
+    text = window.diagnostic_capture.text()
+    assert private_path not in text
+    assert "Backend: unknown" in text
+    assert "Measured capture FPS: pending" in text
+    window._worker = None
+    window.close()
+
+
+def test_recent_gui_logs_are_bounded():
+    from opendryfire.gui import _RecentGuiLogs
+    import logging
+
+    handler = _RecentGuiLogs()
+    for index in range(85):
+        handler.handle(logging.LogRecord("opendryfire.gui", logging.INFO, "", 0,
+                                         "Preview worker opening camera index %s",
+                                         (index,), None))
+    lines = handler.recent()
+    assert len(lines) == 80
+    assert lines[0] == "INFO: Preview worker opening camera index 5"
+    assert lines[-1] == "INFO: Preview worker opening camera index 84"
+    handler.handle(logging.LogRecord("opendryfire.gui", logging.INFO, "", 0,
+                                     "Preview worker opening camera index %s",
+                                     (r"\\?\usb#vid_1234#private-path",), None))
+    assert handler.recent()[-1] == "INFO: [diagnostic details redacted]"
+    handler.handle(logging.LogRecord("opendryfire.gui", logging.INFO, "", 0,
+                                     "private-device-id", (), None))
+    assert handler.recent()[-1] == "INFO: [diagnostic details redacted]"
+
+
+def test_worker_counts_read_failures_and_records_startup(monkeypatch):
+    import numpy as np
+    from opendryfire import camera as camera_module
+
+    class Camera:
+        def __init__(self, index): self.reads = 0
+        def read(self):
+            self.reads += 1
+            if self.reads in (1, 3): return None
+            if self.reads == 4: worker.stop()
+            return np.zeros((48, 96, 3), dtype=np.uint8), 0.0
+        def release(self): pass
+
+    monkeypatch.setattr(camera_module, "Camera", Camera)
+    worker = WebcamCaptureWorker()
+    worker.start()
+    assert worker.wait(2000)
+    assert worker.read_failures_total == 2
+    assert worker.startup_duration is not None
+    assert worker.startup_duration >= 0
+    assert worker.delivery_status[:2] == (96, 48)
+
+
+def test_camera_metadata_and_exception_paths_never_reach_gui_diagnostics(monkeypatch, caplog):
+    import numpy as np
+    from types import SimpleNamespace
+    from opendryfire import camera as camera_module
+    from opendryfire import gui
+
+    caplog.set_level("INFO", logger="opendryfire.gui")
+    private_path = r"C:\Users\private\camera-device-path"
+
+    class Camera:
+        stage_timings = []
+        info = SimpleNamespace(backend=private_path, width=640, height=480,
+                               summary=lambda: private_path)
+        def __init__(self, index): pass
+        def read(self):
+            worker.stop()
+            return np.zeros((480, 640, 3), dtype=np.uint8), 0.0
+        def release(self): pass
+
+    monkeypatch.setattr(camera_module, "Camera", Camera)
+    worker = WebcamCaptureWorker()
+    worker.start()
+    assert worker.wait(2000)
+    assert worker.actual_backend == "unknown"
+    assert private_path not in caplog.text
+    assert private_path not in "\n".join(gui._RECENT_LOGS.recent())
+
+    def fail(index):
+        raise RuntimeError(f"driver failed at {private_path}")
+
+    monkeypatch.setattr(camera_module, "Camera", fail)
+    failed = WebcamCaptureWorker()
+    failed.start()
+    assert failed.wait(2000)
+    assert private_path not in failed.error
+    assert private_path not in caplog.text
+
+
 def test_gui_save_and_restore_defaults_without_touching_cli_config(app, monkeypatch, tmp_path):
     import json
     from opendryfire import gui
@@ -99,7 +281,8 @@ def test_gui_preferences_save_failure_is_visible(app, monkeypatch, tmp_path):
     monkeypatch.setattr(gui, "save_gui_preferences", fail)
     window = MainWindow()
     window.save_preferences_button.click()
-    assert "mock disk failure" in window.preferences_status.text()
+    assert "check file permissions" in window.preferences_status.text()
+    assert "mock disk failure" not in window.preferences_status.text()
     assert not (tmp_path / "gui.json").exists()
     window.close()
 
@@ -194,7 +377,7 @@ def test_capture_worker_reports_open_failure(monkeypatch):
     worker = WebcamCaptureWorker()
     worker.start()
     assert worker.wait(2000)
-    assert worker.error == "mock camera failure"
+    assert worker.error == "Camera open or capture failed; check the index, connection and permissions."
 
 
 def test_directshow_preview_negotiates_mjpg_and_releases(monkeypatch):
@@ -314,12 +497,16 @@ def test_camera_choices_separate_verified_names_from_unverified_discovery(app, m
         devices.VideoDevice(0, "C922 native", backend_hint="dshow",
                             identity_status=devices.IdentityStatus.UNVERIFIED,
                             stable_id="private-device-path"),
+        devices.VideoDevice(1, "secret123", backend_hint="dshow",
+                            identity_status=devices.IdentityStatus.UNVERIFIED,
+                            stable_id=r"\\?\usb#private#secret123"),
     ])
     window = MainWindow()
     assert window.camera_choice.count() == 2
     assert window.camera_choice.itemData(1) == 2
     assert "C922 native" in window.discovered_devices.text()
     assert "private-device-path" not in window.discovered_devices.text()
+    assert "secret123" not in window.discovered_devices.text()
     assert window.camera_index.isEnabled()
     window.camera_choice.setCurrentIndex(1)
     assert not window.camera_index.isEnabled()
@@ -462,6 +649,7 @@ def test_each_preview_session_resets_first_render_tracking(app):
         def start(self): pass
         def stop(self): pass
         def wait(self): return True
+        def latest_frame(self): return None
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(gui, "WebcamCaptureWorker", IdleWorker)
     window = MainWindow()
@@ -491,6 +679,7 @@ def test_initialization_status_is_visible_while_worker_runs(app, monkeypatch):
         def start(self): pass
         def stop(self): pass
         def wait(self): return True
+        def latest_frame(self): return None
     monkeypatch.setattr(gui, "WebcamCaptureWorker", IdleWorker)
     window = MainWindow()
     window.start_preview()
@@ -515,8 +704,10 @@ def test_preview_consumes_frame_with_aspect_preservation_and_owned_image(app, mo
         def latest_frame(self): return np.zeros((60, 120, 3), dtype=np.uint8)
 
     window._worker = FakeWorker()
+    window._capture_state = "Starting"
     window.resize(700, 500)
     window._consume_frame()
+    assert window._capture_state == "Capturing"
     pixmap = window.preview.pixmap()
     assert pixmap is not None
     assert pixmap.width() / pixmap.height() == pytest.approx(2.0)
@@ -535,7 +726,9 @@ def test_preview_reports_worker_error(app):
         def latest_frame(self): return None
 
     window._worker = FailedWorker()
+    window._capture_state = "Starting"
     window._consume_frame()
+    assert window._capture_state == "Failed"
     assert "camera unavailable" in window.preview.text()
     assert window.start_button.isEnabled()
     assert not window.stop_button.isEnabled()
@@ -624,10 +817,13 @@ def test_qthread_finished_event_restores_controls_asynchronously(app, monkeypatc
     monkeypatch.setattr(gui, "WebcamCaptureWorker", QuickWorker)
     window = MainWindow()
     window.start_preview()
+    assert window._capture_state == "Starting"
     window.stop_preview()
+    assert window._capture_state == "Stopping"
     assert window._worker is not None
     assert not window.start_button.isEnabled()
     assert _wait_for(lambda: window._worker is None)
+    assert window._capture_state == "Stopped"
     assert window.start_button.isEnabled()
     assert window.preview.text() == "Camera stopped before a frame arrived"
     window.close()
@@ -652,6 +848,7 @@ def test_repeated_start_stop_and_async_close_complete_on_gui_thread(app, monkeyp
     second = window._worker
     assert second is not first
     window.close()
+    assert window._capture_state == "Closing"
     assert _wait_for(lambda: not window.isVisible())
     assert second.wait(1000)
 

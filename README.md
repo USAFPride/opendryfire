@@ -60,8 +60,8 @@ uv run --frozen --extra gui dryfire-gui
 ```
 
 The existing `dryfire` CLI remains available and unchanged. The GUI provides
-camera preview and preferences, with placeholder device settings and diagnostics;
-it does not run drills or score shots.
+camera preview, preferences and a read-only Diagnostics page, with placeholder
+device settings; it does not run drills or score shots.
 On Windows, the generic camera preview offers a backend selector. The default
 uses the existing MSMF capture path. The optional DirectShow (MJPEG 1080p/30)
 mode requests that format at open time and verifies the delivered frame size
@@ -80,6 +80,13 @@ geometry to `~/.dryfire/gui.json`; it does not alter CLI `config.json`. Restore
 Defaults resets the GUI controls and window size in memory; click Save to keep
 those defaults for the next launch. Invalid GUI preferences are ignored with a
 visible message and the original file is left available for repair.
+Diagnostics shows application and library versions, the active camera backend,
+capture status, requested and delivered frame sizes and FPS, startup time to
+the first captured frame, cumulative read failures and recent GUI log messages.
+It refreshes while the Diagnostics page is selected and keeps final session
+statistics after Stop. Logs are bounded in memory, with camera identifiers and
+exception details excluded. The page does not save frames or change camera
+controls. Requested FPS may differ from measured FPS as lighting changes.
 
 The package is `opendryfire`; the command is `dryfire`. macOS prompts for camera
 and microphone access on first run â€” both are required.
