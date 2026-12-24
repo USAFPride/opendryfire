@@ -1024,6 +1024,17 @@ summary reporting. Opening a record displays its persisted details and existing
 `Session.summary`; Cancel selection clears the current view without altering
 the file. These controls do not launch drills or write session data.
 
+Live Events now feeds delivered preview frames to the existing `LaserDetector`
+and displays completed optical flashes as generic input events. If a validated
+`TargetFrame` profile is loaded, pixel coordinates are mapped to printed
+playfield inches through its existing homography. The same `WebcamCaptureWorker`
+owns the camera; detection consumes its delivered frame in the GUI event loop,
+and input event delivery remains on the bounded event-source queue. This path
+does not create a second capture or invoke firearm session scoring. The GUI
+does not yet provide an arcade timer, game rules, neutral result model or
+arcade report; existing `Session`/`ShotRecord` persistence contains training
+semantics and is not silently repurposed for game results.
+
 Camera status appears beside the preview and in the main window status bar.
 Start remains locked while an erroring worker still owns the camera; the
 completion signal restores controls after release. Empty reads use a short

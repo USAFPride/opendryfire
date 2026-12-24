@@ -1007,6 +1007,19 @@ configuration load/save/failure, session reporting/cancel, event-source restart,
 and existing asynchronous camera/event shutdown paths. GUI tests passed **56
 passed**. This GUI does not run camera calibration, drills, detection or scoring.
 
+The later optical-input integration reuses `LaserDetector` for frames already
+delivered by the single preview camera worker. Completed flashes enter generic
+Live Events history; a loaded validated `TargetFrame` maps their pixels to
+playfield inches. Synthetic tests cover coordinate mapping. This remains
+diagnostic input only: no game timer, rules, arcade result persistence or
+reporting model has been implemented. Existing `Session` and `ShotRecord` are
+training records, so reusing them for arcade output would change their meaning.
+W3 arcade workflow and W4 full application-level hardware acceptance therefore
+remain outstanding. Hardware acceptance must confirm one camera owner, stable
+optical event delivery, calibration mapping, cancellation/restart, resource
+release and saved-result integrity on supported camera hardware. Automatic
+camera capability detection and Raspberry Pi work remain deferred.
+
 #### GUI Live Events page
 
 The GUI adds a Live Events page that uses the existing asynchronous webcam
@@ -1020,8 +1033,9 @@ controls. Its injectable `InputEventSource` interface provides initialize,
 bounded read and close operations; the default implementation is passive. Synthetic tests cover event
 timestamps, count, clear, invalid events, source polling, stop while camera
 ownership remains active, event-source errors and cleanup, restart, bounded
-delivery, and control restoration after both workers complete. The page
-does not invoke laser detection, calibration, scoring or session persistence.
+delivery, and control restoration after both workers complete. Optical flash
+classification reuses the existing general-purpose detector; it does not run
+firearm-specific calibration, scoring or session persistence.
 No existing session schema, CLI behavior, camera settings or dependencies were
 changed. The recorded prior acceptance baseline remains 311 regression tests;
 the new GUI tests add coverage beyond that baseline.

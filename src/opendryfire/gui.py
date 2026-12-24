@@ -43,6 +43,7 @@ from .gui_preferences import (
     restore_gui_preferences, save_gui_preferences,
 )
 from .geometry import TargetFrame
+from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
 
@@ -677,6 +678,7 @@ class MainWindow(QMainWindow):
         self._input_event_worker: InputEventWorker | None = None
         self._loaded_calibration: TargetFrame | None = None
         self._loaded_calibration_profile: str | None = None
+        self._optical_detector: LaserDetector | None = None
         self._live_events_active = False
         self._live_events_stopping = False
         self._live_event_count = 0
@@ -761,6 +763,7 @@ class MainWindow(QMainWindow):
             self.live_event_status.setText("Camera is busy; stop the current preview first.")
             return
         self._live_events_active = True
+        self._optical_detector = LaserDetector()
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(True)
         self.live_preview.setText("Starting live camera preview…")
@@ -850,7 +853,22 @@ class MainWindow(QMainWindow):
         self.live_preview.setPixmap(QPixmap.fromImage(image).scaled(
             self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
+        self._process_optical_frame(frame, time.monotonic())
         self.live_event_status.setText("Live events active; camera frame received.")
+
+    def _process_optical_frame(self, frame: np.ndarray, timestamp: float) -> None:
+        detector = self._optical_detector
+        if detector is None:
+            return
+        optical = detector.push(frame, timestamp)
+        if optical is None:
+            return
+        target_point = (self._loaded_calibration.to_target(optical.x, optical.y)
+                        if self._loaded_calibration is not None else None)
+        detail = f"pixel=({optical.x:.1f},{optical.y:.1f})"
+        if target_point is not None:
+            detail += f" playfield=({target_point[0]:.2f},{target_point[1]:.2f}) in"
+        self.record_input_event(InputEvent("optical_flash", optical.t_first, detail))
 
     def _input_event_worker_finished(self) -> None:
         worker = self._input_event_worker

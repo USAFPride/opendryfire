@@ -430,6 +430,27 @@ def test_session_cancel_clears_detail_and_reporting(app, tmp_path):
     window.close()
 
 
+def test_live_optical_input_maps_detector_event_through_loaded_calibration(app, monkeypatch):
+    import numpy as np
+    from opendryfire import gui
+
+    class SyntheticDetector:
+        def push(self, frame, timestamp):
+            return type("Optical", (), {"x": 12.0, "y": 8.0, "t_first": 4.25})()
+
+    window = MainWindow()
+    window._optical_detector = SyntheticDetector()
+    window._loaded_calibration = gui.TargetFrame(
+        homography=np.array([[0.5, 0, 0], [0, -0.25, 0], [0, 0, 1.0]]),
+        reference="synthetic", image_size=(640, 480))
+    window._process_optical_frame(np.zeros((32, 32, 3), dtype=np.uint8), 4.25)
+    shown = window.live_event_history.toPlainText()
+    assert "optical_flash" in shown
+    assert "pixel=(12.0,8.0)" in shown
+    assert "playfield=(6.00,-2.00) in" in shown
+    window.close()
+
+
 def test_live_events_show_synthetic_timestamped_history_and_clear(app):
     window = MainWindow()
     window.record_input_event(InputEvent("synthetic_press", 12.345, "fixture event"))
