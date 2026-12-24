@@ -1056,6 +1056,14 @@ application close stops the timer and cancels an active clock. This lifecycle
 does not modify saved `Session` records or implement drills, game rules or
 scoring.
 
+Finish and Cancel freeze a plain-text result summary containing terminal
+status, monotonic elapsed duration and generic event count. The result remains
+visible after the display timer stops and can be copied with the system
+clipboard. Reset clears it; starting again clears the old result and begins a
+new lifecycle. Cancelled results are explicitly labelled and cannot be
+confused with completed results. The existing training `Session.summary` is
+not used because its clean-rep wording does not describe generic events.
+
 Camera status appears beside the preview and in the main window status bar.
 Start remains locked while an erroring worker still owns the camera; the
 completion signal restores controls after release. Empty reads use a short

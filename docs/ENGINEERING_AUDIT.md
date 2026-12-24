@@ -1023,6 +1023,14 @@ count only while running. Terminal-state restart and shutdown cancellation are
 covered. Existing persisted `Session`/`ShotRecord` formats and CLI execution
 remain untouched. Targeted GUI tests passed **61 passed**.
 
+General session results are frozen on Finish or Cancel and report terminal
+status, elapsed monotonic seconds and generic event count. The GUI retains the
+result until Reset or Start, and supports copying the summary as plain text.
+Regression tests cover result arithmetic, completed versus cancelled status,
+reset, restart and clipboard presentation. Targeted GUI tests passed **63
+passed**. The existing firearm-oriented `Session.summary` remains unchanged and
+is not applied to generic event counts.
+
 The later optical-input integration reuses `LaserDetector` for frames already
 delivered by the single preview camera worker. Completed flashes enter generic
 Live Events history; a loaded validated `TargetFrame` maps their pixels to

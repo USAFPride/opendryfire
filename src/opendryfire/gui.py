@@ -75,6 +75,7 @@ class SessionClock:
         self._segment_started: float | None = None
         self._elapsed = 0.0
         self.event_count = 0
+        self.result_summary: str | None = None
 
     @property
     def elapsed(self) -> float:
@@ -87,6 +88,7 @@ class SessionClock:
             raise ValueError(f"cannot start session from {self.state}")
         self._elapsed = 0.0
         self.event_count = 0
+        self.result_summary = None
         self._started_at = self._segment_started = self._clock()
         self.state = "running"
 
@@ -109,6 +111,7 @@ class SessionClock:
         self._elapsed = self.elapsed
         self._segment_started = None
         self.state = "finished"
+        self.result_summary = self.summary()
 
     def cancel(self) -> None:
         if self.state not in {"running", "paused"}:
@@ -116,10 +119,15 @@ class SessionClock:
         self._elapsed = self.elapsed
         self._segment_started = None
         self.state = "cancelled"
+        self.result_summary = self.summary()
 
     def add_event(self) -> None:
         if self.state == "running":
             self.event_count += 1
+
+    def summary(self) -> str:
+        return (f"Session {self.state} | elapsed {self.elapsed:.2f} s | "
+                f"events {self.event_count}")
 
 
 class InputEventSource:
@@ -742,6 +750,9 @@ class MainWindow(QMainWindow):
                     self.live_event_status = QLabel("Events stopped.", page)
                     self.live_event_count = QLabel("Event count: 0", page)
                     self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
+                    self.session_result = QLabel("No completed session.", page)
+                    self.session_result.setObjectName("sessionResult")
+                    self.session_result.setWordWrap(True)
                     self.live_event_history = QPlainTextEdit(page)
                     self.live_event_history.setObjectName("liveEventHistory")
                     self.live_event_history.setReadOnly(True)
@@ -756,6 +767,8 @@ class MainWindow(QMainWindow):
                     self.session_finish_button = QPushButton("Finish", page)
                     self.session_cancel_button = QPushButton("Cancel", page)
                     self.session_reset_button = QPushButton("Reset", page)
+                    self.session_copy_button = QPushButton("Copy summary", page)
+                    self.session_copy_button.setEnabled(False)
                     self.session_pause_button.setEnabled(False)
                     self.session_resume_button.setEnabled(False)
                     self.session_finish_button.setEnabled(False)
@@ -766,12 +779,14 @@ class MainWindow(QMainWindow):
                     event_controls.addWidget(self.live_events_clear_button)
                     for button in (self.session_start_button, self.session_pause_button,
                                    self.session_resume_button, self.session_finish_button,
-                                   self.session_cancel_button, self.session_reset_button):
+                                   self.session_cancel_button, self.session_reset_button,
+                                   self.session_copy_button):
                         event_controls.addWidget(button)
                     page_layout.addWidget(self.live_preview, 2)
                     page_layout.addWidget(self.live_event_status)
                     page_layout.addWidget(self.live_event_count)
                     page_layout.addWidget(self.session_clock_status)
+                    page_layout.addWidget(self.session_result)
                     page_layout.addLayout(event_controls)
                     page_layout.addWidget(self.live_event_history, 1)
                     self.live_events_start_button.clicked.connect(self.start_live_events)
@@ -783,6 +798,7 @@ class MainWindow(QMainWindow):
                     self.session_finish_button.clicked.connect(self.finish_general_session)
                     self.session_cancel_button.clicked.connect(self.cancel_general_session)
                     self.session_reset_button.clicked.connect(self.reset_general_session)
+                    self.session_copy_button.clicked.connect(self.copy_session_summary)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
@@ -1014,6 +1030,8 @@ class MainWindow(QMainWindow):
 
     def start_general_session(self) -> None:
         self._session_clock.start()
+        self.session_result.setText("Session running; no completed result yet.")
+        self.session_copy_button.setEnabled(False)
         self._session_display_timer.start()
         self._refresh_session_clock()
 
@@ -1030,18 +1048,37 @@ class MainWindow(QMainWindow):
         self._session_clock.finish()
         self._session_display_timer.stop()
         self._refresh_session_clock()
+        self._present_session_result()
 
     def cancel_general_session(self) -> None:
         self._session_clock.cancel()
         self._session_display_timer.stop()
         self._refresh_session_clock()
+        self._present_session_result()
 
     def reset_general_session(self) -> None:
         if self._session_clock.state in {"running", "paused"}:
             self._session_clock.cancel()
         self._session_clock = SessionClock()
         self._session_display_timer.stop()
+        self.session_result.setText("No completed session.")
+        self.session_copy_button.setEnabled(False)
         self._refresh_session_clock()
+
+    def _present_session_result(self) -> None:
+        summary = self._session_clock.result_summary
+        if summary is None:
+            self.session_result.setText("No completed session.")
+            self.session_copy_button.setEnabled(False)
+        else:
+            self.session_result.setText(summary)
+            self.session_copy_button.setEnabled(True)
+
+    def copy_session_summary(self) -> None:
+        summary = self._session_clock.result_summary
+        if summary is None:
+            return
+        QApplication.clipboard().setText(summary)
 
     def _refresh_session_clock(self) -> None:
         clock = self._session_clock

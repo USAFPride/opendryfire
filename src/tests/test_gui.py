@@ -547,6 +547,24 @@ def test_general_session_clock_transitions_timing_cancel_restart_and_reset():
     assert clock.state == "cancelled"
 
 
+def test_session_clock_summaries_are_frozen_and_distinguish_cancel_from_finish():
+    now = [10.0]
+    clock = SessionClock(lambda: now[0])
+    clock.start()
+    clock.add_event()
+    now[0] += 2.5
+    clock.finish()
+    completed = clock.result_summary
+    assert completed == "Session finished | elapsed 2.50 s | events 1"
+    now[0] += 100
+    assert clock.result_summary == completed
+    clock.start()
+    clock.add_event()
+    now[0] += 1
+    clock.cancel()
+    assert clock.result_summary == "Session cancelled | elapsed 1.00 s | events 1"
+
+
 def test_gui_session_controls_present_events_cancel_restart_and_shutdown(app):
     window = MainWindow()
     window.navigation.setCurrentRow(5)
@@ -566,6 +584,34 @@ def test_gui_session_controls_present_events_cancel_restart_and_shutdown(app):
     window.close()
     assert window._session_clock.state == "cancelled"
     assert not window._session_display_timer.isActive()
+
+
+def test_gui_result_presentation_copy_reset_and_restart(app):
+    window = MainWindow()
+    now = [5.0]
+    window._session_clock = SessionClock(lambda: now[0])
+    window.start_general_session()
+    window.record_input_event(InputEvent("hit", 5.1))
+    now[0] += 3.25
+    window.finish_general_session()
+    result = window.session_result.text()
+    assert result == "Session finished | elapsed 3.25 s | events 1"
+    assert window.session_copy_button.isEnabled()
+    window.copy_session_summary()
+    assert QApplication.clipboard().text() == result
+    now[0] += 50
+    window._refresh_session_clock()
+    assert window.session_result.text() == result
+    window.session_reset_button.click()
+    assert window.session_result.text() == "No completed session."
+    assert not window.session_copy_button.isEnabled()
+    window.start_general_session()
+    window.cancel_general_session()
+    assert window.session_result.text().startswith("Session cancelled |")
+    assert window.session_result.text() != result
+    window.start_general_session()
+    assert window.session_result.text() == "Session running; no completed result yet."
+    window.close()
 
 
 def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):
