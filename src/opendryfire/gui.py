@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections import deque
 import queue
 import threading
 import logging
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -33,18 +35,19 @@ _DSHOW_MJPG = "dshow_mjpg"
 
 
 class DirectShowPreviewCamera:
-    """GUI-only 1080p/30 MJPG preview; never changes shared Camera defaults."""
+    """GUI-only MJPG preview; never changes shared Camera defaults."""
 
-    def __init__(self, index: int) -> None:
+    def __init__(self, index: int, width: int = 1920, height: int = 1080,
+                 fps: int = 30) -> None:
         if platform.system() != "Windows":
             raise RuntimeError("DirectShow preview is available only on Windows")
         self.index = index
         self.stage_timings: list[tuple[str, float]] = []
         started = time.monotonic()
         self._cap = cv2.VideoCapture(index, cv2.CAP_DSHOW, [
-            cv2.CAP_PROP_FRAME_WIDTH, 1920,
-            cv2.CAP_PROP_FRAME_HEIGHT, 1080,
-            cv2.CAP_PROP_FPS, 30,
+            cv2.CAP_PROP_FRAME_WIDTH, width,
+            cv2.CAP_PROP_FRAME_HEIGHT, height,
+            cv2.CAP_PROP_FPS, fps,
             cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"),
         ])
         self.stage_timings.append(("VideoCapture opening", time.monotonic() - started))
@@ -58,6 +61,7 @@ class DirectShowPreviewCamera:
             self.release()
             raise
         self._first_read = True
+        self._requested_size = (width, height)
 
     def read(self):
         ok, frame = self._cap.read()
@@ -65,11 +69,12 @@ class DirectShowPreviewCamera:
             return None
         if self._first_read:
             self._first_read = False
-            if frame.shape[:2] != (1080, 1920):
+            if frame.shape[:2] != (self._requested_size[1], self._requested_size[0]):
                 self.release()
                 raise RuntimeError(
                     f"DirectShow delivered {frame.shape[1]}x{frame.shape[0]} "
-                    "instead of 1920x1080; try the default backend"
+                    f"instead of {self._requested_size[0]}x{self._requested_size[1]}; "
+                    "try another format or the default backend"
                 )
         return frame, time.monotonic()
 
@@ -95,10 +100,14 @@ PAGES = (
 class WebcamCaptureWorker(QThread):
     """Capture frames off-thread, retaining only the newest unread frame."""
 
-    def __init__(self, index: int = 0, parent=None, backend: str = "default") -> None:
+    def __init__(self, index: int = 0, parent=None, backend: str = "default",
+                 width: int = 1280, height: int = 720, fps: int = 60) -> None:
         super().__init__(parent)
         self.index = index
         self.backend = backend
+        self.width, self.height, self.fps = width, height, fps
+        self.delivery_status: tuple[int, int, float | None] | None = None
+        self._delivery_times: deque[float] = deque(maxlen=120)
         self.frames: queue.Queue = queue.Queue(maxsize=1)
         self.error: str | None = None
         self._stop_event = threading.Event()
@@ -140,8 +149,12 @@ class WebcamCaptureWorker(QThread):
             self._elapsed("worker_run_enter")
             init_started = time.monotonic()
             _LOG.info("Preview worker opening camera index %s", self.index)
-            camera = (DirectShowPreviewCamera(self.index) if self.backend == _DSHOW_MJPG
-                      else Camera(self.index))
+            if self.backend == _DSHOW_MJPG:
+                camera = DirectShowPreviewCamera(self.index, self.width, self.height, self.fps)
+            elif (self.width, self.height, self.fps) == (1280, 720, 60):
+                camera = Camera(self.index)
+            else:
+                camera = Camera(self.index, width=self.width, height=self.height, fps=self.fps)
             self._elapsed(f"camera_constructed duration={time.monotonic()-init_started:.3f}s")
             try:
                 for stage, duration in camera.stage_timings:
@@ -164,6 +177,12 @@ class WebcamCaptureWorker(QThread):
                     continue
                 failed_reads = 0
                 frame = result[0]
+                now = time.monotonic()
+                self._delivery_times.append(now)
+                times = self._delivery_times
+                measured = ((len(times) - 1) / (times[-1] - times[0])
+                            if len(times) >= 2 and times[-1] > times[0] else None)
+                self.delivery_status = (frame.shape[1], frame.shape[0], measured)
                 if not self._first_frame_logged:
                     self._first_frame_logged = True
                     self._elapsed("first_successful_frame")
@@ -204,6 +223,56 @@ class MainWindow(QMainWindow):
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
             if title == "Camera preview":
+                self.camera_choice = QComboBox(page)
+                self.camera_choice.setObjectName("previewCamera")
+                self.camera_choice.addItem("Numeric camera index", None)
+                self.camera_index = QSpinBox(page)
+                self.camera_index.setObjectName("previewCameraIndex")
+                self.camera_index.setRange(0, 99)
+                self.discovered_devices = QLabel(page)
+                self.discovered_devices.setWordWrap(True)
+                try:
+                    from .devices import IdentityStatus, list_devices
+                    devices = list_devices()
+                    unverified = []
+                    for device in devices:
+                        if device.identity_status == IdentityStatus.VERIFIED:
+                            self.camera_choice.addItem(
+                                f"{device.name} (verified index {device.index})", device.index)
+                        else:
+                            unverified.append(device.name)
+                    self.discovered_devices.setText(
+                        "Discovered, index unverified: " + ", ".join(unverified)
+                        if unverified else "Use a numeric index if your camera is not listed.")
+                except Exception as exc:
+                    _LOG.warning("Camera discovery unavailable: %s", exc)
+                    self.discovered_devices.setText(
+                        "Camera discovery unavailable; use a numeric index.")
+                self.camera_choice.currentIndexChanged.connect(
+                    lambda: self.camera_index.setEnabled(
+                        self._worker is None and self.camera_choice.currentData() is None))
+                device_controls = QHBoxLayout()
+                device_controls.addWidget(self.camera_choice)
+                device_controls.addWidget(self.camera_index)
+                page_layout.addLayout(device_controls)
+                page_layout.addWidget(self.discovered_devices)
+                format_controls = QHBoxLayout()
+                self.resolution_selector = QComboBox(page)
+                self.resolution_selector.setObjectName("previewResolution")
+                for width, height in ((640, 480), (1280, 720), (1920, 1080)):
+                    self.resolution_selector.addItem(f"{width}×{height}", (width, height))
+                self.resolution_selector.setCurrentIndex(1)
+                self.fps_selector = QComboBox(page)
+                self.fps_selector.setObjectName("previewFps")
+                for fps in (30, 60):
+                    self.fps_selector.addItem(f"{fps} FPS", fps)
+                self.fps_selector.setCurrentIndex(1)
+                format_controls.addWidget(self.resolution_selector)
+                format_controls.addWidget(self.fps_selector)
+                page_layout.addLayout(format_controls)
+                self.delivered_format = QLabel("Delivered: waiting for frames", page)
+                self.delivered_format.setObjectName("deliveredFormat")
+                page_layout.addWidget(self.delivered_format)
                 self.preview = QLabel(description, page)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -213,7 +282,8 @@ class MainWindow(QMainWindow):
                 self.backend_selector.setObjectName("previewBackend")
                 self.backend_selector.addItem("Default (MSMF on Windows)", "default")
                 if platform.system() == "Windows":
-                    self.backend_selector.addItem("DirectShow (MJPEG 1080p/30)", _DSHOW_MJPG)
+                    self.backend_selector.addItem("DirectShow (MJPEG)", _DSHOW_MJPG)
+                    self.backend_selector.currentIndexChanged.connect(self._backend_changed)
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
                 self.stop_button.setEnabled(False)
@@ -238,13 +308,28 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
 
+    def _backend_changed(self) -> None:
+        if self._worker is not None:
+            return
+        if self.backend_selector.currentData() == _DSHOW_MJPG:
+            self.resolution_selector.setCurrentIndex(2)
+            self.fps_selector.setCurrentIndex(0)
+
     def start_preview(self) -> None:
         if self._worker is not None:
             return
         self.preview.setText("Starting camera…")
         backend = self.backend_selector.currentData()
-        self._worker = (WebcamCaptureWorker(0, self, backend=backend)
-                        if backend == _DSHOW_MJPG else WebcamCaptureWorker(0, self))
+        index = self.camera_choice.currentData()
+        index = self.camera_index.value() if index is None else index
+        width, height = self.resolution_selector.currentData()
+        fps = self.fps_selector.currentData()
+        if (backend, width, height, fps) == ("default", 1280, 720, 60):
+            self._worker = WebcamCaptureWorker(index, self)
+        else:
+            self._worker = WebcamCaptureWorker(
+                index, self, backend=backend, width=width, height=height, fps=fps)
+        self.delivered_format.setText("Delivered: waiting for frames")
         self._render_timed = False
         self._worker._elapsed("start_requested")
         worker = self._worker
@@ -254,8 +339,12 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.backend_selector.setEnabled(False)
+        self.camera_choice.setEnabled(False)
+        self.camera_index.setEnabled(False)
+        self.resolution_selector.setEnabled(False)
+        self.fps_selector.setEnabled(False)
         self._preview_timer.start()
-        _LOG.info("Starting preview timer and worker for camera index 0")
+        _LOG.info("Starting preview timer and worker for camera index %s", index)
         self._worker.start()
 
     def stop_preview(self) -> None:
@@ -271,6 +360,10 @@ class MainWindow(QMainWindow):
                 self.start_button.setEnabled(False)
                 self.stop_button.setEnabled(False)
                 self.backend_selector.setEnabled(False)
+                self.camera_choice.setEnabled(False)
+                self.camera_index.setEnabled(False)
+                self.resolution_selector.setEnabled(False)
+                self.fps_selector.setEnabled(False)
                 _LOG.debug("stop returning while awaiting completion worker=%#x", id(worker))
                 return
             self._worker = None
@@ -278,6 +371,10 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.backend_selector.setEnabled(True)
+        self.camera_choice.setEnabled(True)
+        self.camera_index.setEnabled(self.camera_choice.currentData() is None)
+        self.resolution_selector.setEnabled(True)
+        self.fps_selector.setEnabled(True)
         self.preview.clear()
         self.preview.setText("Preview stopped")
         _LOG.debug("stop restored controls timer_active=%s start_enabled=%s stop_enabled=%s",
@@ -308,6 +405,10 @@ class MainWindow(QMainWindow):
             Qt.TransformationMode.SmoothTransformation,
         )
         self.preview.setPixmap(pixmap)
+        status = getattr(worker, "delivery_status", None)
+        measured = status[2] if status is not None else None
+        rate = f"{measured:.1f} FPS measured" if measured is not None else "measuring FPS"
+        self.delivered_format.setText(f"Delivered: {width}×{height}, {rate}")
         if not getattr(self, "_render_timed", False):
             self._render_timed = True
             worker._elapsed("first_gui_render")
@@ -362,6 +463,10 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.backend_selector.setEnabled(True)
+        self.camera_choice.setEnabled(True)
+        self.camera_index.setEnabled(self.camera_choice.currentData() is None)
+        self.resolution_selector.setEnabled(True)
+        self.fps_selector.setEnabled(True)
         _LOG.info("Preview worker finished; controls restored")
         _LOG.debug("completion restored controls pending_frame_discarded=%s", frame is not None)
         _LOG.debug("completion exit active=%r timer_active=%s start_enabled=%s stop_enabled=%s",

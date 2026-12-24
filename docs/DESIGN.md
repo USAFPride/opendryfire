@@ -897,3 +897,21 @@ The C922 measurement in the engineering audit found 29.97 measured FPS over
 30 seconds with that DirectShow format and 1.04 seconds to first frame. This is
 a candidate for wider validation, not a claim that every Windows camera offers
 MJPG at 1080p. MSMF remains the compatibility option.
+
+## 23. Generic preview settings and delivered format
+
+The preview exposes numeric camera selection, verified device names, a requested
+resolution and frame rate, and the backend choice. Native device names whose
+OpenCV index is unverified are listed separately and cannot be selected by
+enumeration order. Numeric index remains the fallback. All settings are fixed
+from worker start through asynchronous camera release, preventing a control
+change from being mistaken for an active capture change.
+
+The default preview selection still calls shared `Camera` with its original
+defaults. Other requests pass explicit dimensions and FPS to that constructor;
+the DirectShow adapter passes the same choices with MJPG at open time and checks
+the first delivered size. The worker measures capture FPS from successful reads
+over a bounded window, before the GUI's latest-frame queue drops frames. The
+GUI reports size from the delivered frame and measured capture FPS, not driver
+property claims or timer repaint frequency. These settings affect generic
+preview only; no calibration or scoring format is changed.

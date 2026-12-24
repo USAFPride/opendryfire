@@ -68,6 +68,12 @@ mode requests that format at open time and verifies the delivered frame size
 and MJPEG negotiation. If the camera cannot provide it, choose the default.
 The DirectShow mode has been measured on a Logitech C922; other camera hardware
 still needs validation.
+The preview also lets you choose a numeric camera index, resolution, and frame
+rate. Verified device names appear as selectable choices. Windows native camera
+names with unverified OpenCV index mappings are shown separately; select their
+numeric index explicitly. The preview displays delivered frame dimensions and
+measured capture FPS, which may differ from the requested format. Settings are
+locked until capture has stopped and the camera has been released.
 
 The package is `opendryfire`; the command is `dryfire`. macOS prompts for camera
 and microphone access on first run â€” both are required.

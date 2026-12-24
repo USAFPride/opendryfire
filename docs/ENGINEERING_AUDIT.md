@@ -865,3 +865,26 @@ failures, 13 warnings in 36.09 seconds**. The warnings are the known
 sounddevice 0.5.6 / NumPy 2.5.2 shape-assignment deprecation. Mocked GUI tests
 cover format negotiation failures, release, backend selection and asynchronous
 control restoration; they do not substitute for the C922 hardware observation.
+
+#### Batch 22B configurable GUI preview validation
+
+Five Windows GUI startup and shutdown cycles completed successfully on the
+Logitech C922. Mean startup to first render was **0.934 seconds** and mean
+asynchronous shutdown to camera release and control restoration was **0.351
+seconds**. The configurable preview locks backend, camera index, resolution
+and requested frame rate during active capture and stopping, and reports
+delivered frame dimensions and capture rate from successful reads.
+
+The final synthetic regression run reported **266 passed, 2 skipped, zero
+failures, 13 warnings in 36.75 seconds**. The warnings remain the known
+sounddevice 0.5.6 / NumPy 2.5.2 shape-assignment deprecation. GUI tests use
+mocked camera discovery and capture, including unverified native identity
+records and numeric-index fallback.
+
+**Remaining hardware limits:** These five cycles validate only the C922 on
+Windows. Additional camera models, requested resolution/FPS combinations,
+macOS and Linux GUI preview behavior remain unvalidated. Windows SetupAPI names
+still have unverified OpenCV index mappings, so the GUI requires an explicit
+numeric index for those devices. MSMF remains the default and may still take
+about 29 seconds to initialize; cancellation of a blocked native open or read
+waits for that call to return before camera release.

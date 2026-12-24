@@ -13,6 +13,12 @@ from PySide6.QtCore import QEventLoop, QTimer
 from opendryfire.gui import MainWindow, PAGES, WebcamCaptureWorker
 
 
+@pytest.fixture(autouse=True)
+def no_native_discovery(monkeypatch):
+    from opendryfire import devices
+    monkeypatch.setattr(devices, "list_devices", lambda: [])
+
+
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
@@ -30,6 +36,7 @@ def test_main_window_has_placeholder_navigation_and_switches_pages(app):
 
 
 def test_capture_worker_stops_and_releases_camera(monkeypatch):
+    import numpy as np
     from opendryfire import camera as camera_module
 
     class FakeCamera:
@@ -41,7 +48,7 @@ def test_capture_worker_stops_and_releases_camera(monkeypatch):
         def read(self):
             self.calls += 1
             if self.calls == 1:
-                return object(), 0.0
+                return np.zeros((60, 120, 3), dtype=np.uint8), 0.0
             worker.stop()
             return None
 
@@ -98,6 +105,29 @@ def test_directshow_preview_negotiates_mjpg_and_releases(monkeypatch):
     assert camera.read()[0].shape[:2] == (1080, 1920)
     camera.release()
     assert captures[0].released
+
+
+def test_directshow_preview_uses_selected_format(monkeypatch):
+    import cv2
+    from opendryfire import gui
+
+    monkeypatch.setattr(gui.platform, "system", lambda: "Windows")
+    opened = []
+
+    class Capture:
+        def __init__(self, index, backend, params):
+            opened.append((index, backend, params))
+        def isOpened(self): return True
+        def get(self, prop): return cv2.VideoWriter_fourcc(*"MJPG")
+        def release(self): pass
+
+    monkeypatch.setattr(gui.cv2, "VideoCapture", Capture)
+    camera = gui.DirectShowPreviewCamera(4, 640, 480, 30)
+    assert opened == [(4, cv2.CAP_DSHOW, [
+        cv2.CAP_PROP_FRAME_WIDTH, 640, cv2.CAP_PROP_FRAME_HEIGHT, 480,
+        cv2.CAP_PROP_FPS, 30,
+        cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")])]
+    camera.release()
 
 
 @pytest.mark.parametrize("fourcc,shape", [
@@ -157,6 +187,93 @@ def test_backend_selection_is_gui_only_and_locked_during_async_stop(app, monkeyp
     window.close()
 
 
+def test_camera_choices_separate_verified_names_from_unverified_discovery(app, monkeypatch):
+    from opendryfire import devices
+    monkeypatch.setattr(devices, "list_devices", lambda: [
+        devices.VideoDevice(2, "Verified camera"),
+        devices.VideoDevice(0, "C922 native", backend_hint="dshow",
+                            identity_status=devices.IdentityStatus.UNVERIFIED,
+                            stable_id="private-device-path"),
+    ])
+    window = MainWindow()
+    assert window.camera_choice.count() == 2
+    assert window.camera_choice.itemData(1) == 2
+    assert "C922 native" in window.discovered_devices.text()
+    assert "private-device-path" not in window.discovered_devices.text()
+    assert window.camera_index.isEnabled()
+    window.camera_choice.setCurrentIndex(1)
+    assert not window.camera_index.isEnabled()
+    window.close()
+
+
+def test_preview_passes_selected_index_format_and_locks_settings(app, monkeypatch):
+    from opendryfire import gui
+    from opendryfire import devices
+
+    monkeypatch.setattr(devices, "list_devices", lambda: [
+        devices.VideoDevice(3, "Verified camera"),
+    ])
+
+    class QuickWorker(gui.WebcamCaptureWorker):
+        def run(self):
+            self._stop_event.wait(0.03)
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", QuickWorker)
+    window = MainWindow()
+    window.camera_choice.setCurrentIndex(1)
+    window.resolution_selector.setCurrentIndex(0)
+    window.fps_selector.setCurrentIndex(0)
+    window.start_preview()
+    worker = window._worker
+    assert (worker.index, worker.width, worker.height, worker.fps) == (3, 640, 480, 30)
+    assert all(not control.isEnabled() for control in (
+        window.camera_choice, window.camera_index, window.resolution_selector,
+        window.fps_selector, window.backend_selector))
+    window.camera_choice.setCurrentIndex(0)
+    assert not window.camera_index.isEnabled()
+    window.stop_preview()
+    assert not window.resolution_selector.isEnabled()
+    assert _wait_for(lambda: window._worker is None)
+    assert window.resolution_selector.isEnabled()
+    window.camera_choice.setCurrentIndex(0)
+    window.camera_index.setValue(7)
+    window.start_preview()
+    assert window._worker.index == 7
+    window.close()
+    assert _wait_for(lambda: not window.isVisible())
+
+
+def test_worker_measures_delivery_rate_and_gui_shows_frame_dimensions(app, monkeypatch):
+    import numpy as np
+    import time
+    from opendryfire import camera as camera_module
+
+    class Camera:
+        def __init__(self, index):
+            self.reads = 0
+        def read(self):
+            self.reads += 1
+            time.sleep(0.02)
+            if self.reads == 3:
+                worker.stop()
+            return np.zeros((48, 96, 3), dtype=np.uint8), 0.0
+        def release(self): pass
+
+    monkeypatch.setattr(camera_module, "Camera", Camera)
+    worker = WebcamCaptureWorker()
+    worker.start()
+    assert worker.wait(2000)
+    assert worker.delivery_status is not None
+    assert worker.delivery_status[:2] == (96, 48)
+    assert worker.delivery_status[2] is not None
+    window = MainWindow()
+    window._worker = worker
+    window._consume_frame()
+    assert "Delivered: 96×48" in window.delivered_format.text()
+    assert "FPS measured" in window.delivered_format.text()
+    window.close()
+
+
 def test_capture_worker_reports_repeated_empty_reads_and_releases(monkeypatch):
     from opendryfire import camera as camera_module
 
@@ -190,6 +307,7 @@ def test_worker_elapsed_diagnostics_are_monotonic(monkeypatch, caplog):
 
 
 def test_worker_logs_first_frame_once(monkeypatch, caplog):
+    import numpy as np
     caplog.set_level("INFO", logger="opendryfire.gui")
     from opendryfire import camera as camera_module
 
@@ -202,7 +320,7 @@ def test_worker_logs_first_frame_once(monkeypatch, caplog):
         def read(self):
             self.reads += 1
             if self.reads == 4: worker.stop()
-            return object(), 0.0
+            return np.zeros((60, 120, 3), dtype=np.uint8), 0.0
         def release(self): pass
 
     monkeypatch.setattr(camera_module, "Camera", Camera)
