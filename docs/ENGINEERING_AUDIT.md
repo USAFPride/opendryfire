@@ -969,6 +969,20 @@ requested-versus-measured FPS, lifecycle transitions and final statistics
 after navigation away from Diagnostics. Hardware exposure behavior was not
 changed.
 
+#### General GUI illumination diagnostics
+
+The GUI Diagnostics page now analyzes frames already delivered by the preview
+worker's bounded latest-frame queue. It reports current and session peak mean
+grayscale brightness, absolute frame-to-frame brightness change, a bounded
+120-sample history with monotonic capture timestamps, and cumulative capture
+read failures. Frames are downsampled to at most 320 pixels on their longest
+side for bounded analysis cost. Preview session start resets brightness
+history; worker completion preserves the final read-failure count. The
+diagnostic view does not modify exposure or shared camera settings and is not
+connected to laser detection, calibration or scoring. Synthetic tests cover
+uniform and changing illumination, history bounds, reset, rendered diagnostics
+and read-failure reporting. No hardware illumination validation was performed.
+
 #### Batch 25 CI coverage
 
 The Windows 2022 job now runs the base synthetic regression suite after a

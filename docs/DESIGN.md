@@ -961,6 +961,18 @@ delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
 driver or exposure behavior is plausible, but an application defect has not
 been established.
 
+The Diagnostics page also provides a general illumination view from frames
+already delivered to the GUI preview. It reports mean grayscale brightness on
+a 0–255 scale, session peak, absolute change from the previous delivered frame,
+and a bounded 120-sample monotonic-time history. Frames larger than 320 pixels
+on the longest side are downsampled before analysis. The view uses the existing
+one-frame latest-frame queue; it does not add capture work or block the worker.
+Six recent capture timestamps and cumulative worker read failures provide
+context. These measurements describe overall image illumination; they do not
+identify a light source, alter exposure, correct image brightness, or feed the
+laser detector, calibration or scoring paths. History resets on preview start
+and final read-failure counts remain available after the worker stops.
+
 ## 26. Guided setup, preview recovery and GUI preference backup
 
 The first GUI launch shows a setup guide on Camera preview and step-by-step

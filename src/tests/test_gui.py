@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtCore import QEventLoop, QTimer
 
-from opendryfire.gui import MainWindow, PAGES, WebcamCaptureWorker
+from opendryfire.gui import IlluminationAnalyzer, MainWindow, PAGES, WebcamCaptureWorker
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +47,7 @@ def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
         def _elapsed(self, event): pass
 
     window._worker = FrameWorker()
+    window._illumination_session_active = True
     window._consume_frame()
     assert "Preview displayed" in window.setup_guide.text()
     assert not window.verify_preview_button.isEnabled()
@@ -218,6 +219,7 @@ def test_diagnostics_page_shows_versions_capture_metrics_and_recent_logs(app, ca
 
     worker = Worker()
     window._worker = worker
+    window._illumination_session_active = True
     gui._LOG.info("Preview worker opening camera index %s", 3)
     window.navigation.setCurrentRow(3)
     text = window.diagnostic_capture.text()
@@ -268,6 +270,59 @@ def test_diagnostics_refresh_only_on_selected_page_and_retains_final_stats(app):
     window.navigation.setCurrentRow(3)
     assert "Status: Stopped" in window.diagnostic_capture.text()
     assert "Read failures: 3" in window.diagnostic_capture.text()
+    window.close()
+
+
+def test_illumination_analyzer_reports_brightness_variation_and_bounded_history():
+    import numpy as np
+    analyzer = IlluminationAnalyzer(history_size=3)
+    dark = np.full((720, 1280, 3), 20, dtype=np.uint8)
+    bright = np.full((720, 1280, 3), 180, dtype=np.uint8)
+    assert analyzer.add_frame(dark, 1.0) == pytest.approx(20, abs=1)
+    analyzer.add_frame(bright, 2.0)
+    assert analyzer.peak_brightness == pytest.approx(180, abs=1)
+    assert analyzer.variation == pytest.approx(160, abs=1)
+    analyzer.add_frame(dark, 3.0)
+    analyzer.add_frame(bright, 4.0)
+    assert len(analyzer.history) == 3
+    assert analyzer.history[0][0] == 2.0
+    analyzer.reset()
+    assert not analyzer.history and analyzer.peak_brightness is None
+
+
+def test_illumination_view_tracks_delivered_frames_and_read_failures(app):
+    import numpy as np
+    window = MainWindow()
+
+    class Worker:
+        index = 0
+        width, height, fps = 640, 480, 30
+        actual_backend = "MSMF"
+        delivery_status = (640, 480, 30.0)
+        startup_duration = 0.5
+        read_failures_total = 2
+        error = None
+        def __init__(self):
+            self.pending = [np.full((40, 60, 3), value, np.uint8) for value in (30, 120)]
+            self.events = []
+        def latest_frame(self):
+            return self.pending.pop(0) if self.pending else None
+        def _elapsed(self, event): self.events.append(event)
+        def isRunning(self): return True
+
+    worker = Worker()
+    window._worker = worker
+    window._illumination_session_active = True
+    window.navigation.setCurrentRow(3)
+    window._consume_frame()
+    window._consume_frame()
+    window._refresh_diagnostics()
+    assert "120.0/255" in window.illumination_current.text()
+    assert "120.0/255" in window.illumination_peak.text()
+    assert "90.0/255" in window.illumination_variation.text()
+    assert "frame-read failures: 2" in window.illumination_timestamps.text()
+    assert "Capture timestamps (monotonic seconds" in window.illumination_timestamps.text()
+    window._worker = None
     window.close()
 
 

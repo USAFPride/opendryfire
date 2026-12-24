@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QProgressBar,
     QPushButton,
     QPlainTextEdit,
     QStackedWidget,
@@ -45,6 +46,40 @@ _DSHOW_MJPG = "dshow_mjpg"
 _BACKEND_NAMES = {"MSMF", "DSHOW", "AVFOUNDATION", "V4L2", "GSTREAMER", "FFMPEG"}
 _INIT_STAGES = {"VideoCapture opening", "property configuration and frame retries",
                 "identity verification"}
+
+
+class IlluminationAnalyzer:
+    """Bounded grayscale brightness diagnostics, independent of laser detection."""
+
+    def __init__(self, history_size: int = 120) -> None:
+        if history_size < 1:
+            raise ValueError("history_size must be positive")
+        self.history: deque[tuple[float, float]] = deque(maxlen=history_size)
+        self.peak_brightness: float | None = None
+        self.variation: float | None = None
+
+    def add_frame(self, frame: np.ndarray, timestamp: float) -> float:
+        if frame is None or not isinstance(frame, np.ndarray) or frame.size == 0:
+            raise ValueError("frame must be a non-empty image array")
+        if frame.ndim == 2:
+            gray = frame
+        elif frame.ndim == 3 and frame.shape[2] >= 3:
+            stride = max(1, math.ceil(max(frame.shape[:2]) / 320))
+            gray = cv2.cvtColor(frame[::stride, ::stride, :3], cv2.COLOR_BGR2GRAY)
+        else:
+            raise ValueError("frame must have grayscale or color image dimensions")
+        current = float(np.mean(gray, dtype=np.float64))
+        if self.history:
+            self.variation = abs(current - self.history[-1][1])
+        self.peak_brightness = (current if self.peak_brightness is None
+                                else max(self.peak_brightness, current))
+        self.history.append((float(timestamp), current))
+        return current
+
+    def reset(self) -> None:
+        self.history.clear()
+        self.peak_brightness = None
+        self.variation = None
 _RECENT_LOG_TEMPLATES = {
     "preview t=%.3fs index=%s event=%s",
     "Preview worker opening camera index %s",
@@ -69,8 +104,13 @@ def _safe_backend(value: object) -> str:
     return name if name in _BACKEND_NAMES else "unknown"
 
 
-def _safe_nonnegative_int(value: object) -> str:
-    return str(value) if type(value) is int and 0 <= value <= 100000 else "unknown"
+def _safe_nonnegative_int(value: object) -> int | None:
+    return value if type(value) is int and 0 <= value <= 100000 else None
+
+
+def _display_nonnegative_int(value: object) -> str:
+    safe = _safe_nonnegative_int(value)
+    return str(safe) if safe is not None else "unknown"
 
 
 def _safe_capture_error(exc: Exception) -> str:
@@ -457,8 +497,21 @@ class MainWindow(QMainWindow):
                     self.diagnostic_logs = QPlainTextEdit(page)
                     self.diagnostic_logs.setObjectName("diagnosticLogs")
                     self.diagnostic_logs.setReadOnly(True)
+                    self.illumination_current = QLabel("Current frame brightness: waiting for frames", page)
+                    self.illumination_peak = QLabel("Peak frame brightness: —", page)
+                    self.illumination_variation = QLabel("Frame-to-frame brightness variation: —", page)
+                    self.illumination_history = QProgressBar(page)
+                    self.illumination_history.setRange(0, 255)
+                    self.illumination_history.setFormat("Brightness history (newest): waiting")
+                    self.illumination_timestamps = QLabel("Capture timestamps: —", page)
+                    self.illumination_timestamps.setWordWrap(True)
                     page_layout.addWidget(self.diagnostic_versions)
                     page_layout.addWidget(self.diagnostic_capture)
+                    page_layout.addWidget(self.illumination_current)
+                    page_layout.addWidget(self.illumination_peak)
+                    page_layout.addWidget(self.illumination_variation)
+                    page_layout.addWidget(self.illumination_history)
+                    page_layout.addWidget(self.illumination_timestamps)
                     page_layout.addWidget(self.diagnostic_logs, 1)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
@@ -467,6 +520,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
         self._last_capture_diagnostics = "No preview session yet."
+        self._illumination = IlluminationAnalyzer()
+        self._illumination_failures_seen = 0
+        self._illumination_session_active = False
         self._capture_state = "Idle"
         self._set_capture_state("Idle")
         self._setup_frame_seen = False
@@ -509,7 +565,7 @@ class MainWindow(QMainWindow):
         status = getattr(worker, "delivery_status", None)
         if not isinstance(status, tuple) or len(status) != 3:
             status = None
-        size = (f"{_safe_nonnegative_int(status[0])}×{_safe_nonnegative_int(status[1])}"
+        size = (f"{_display_nonnegative_int(status[0])}×{_display_nonnegative_int(status[1])}"
                 if status is not None else "pending")
         rate = (f"{status[2]:.1f} FPS" if status is not None
                 and isinstance(status[2], (int, float)) and math.isfinite(status[2])
@@ -518,15 +574,15 @@ class MainWindow(QMainWindow):
         startup_text = (f"{startup:.3f} s" if isinstance(startup, (int, float))
                         and math.isfinite(startup) else "pending")
         backend = _safe_backend(getattr(worker, "actual_backend", None))
-        failures = _safe_nonnegative_int(getattr(worker, "read_failures_total", 0))
-        requested_fps = _safe_nonnegative_int(getattr(worker, "fps", None))
-        requested_size = (f"{_safe_nonnegative_int(worker.width)}×"
-                          f"{_safe_nonnegative_int(worker.height)}"
+        failures = _display_nonnegative_int(getattr(worker, "read_failures_total", 0))
+        requested_fps = _display_nonnegative_int(getattr(worker, "fps", None))
+        requested_size = (f"{_display_nonnegative_int(worker.width)}×"
+                          f"{_display_nonnegative_int(worker.height)}"
                           if hasattr(worker, "width") and hasattr(worker, "height")
                           else "unknown")
         self._last_capture_diagnostics = (
             f"Status: {self._capture_state} | Camera index: "
-            f"{_safe_nonnegative_int(getattr(worker, 'index', None))} "
+            f"{_display_nonnegative_int(getattr(worker, 'index', None))} "
             f"| Backend: {backend}\n"
             f"Requested: {requested_size} at {requested_fps} FPS | "
             f"Delivered resolution: {size} | Measured capture FPS: {rate}\n"
@@ -538,6 +594,33 @@ class MainWindow(QMainWindow):
             return
         self._snapshot_capture_diagnostics()
         self.diagnostic_capture.setText(self._last_capture_diagnostics)
+        history = tuple(self._illumination.history)
+        current = history[-1][1] if history else None
+        self.illumination_current.setText(
+            f"Current frame brightness: {current:.1f}/255" if current is not None
+            else "Current frame brightness: waiting for frames")
+        peak = self._illumination.peak_brightness
+        self.illumination_peak.setText(
+            f"Peak frame brightness: {peak:.1f}/255" if peak is not None
+            else "Peak frame brightness: —")
+        variation = self._illumination.variation
+        self.illumination_variation.setText(
+            f"Frame-to-frame brightness variation: {variation:.1f}/255" if variation is not None
+            else "Frame-to-frame brightness variation: —")
+        if current is not None:
+            self.illumination_history.setValue(round(current))
+            self.illumination_history.setFormat("Brightness history (newest): %v/255")
+        recent = [f"{stamp:.3f}: {brightness:.1f}" for stamp, brightness in list(history)[-6:]]
+        failures = self._illumination_failures_seen
+        if self._worker is not None:
+            worker_failures = _safe_nonnegative_int(
+                getattr(self._worker, "read_failures_total", 0))
+            if worker_failures is not None:
+                failures = max(failures, worker_failures)
+        self.illumination_timestamps.setText(
+            "Capture timestamps (monotonic seconds; newest 6): "
+            + (", ".join(recent) if recent else "—")
+            + f" | frame-read failures: {failures}")
         lines = "\n".join(_RECENT_LOGS.recent())
         if self.diagnostic_logs.toPlainText() != lines:
             self.diagnostic_logs.setPlainText(lines)
@@ -678,6 +761,9 @@ class MainWindow(QMainWindow):
             self.preview.setText("Unsupported preview settings; choose a listed camera format.")
             return
         self._set_capture_state("Starting")
+        self._illumination.reset()
+        self._illumination_failures_seen = 0
+        self._illumination_session_active = True
         self._setup_frame_seen = False
         self._update_setup_guide()
         self.preview.setText("Starting camera…")
@@ -776,6 +862,11 @@ class MainWindow(QMainWindow):
             elif worker.isRunning() and self.preview.text().startswith("Starting camera"):
                 self.preview.setText("Initializing camera… first frame pending")
             return
+        if self._illumination_session_active:
+            try:
+                self._illumination.add_frame(frame, time.monotonic())
+            except (TypeError, ValueError, cv2.error):
+                _LOG.debug("Could not analyze preview brightness for delivered frame")
         _LOG.debug("Rendering latest preview frame")
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         height, width = rgb.shape[:2]
@@ -828,6 +919,11 @@ class MainWindow(QMainWindow):
         # Snapshot state before clearing the active reference. The finished
         # callback may be duplicated or arrive late after another session.
         error = completed_worker.error
+        self._illumination_failures_seen = max(
+            self._illumination_failures_seen,
+            _safe_nonnegative_int(getattr(completed_worker, "read_failures_total", 0)) or 0,
+        )
+        self._illumination_session_active = False
         if error:
             self._setup_frame_seen = False
         frame = completed_worker.latest_frame() if not error else None
