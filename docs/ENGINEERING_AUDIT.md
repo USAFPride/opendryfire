@@ -786,3 +786,64 @@ object identities, signal delivery and control-state traces are at DEBUG.
 For troubleshooting in PowerShell, set `$env:OPENDRYFIRE_GUI_DEBUG = "1"`
 before launching `uv run --frozen --extra gui dryfire-gui`. Remove that
 environment variable to restore normal logging.
+
+#### Isolated Windows webcam startup and sustained delivery
+
+The standalone OpenCV 5.0.0 diagnostic opened the Logitech C922 at index 0
+with explicit MSMF and DirectShow backends, one fresh process at a time. It
+timed opening, property writes, and the first successful read, then counted
+delivered frames for at least 30 seconds. Each run released the camera. The
+diagnostic saved timing and format metadata only.
+
+In the preceding three repetitions per backend and configuration, writing
+width, height and FPS unconditionally took 29.75–33.02 seconds to initialize
+MSMF at 1280×720/60 and 31.22–32.42 seconds at 1920×1080/30. In the follow-up,
+conditional writes rechecked the current property before each setter. On MSMF
+the width write also selected the requested height, and at 1080p the stream
+already reported 30 FPS. The diagnostic skipped the setters for those matching
+values and verified the first frame's dimensions and sustained read rate.
+Open-time parameters supplied width, height and FPS in one OpenCV call.
+
+| Backend and request | Startup to first frame (s) | Delivered size | Reported FPS | Measured FPS | Read failures |
+| --- | ---: | --- | ---: | ---: | ---: |
+| MSMF native | 8.25 | 640×480 | 30 | 30.04 | 0 |
+| DirectShow native, YUY2 | 1.00 | 640×480 | unavailable | 29.97 | 0 |
+| MSMF 720p/60, conditional | 22.99 | 1280×720 | 60 | 59.99 | 0 |
+| DirectShow 720p/60, conditional, YUY2 | 3.24 | 1280×720 | 60 | 9.93 | 0 |
+| MSMF 1080p/30, conditional | 15.65 | 1920×1080 | 30 | 30.11 | 0 |
+| DirectShow 1080p/30, conditional, YUY2 | 3.55 | 1920×1080 | 30 | 4.97 | 0 |
+| MSMF 1080p/30, open-time parameters | 29.85 | 1920×1080 | 30 | 30.06 | 0 |
+| DirectShow 1080p/30, open-time parameters, YUY2 | 1.36 | 1920×1080 | unavailable | 4.97 | 0 |
+| MSMF 1080p/30, MJPG request rejected | 15.53 | 1920×1080 | 30 | 30.06 | 0 |
+| MSMF 1080p/30, YUY2 request rejected | 15.60 | 1920×1080 | 30 | 30.06 | 0 |
+| DirectShow 1080p/30, MJPG set first, ends in YUY2 | 4.43 | 1920×1080 | 30 | 4.97 | 0 |
+| DirectShow 1080p/30, YUY2 already selected | 3.42 | 1920×1080 | 30 | 4.97 | 0 |
+| DirectShow 1080p/30, MJPG set last | 4.14 | 1920×1080 | 30 | 30.00 | 0 |
+| DirectShow 1080p/30, open-time parameters with MJPG | 1.04 | 1920×1080 | unavailable | 29.97 | 0 |
+
+These are single sustained runs per configuration. Each delivered its initial
+frame on the first read and retained one frame size. MSMF's width setter took
+7.32 seconds at 720p and 7.26 seconds at 1080p. The 720p FPS setter took
+7.40 seconds. Passing all three properties at open time took 29.17 seconds
+inside the MSMF open call, before its first read. This call shape did not
+eliminate the expensive negotiation on this device.
+
+DirectShow reported YUY2 by default. Its FOURCC setter initially accepted MJPG
+at 640×480, but the subsequent size and rate writes ended in YUY2, with 150
+frames in 30.19 seconds at 1080p. Applying MJPG last retained that codec and
+delivered 901 frames in 30.03 seconds. Including MJPG in the open-time
+parameter list delivered 900 frames in 30.03 seconds and reached the first
+frame in 1.04 seconds. At the same delivered dimensions, codec negotiation
+accounts for the observed throughput difference on this device. MSMF rejected
+both FOURCC setter requests and its codec readback did not identify the source
+format. These trials establish working modes through OpenCV on this machine.
+They do not enumerate all formats supported by the webcam or driver.
+
+DirectShow with explicit MJPG open-time negotiation is the preferred candidate
+for generic Windows webcam preview, pending validation on additional camera
+hardware. A future preview change should verify delivered dimensions and
+sustained FPS on each device. Preserve MSMF as a compatibility option;
+conditional property writes are its measured faster initialization path when
+the requested format can be verified. Native defaults avoid negotiation writes
+and sustain about 30 FPS at 640×480 on both backends. Keep asynchronous shutdown
+because MSMF open and individual setters can still block for several seconds.
