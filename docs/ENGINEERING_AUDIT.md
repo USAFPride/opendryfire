@@ -994,6 +994,19 @@ directory to temporary storage. Coverage includes empty state, listing, opening,
 rendered fields and malformed-file handling. No existing session schema,
 production data, detector or scoring behavior was changed.
 
+#### GUI configuration, navigation and workflow tests (W2–W4)
+
+Device settings load validated existing calibration profiles through
+`TargetFrame.load` and display record metadata. Save revalidates through
+`TargetFrame.from_dict` and writes the existing JSON shape with the shared
+atomic writer; an injected write failure preserves previous bytes and reports
+the failure. Profiles are constrained to safe filename characters. Session
+navigation opens saved records read-only, displays the existing `Session.summary`
+and details, and supports cancelling the view. Synthetic workflow tests cover
+configuration load/save/failure, session reporting/cancel, event-source restart,
+and existing asynchronous camera/event shutdown paths. GUI tests passed **56
+passed**. This GUI does not run camera calibration, drills, detection or scoring.
+
 #### GUI Live Events page
 
 The GUI adds a Live Events page that uses the existing asynchronous webcam

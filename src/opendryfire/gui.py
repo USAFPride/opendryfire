@@ -42,7 +42,9 @@ from .gui_preferences import (
     GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
     restore_gui_preferences, save_gui_preferences,
 )
-from .session import Session, sessions_dir
+from .geometry import TargetFrame
+from .session import Session, calibration_path, sessions_dir
+from .storage import atomic_write_json
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -566,8 +568,25 @@ class MainWindow(QMainWindow):
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open camera preview", page)
                     self.open_preview_button.clicked.connect(lambda: self.navigation.setCurrentRow(0))
+                    self.calibration_profile = QComboBox(page)
+                    self.calibration_profile.setEditable(True)
+                    self.calibration_profile.setObjectName("calibrationProfile")
+                    self.calibration_profile.addItem("default")
+                    self.load_calibration_button = QPushButton("Load calibration", page)
+                    self.save_calibration_button = QPushButton("Save loaded calibration", page)
+                    self.save_calibration_button.setEnabled(False)
+                    self.calibration_status = QLabel("Calibration not loaded.", page)
+                    self.calibration_detail = QPlainTextEdit(page)
+                    self.calibration_detail.setReadOnly(True)
+                    self.load_calibration_button.clicked.connect(self.load_calibration)
+                    self.save_calibration_button.clicked.connect(self.save_calibration)
                     page_layout.addWidget(self.setup_steps)
                     page_layout.addWidget(self.open_preview_button)
+                    page_layout.addWidget(self.calibration_profile)
+                    page_layout.addWidget(self.load_calibration_button)
+                    page_layout.addWidget(self.save_calibration_button)
+                    page_layout.addWidget(self.calibration_status)
+                    page_layout.addWidget(self.calibration_detail)
                 elif title == "Diagnostics":
                     self.diagnostic_versions = QLabel(_version_text(), page)
                     self.diagnostic_versions.setWordWrap(True)
@@ -603,14 +622,20 @@ class MainWindow(QMainWindow):
                     session_controls = QHBoxLayout()
                     self.refresh_sessions_button = QPushButton("Refresh", page)
                     self.open_session_button = QPushButton("Open selected session", page)
+                    self.cancel_session_view_button = QPushButton("Cancel selection", page)
+                    self.session_report = QPlainTextEdit(page)
+                    self.session_report.setReadOnly(True)
                     session_controls.addWidget(self.refresh_sessions_button)
                     session_controls.addWidget(self.open_session_button)
+                    session_controls.addWidget(self.cancel_session_view_button)
                     page_layout.addWidget(self.session_status)
                     page_layout.addWidget(self.session_list, 1)
                     page_layout.addLayout(session_controls)
                     page_layout.addWidget(self.session_detail, 2)
+                    page_layout.addWidget(self.session_report)
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
+                    self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
                 elif title == "Live Events":
                     self.live_preview = QLabel("Live event preview stopped", page)
@@ -650,6 +675,8 @@ class MainWindow(QMainWindow):
         self._illumination_session_active = False
         self._input_event_source: InputEventSource = InputEventSource()
         self._input_event_worker: InputEventWorker | None = None
+        self._loaded_calibration: TargetFrame | None = None
+        self._loaded_calibration_profile: str | None = None
         self._live_events_active = False
         self._live_events_stopping = False
         self._live_event_count = 0
@@ -685,6 +712,46 @@ class MainWindow(QMainWindow):
         for path in paths:
             self.session_list.addItem(path.name)
         self.session_status.setText(f"{len(paths)} saved session(s). Select one and open it.")
+
+    def load_calibration(self) -> None:
+        profile = self.calibration_profile.currentText().strip()
+        if (not profile or len(profile) > 80 or
+                any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in profile)):
+            self.calibration_status.setText("Invalid profile name; use letters, numbers, '_' or '-'.")
+            return
+        path = calibration_path(name=profile)
+        try:
+            frame = TargetFrame.load(path)
+        except (OSError, ValueError, TypeError) as exc:
+            self.calibration_status.setText(f"Could not load calibration '{profile}': {exc}")
+            self.calibration_detail.clear()
+            return
+        self.calibration_status.setText(f"Loaded calibration profile '{profile}'.")
+        self._loaded_calibration = frame
+        self._loaded_calibration_profile = profile
+        self.save_calibration_button.setEnabled(True)
+        self.calibration_detail.setPlainText(
+            f"Reference: {frame.reference}\nTarget key: {frame.target_key or 'unspecified'}\n"
+            f"Image size: {frame.image_size[0]}×{frame.image_size[1]}\n"
+            f"Scale: {frame.scale:g}\nStand distance: {frame.stand_distance_ft:g} ft\n"
+            f"Reprojection error: {frame.reprojection_error():.4f} in")
+
+    def save_calibration(self) -> bool:
+        """Validate and atomically persist the loaded record in existing format."""
+        frame = self._loaded_calibration
+        profile = self._loaded_calibration_profile
+        if frame is None or profile is None or self.calibration_profile.currentText().strip() != profile:
+            self.calibration_status.setText("Load the selected calibration profile before saving.")
+            return False
+        try:
+            validated = TargetFrame.from_dict(frame.to_dict())
+            atomic_write_json(calibration_path(name=profile), validated.to_dict())
+        except (OSError, TypeError, ValueError) as exc:
+            self.calibration_status.setText(f"Could not save calibration '{profile}': {exc}")
+            return False
+        self._loaded_calibration = validated
+        self.calibration_status.setText(f"Saved calibration profile '{profile}'.")
+        return True
 
     def start_live_events(self) -> None:
         """Start the existing asynchronous preview and generic event source."""
@@ -831,7 +898,14 @@ class MainWindow(QMainWindow):
             self.session_status.setText(f"Could not open {item.text()}: {exc}")
             return
         self.session_detail.setPlainText(self._format_session(session))
+        self.session_report.setPlainText(session.summary())
         self.session_status.setText(f"Opened {item.text()}.")
+
+    def cancel_session_view(self) -> None:
+        self.session_list.clearSelection()
+        self.session_detail.clear()
+        self.session_report.clear()
+        self.session_status.setText("Session view cancelled.")
 
     @staticmethod
     def _format_session(session: Session) -> str:

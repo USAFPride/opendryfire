@@ -1010,6 +1010,20 @@ settings pass through the existing strict GUI preference schema. A failed
 capture clears the setup verification state, so a failed session cannot satisfy
 the guide. Existing saved GUI preferences continue to load as before.
 
+Device settings can load an existing named calibration profile using the
+shared `calibration_path` and `TargetFrame.load` services. Profile names are
+restricted to safe filename characters. The view reports the validated
+reference, target, image size, scale, distance and reprojection error. Saving
+the loaded record revalidates it with `TargetFrame.from_dict` and uses the
+shared atomic JSON writer while preserving the existing calibration schema.
+Failed saves leave the previous file intact and report the error. This is
+record management only; the GUI does not run camera calibration.
+
+The Sessions page uses the saved `Session` model for lifecycle viewing and
+summary reporting. Opening a record displays its persisted details and existing
+`Session.summary`; Cancel selection clears the current view without altering
+the file. These controls do not launch drills or write session data.
+
 Camera status appears beside the preview and in the main window status bar.
 Start remains locked while an erroring worker still owns the camera; the
 completion signal restores controls after release. Empty reads use a short

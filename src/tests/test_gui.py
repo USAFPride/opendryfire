@@ -378,6 +378,58 @@ def test_session_browser_reports_malformed_file_without_changing_it(app, tmp_pat
     window.close()
 
 
+def test_configuration_profile_load_validate_atomic_save_and_failure_recovery(
+        app, monkeypatch, tmp_path):
+    import json
+    import numpy as np
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    path = tmp_path / "calibration" / "default.json"
+    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": path)
+    frame = TargetFrame(
+        homography=np.eye(3), reference="synthetic", image_size=(640, 480),
+        target_key="test", scale=0.2, stand_distance_ft=9,
+    )
+    path.parent.mkdir(parents=True)
+    frame.save(path)
+    window = MainWindow()
+    window.load_calibration()
+    assert "Loaded calibration" in window.calibration_status.text()
+    before = path.read_bytes()
+    assert window.save_calibration()
+    assert TargetFrame.load(path).to_dict() == frame.to_dict()
+    saved_bytes = path.read_bytes()
+    assert saved_bytes and json.loads(saved_bytes) == frame.to_dict()
+
+    monkeypatch.setattr(gui, "atomic_write_json",
+                        lambda *args: (_ for _ in ()).throw(OSError("disk full")))
+    assert not window.save_calibration()
+    assert "Could not save calibration" in window.calibration_status.text()
+    assert path.read_bytes() == saved_bytes
+    window.calibration_profile.setCurrentText("../escape")
+    window.load_calibration()
+    assert "Invalid profile name" in window.calibration_status.text()
+    window.close()
+
+
+def test_session_cancel_clears_detail_and_reporting(app, tmp_path):
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    Session(block="Synthetic", started="2026-01-01", setup_key="x",
+            target_name="Test", scale=0.2, stand_distance_ft=9,
+            sim_distance_yd=15, reps=[Rep(index=1)]).save(sessions / "s.json")
+    window = MainWindow()
+    window.session_list.setCurrentRow(0)
+    window.open_selected_session()
+    assert window.session_report.toPlainText()
+    window.cancel_session_view_button.click()
+    assert window.session_detail.toPlainText() == ""
+    assert window.session_report.toPlainText() == ""
+    assert "cancelled" in window.session_status.text().lower()
+    window.close()
+
+
 def test_live_events_show_synthetic_timestamped_history_and_clear(app):
     window = MainWindow()
     window.record_input_event(InputEvent("synthetic_press", 12.345, "fixture event"))
