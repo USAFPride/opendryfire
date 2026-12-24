@@ -63,6 +63,65 @@ class InputEvent:
     detail: str = ""
 
 
+class SessionClock:
+    """General in-memory session lifecycle using a monotonic clock."""
+
+    STATES = {"idle", "running", "paused", "finished", "cancelled"}
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self.state = "idle"
+        self._started_at: float | None = None
+        self._segment_started: float | None = None
+        self._elapsed = 0.0
+        self.event_count = 0
+
+    @property
+    def elapsed(self) -> float:
+        if self.state == "running" and self._segment_started is not None:
+            return self._elapsed + max(0.0, self._clock() - self._segment_started)
+        return self._elapsed
+
+    def start(self) -> None:
+        if self.state not in {"idle", "finished", "cancelled"}:
+            raise ValueError(f"cannot start session from {self.state}")
+        self._elapsed = 0.0
+        self.event_count = 0
+        self._started_at = self._segment_started = self._clock()
+        self.state = "running"
+
+    def pause(self) -> None:
+        if self.state != "running":
+            raise ValueError(f"cannot pause session from {self.state}")
+        self._elapsed = self.elapsed
+        self._segment_started = None
+        self.state = "paused"
+
+    def resume(self) -> None:
+        if self.state != "paused":
+            raise ValueError(f"cannot resume session from {self.state}")
+        self._segment_started = self._clock()
+        self.state = "running"
+
+    def finish(self) -> None:
+        if self.state not in {"running", "paused"}:
+            raise ValueError(f"cannot finish session from {self.state}")
+        self._elapsed = self.elapsed
+        self._segment_started = None
+        self.state = "finished"
+
+    def cancel(self) -> None:
+        if self.state not in {"running", "paused"}:
+            raise ValueError(f"cannot cancel session from {self.state}")
+        self._elapsed = self.elapsed
+        self._segment_started = None
+        self.state = "cancelled"
+
+    def add_event(self) -> None:
+        if self.state == "running":
+            self.event_count += 1
+
+
 class InputEventSource:
     """Blocking producer interface executed and owned by InputEventWorker."""
 
@@ -682,6 +741,7 @@ class MainWindow(QMainWindow):
                     self.live_preview.setMinimumSize(320, 200)
                     self.live_event_status = QLabel("Events stopped.", page)
                     self.live_event_count = QLabel("Event count: 0", page)
+                    self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
                     self.live_event_history = QPlainTextEdit(page)
                     self.live_event_history.setObjectName("liveEventHistory")
                     self.live_event_history.setReadOnly(True)
@@ -690,17 +750,39 @@ class MainWindow(QMainWindow):
                     self.live_events_stop_button = QPushButton("Stop live events", page)
                     self.live_events_stop_button.setEnabled(False)
                     self.live_events_clear_button = QPushButton("Clear history", page)
+                    self.session_start_button = QPushButton("Start session", page)
+                    self.session_pause_button = QPushButton("Pause", page)
+                    self.session_resume_button = QPushButton("Resume", page)
+                    self.session_finish_button = QPushButton("Finish", page)
+                    self.session_cancel_button = QPushButton("Cancel", page)
+                    self.session_reset_button = QPushButton("Reset", page)
+                    self.session_pause_button.setEnabled(False)
+                    self.session_resume_button.setEnabled(False)
+                    self.session_finish_button.setEnabled(False)
+                    self.session_cancel_button.setEnabled(False)
+                    self.session_reset_button.setEnabled(False)
                     event_controls.addWidget(self.live_events_start_button)
                     event_controls.addWidget(self.live_events_stop_button)
                     event_controls.addWidget(self.live_events_clear_button)
+                    for button in (self.session_start_button, self.session_pause_button,
+                                   self.session_resume_button, self.session_finish_button,
+                                   self.session_cancel_button, self.session_reset_button):
+                        event_controls.addWidget(button)
                     page_layout.addWidget(self.live_preview, 2)
                     page_layout.addWidget(self.live_event_status)
                     page_layout.addWidget(self.live_event_count)
+                    page_layout.addWidget(self.session_clock_status)
                     page_layout.addLayout(event_controls)
                     page_layout.addWidget(self.live_event_history, 1)
                     self.live_events_start_button.clicked.connect(self.start_live_events)
                     self.live_events_stop_button.clicked.connect(self.stop_live_events)
                     self.live_events_clear_button.clicked.connect(self.clear_live_events)
+                    self.session_start_button.clicked.connect(self.start_general_session)
+                    self.session_pause_button.clicked.connect(self.pause_general_session)
+                    self.session_resume_button.clicked.connect(self.resume_general_session)
+                    self.session_finish_button.clicked.connect(self.finish_general_session)
+                    self.session_cancel_button.clicked.connect(self.cancel_general_session)
+                    self.session_reset_button.clicked.connect(self.reset_general_session)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
@@ -726,6 +808,10 @@ class MainWindow(QMainWindow):
         self._live_event_timer = QTimer(self)
         self._live_event_timer.setInterval(40)
         self._live_event_timer.timeout.connect(self._poll_live_events)
+        self._session_clock = SessionClock()
+        self._session_display_timer = QTimer(self)
+        self._session_display_timer.setInterval(100)
+        self._session_display_timer.timeout.connect(self._refresh_session_clock)
         self._capture_state = "Idle"
         self._set_capture_state("Idle")
         self._setup_frame_seen = False
@@ -926,6 +1012,49 @@ class MainWindow(QMainWindow):
         self.live_event_history.clear()
         self.live_event_count.setText("Event count: 0")
 
+    def start_general_session(self) -> None:
+        self._session_clock.start()
+        self._session_display_timer.start()
+        self._refresh_session_clock()
+
+    def pause_general_session(self) -> None:
+        self._session_clock.pause()
+        self._refresh_session_clock()
+
+    def resume_general_session(self) -> None:
+        self._session_clock.resume()
+        self._session_display_timer.start()
+        self._refresh_session_clock()
+
+    def finish_general_session(self) -> None:
+        self._session_clock.finish()
+        self._session_display_timer.stop()
+        self._refresh_session_clock()
+
+    def cancel_general_session(self) -> None:
+        self._session_clock.cancel()
+        self._session_display_timer.stop()
+        self._refresh_session_clock()
+
+    def reset_general_session(self) -> None:
+        if self._session_clock.state in {"running", "paused"}:
+            self._session_clock.cancel()
+        self._session_clock = SessionClock()
+        self._session_display_timer.stop()
+        self._refresh_session_clock()
+
+    def _refresh_session_clock(self) -> None:
+        clock = self._session_clock
+        self.session_clock_status.setText(
+            f"Session: {clock.state} | Elapsed: {clock.elapsed:.1f} s | Events: {clock.event_count}")
+        active = clock.state in {"running", "paused"}
+        self.session_start_button.setEnabled(not active)
+        self.session_pause_button.setEnabled(clock.state == "running")
+        self.session_resume_button.setEnabled(clock.state == "paused")
+        self.session_finish_button.setEnabled(active)
+        self.session_cancel_button.setEnabled(active)
+        self.session_reset_button.setEnabled(clock.state != "idle")
+
     def record_input_event(self, event: InputEvent) -> None:
         """Append a generic synthetic/source event to bounded GUI history."""
         if not isinstance(event, InputEvent):
@@ -937,6 +1066,7 @@ class MainWindow(QMainWindow):
         line = f"{stamp} | {event.kind[:48]}" + (f" | {detail}" if detail else "")
         self._live_event_history.append(line)
         self._live_event_count += 1
+        self._session_clock.add_event()
         self.live_event_history.setPlainText("\n".join(self._live_event_history))
         self.live_event_count.setText(f"Event count: {self._live_event_count}")
 
@@ -1520,6 +1650,9 @@ class MainWindow(QMainWindow):
                   self.start_button.isEnabled(), self.stop_button.isEnabled())
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
+        self._session_display_timer.stop()
+        if self._session_clock.state in {"running", "paused"}:
+            self._session_clock.cancel()
         if getattr(self, "_live_events_active", False):
             self.stop_live_events()
         worker = self._worker

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtCore import QEventLoop, QTimer
 
 from opendryfire.gui import (
-    IlluminationAnalyzer, InputEvent, MainWindow, PAGES, WebcamCaptureWorker,
+    IlluminationAnalyzer, InputEvent, MainWindow, PAGES, SessionClock, WebcamCaptureWorker,
 )
 from opendryfire.session import Rep, Session, ShotRecord
 
@@ -520,6 +520,52 @@ def test_live_events_show_synthetic_timestamped_history_and_clear(app):
     assert window._live_event_count == 0
     assert window.live_event_history.toPlainText() == ""
     window.close()
+
+
+def test_general_session_clock_transitions_timing_cancel_restart_and_reset():
+    now = [100.0]
+    clock = SessionClock(lambda: now[0])
+    clock.start()
+    now[0] += 3.25
+    assert clock.elapsed == pytest.approx(3.25)
+    clock.add_event()
+    assert clock.event_count == 1
+    clock.pause()
+    now[0] += 50
+    assert clock.elapsed == pytest.approx(3.25)
+    clock.resume()
+    now[0] += 1.75
+    clock.finish()
+    assert clock.state == "finished"
+    assert clock.elapsed == pytest.approx(5.0)
+    with pytest.raises(ValueError):
+        clock.pause()
+    clock.start()
+    assert clock.elapsed == 0
+    assert clock.event_count == 0
+    clock.cancel()
+    assert clock.state == "cancelled"
+
+
+def test_gui_session_controls_present_events_cancel_restart_and_shutdown(app):
+    window = MainWindow()
+    window.navigation.setCurrentRow(5)
+    window.session_start_button.click()
+    assert window._session_clock.state == "running"
+    window.record_input_event(InputEvent("synthetic", 1.0))
+    window._refresh_session_clock()
+    assert "Events: 1" in window.session_clock_status.text()
+    window.session_pause_button.click()
+    assert window._session_clock.state == "paused"
+    window.session_resume_button.click()
+    assert window._session_clock.state == "running"
+    window.session_cancel_button.click()
+    assert window._session_clock.state == "cancelled"
+    window.session_start_button.click()
+    assert window._session_clock.state == "running"
+    window.close()
+    assert window._session_clock.state == "cancelled"
+    assert not window._session_display_timer.isActive()
 
 
 def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):

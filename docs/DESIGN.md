@@ -1046,6 +1046,16 @@ does not yet provide an arcade timer, game rules, neutral result model or
 arcade report; existing `Session`/`ShotRecord` persistence contains training
 semantics and is not silently repurposed for game results.
 
+The Live Events page includes a general in-memory session clock with explicit
+idle, running, paused, finished and cancelled states. Start resets elapsed time
+and event count; pause/resume excludes paused duration; finish and cancel freeze
+the monotonic elapsed value. A 100 ms Qt timer refreshes presentation without
+blocking capture. Generic input events increment the count only while running.
+Reset returns to idle, Start after a terminal state begins a fresh run, and
+application close stops the timer and cancels an active clock. This lifecycle
+does not modify saved `Session` records or implement drills, game rules or
+scoring.
+
 Camera status appears beside the preview and in the main window status bar.
 Start remains locked while an erroring worker still owns the camera; the
 completion signal restores controls after release. Empty reads use a short

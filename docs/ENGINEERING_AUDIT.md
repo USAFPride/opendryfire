@@ -1014,7 +1014,14 @@ navigation opens saved records read-only, displays the existing `Session.summary
 and details, and supports cancelling the view. Synthetic workflow tests cover
 configuration load/save/failure, session reporting/cancel, event-source restart,
 and existing asynchronous camera/event shutdown paths. GUI tests passed **56
-passed**. This GUI does not run camera calibration, drills, detection or scoring.
+passed**. The GUI does not run drills, firearm-specific execution or scoring.
+
+The Live Events interface includes an in-memory general session clock with
+start, pause, resume, finish, cancel and reset controls. Elapsed time uses
+`time.monotonic`; a Qt timer refreshes the display, and generic input events
+count only while running. Terminal-state restart and shutdown cancellation are
+covered. Existing persisted `Session`/`ShotRecord` formats and CLI execution
+remain untouched. Targeted GUI tests passed **61 passed**.
 
 The later optical-input integration reuses `LaserDetector` for frames already
 delivered by the single preview camera worker. Completed flashes enter generic
