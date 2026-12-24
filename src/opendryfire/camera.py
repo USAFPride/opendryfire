@@ -116,7 +116,10 @@ class Camera:
 
         self.index = index
         self.name = describe(index, devices)
+        self.stage_timings: list[tuple[str, float]] = []
+        stage_started = time.monotonic()
         self._cap = cv2.VideoCapture(index, _BACKEND)
+        self.stage_timings.append(("VideoCapture opening", time.monotonic() - stage_started))
         if not self._cap.isOpened():
             import platform
 
@@ -144,8 +147,13 @@ class Camera:
         self.info = CameraInfo(
             index=index, width=0, height=0, reported_fps=0.0, name=self.name
         )
+        stage_started = time.monotonic()
         self._configure(width, height, fps)
+        self.stage_timings.append(("property configuration and frame retries",
+                                   time.monotonic() - stage_started))
+        stage_started = time.monotonic()
         self._verify_identity()
+        self.stage_timings.append(("identity verification", time.monotonic() - stage_started))
 
     def _verify_identity(self) -> None:
         """Check that the device that opened is the one the name resolved to.

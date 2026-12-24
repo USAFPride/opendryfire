@@ -122,6 +122,20 @@ then reported 198 passed and one expected failure after the marker was added.
 The suite emitted 13 sounddevice warnings about deprecated NumPy array shape
 assignment. These are synthetic results, with no hardware session performed.
 
+### sounddevice and NumPy deprecation warning
+
+The locked combination is sounddevice 0.5.6 with NumPy 2.5.2. The
+`sounddevice.playrec()` path assigns `data.shape = -1, channels` at
+`sounddevice.py:2795`, which triggers NumPy's deprecation warning for direct
+shape-attribute assignment. Current upstream source uses
+`data = data.reshape(-1, channels)` instead. The upstream releases page currently
+shows 0.5.6 as the latest tagged release and does not identify this correction
+in a released version. Retain the current dependencies and warning visibility
+until a tagged fix is available and compatibility-tested; do not suppress the
+warning. Sources: [0.5.6 source](https://github.com/spatialaudio/python-sounddevice/blob/0.5.6/src/sounddevice.py),
+[current upstream source](https://github.com/spatialaudio/python-sounddevice/blob/master/src/sounddevice.py),
+[release history](https://github.com/spatialaudio/python-sounddevice/releases).
+
 [PR run 51037142474](https://github.com/USAFPride/opendryfire/actions/runs/51037142474)
 at `7de3e55` passed both Linux ARM64 and Windows dependency compatibility jobs.
 The native `ubuntu-24.04-arm` job verified `aarch64`, installed the Linux
@@ -747,3 +761,28 @@ Windows GUI launch was verified with PySide6-Essentials 6.12.1. PySide6-Essentia
 
 A Qt DLL load failure was resolved by reinstalling PySide6-Essentials. This records the successful workaround only; the underlying cause was not established. Licensing review for bundled Qt components and Linux ARM64/Pi GUI validation remain deferred.
 
+### Windows webcam preview lifecycle validation
+
+Windows hardware validation succeeded for the generic webcam preview, including
+asynchronous shutdown, repeated start/stop cycles, and deferred window closure
+after camera release. Completion restores the controls even if an in-flight
+read returns a final frame after Stop. The synthetic regression suite on
+Windows reported **258 passed, 2 skipped, zero failures, 13 warnings in
+35.87 seconds**. The warnings are the known sounddevice 0.5.6 / NumPy 2.5.2
+shape-assignment deprecation. The GUI tests exercise the actual Qt event loop
+with mocked cameras, including signal emission and delivery on different
+threads.
+
+**Open limitations.** On the tested Windows MSMF path, camera construction
+previously took approximately 29 seconds. Initialization latency remains
+outstanding. Stop and window close request cancellation asynchronously, but a
+blocked native camera open or read must return before the worker can release
+the camera and finish. Cancellation during initialization can therefore be
+delayed even though the GUI event loop remains responsive.
+
+The console retains INFO events for initialization timings, first frame and
+render, stop requests, camera release and completion. Detailed Qt thread and
+object identities, signal delivery and control-state traces are at DEBUG.
+For troubleshooting in PowerShell, set `$env:OPENDRYFIRE_GUI_DEBUG = "1"`
+before launching `uv run --frozen --extra gui dryfire-gui`. Remove that
+environment variable to restore normal logging.

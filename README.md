@@ -1,4 +1,4 @@
-﻿# opendryfire
+# opendryfire
 
 [![tests](https://github.com/aysark/opendryfire/actions/workflows/tests.yml/badge.svg)](https://github.com/aysark/opendryfire/actions/workflows/tests.yml)
 
@@ -193,4 +193,3 @@ commands say which.
 
 Apache-2.0. The copyright notice, the licence and the contents of `NOTICE`
 travel with the code and with any derivative work.
-

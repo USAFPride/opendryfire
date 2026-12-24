@@ -861,3 +861,23 @@ because its prominence test is a ratio rather than a level, but it is running
 with nothing like the margin that was there when its thresholds were set. That
 is a lead, not a root cause, and 32 instrumented reps failed to reproduce an
 actual miss.
+
+## 21. Webcam preview completion is independent of queued frames
+
+The generic desktop preview reads on a QThread and the GUI consumes a
+one-frame queue on a timer. Stop cancels further capture and stops the timer
+while the worker releases its camera. A native read already in progress can
+still return a frame after the stop request.
+
+A synthetic Windows test reproduced the reported stuck Stop state with that
+last frame pending. The real Qt finished signal reached the window on the main
+thread, and the worker reference was cleared, but the completion branch for a
+pending frame skipped restoring the controls. Earlier event-loop tests used
+workers that produced no frames and therefore missed this branch. Completion
+now stops the timer and restores the controls regardless of whether a final
+frame is discarded. Camera release still precedes final window closure.
+
+Completion diagnostics distinguish signal emission from delivery, record
+Python and Qt thread identity, and report the pending-frame and control state.
+Subsequent Windows hardware validation confirmed successful asynchronous
+shutdown, repeated start/stop and deferred closure.
