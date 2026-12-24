@@ -1019,6 +1019,17 @@ shared atomic JSON writer while preserving the existing calibration schema.
 Failed saves leave the previous file intact and report the error. This is
 record management only; the GUI does not run camera calibration.
 
+Interactive general-purpose playfield calibration is selected from the existing
+Camera preview. The preview preserves aspect ratio and maps click positions
+back to source-frame pixels. Users select four corners in top-left, top-right,
+bottom-right, bottom-left order. The shared `build_homography` service maps
+them to normalized playfield coordinates; non-finite, degenerate and too-small
+quadrilaterals are rejected. Mapped corner coordinates are shown before
+confirmation. Cancel discards the draft without touching the saved profile;
+confirmed drafts use the existing `TargetFrame` schema and atomic profile
+writer. Calibration selection never opens another camera, so the preview worker
+retains sole camera ownership.
+
 The Sessions page uses the saved `Session` model for lifecycle viewing and
 summary reporting. Opening a record displays its persisted details and existing
 `Session.summary`; Cancel selection clears the current view without altering

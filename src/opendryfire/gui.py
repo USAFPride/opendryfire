@@ -17,7 +17,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot, qVersion
+from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot, Signal, qVersion
 from PySide6.QtGui import QImage, QPixmap
 
 from PySide6.QtWidgets import (
@@ -42,7 +42,7 @@ from .gui_preferences import (
     GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
     restore_gui_preferences, save_gui_preferences,
 )
-from .geometry import TargetFrame
+from .geometry import TargetFrame, build_homography
 from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
@@ -161,6 +161,30 @@ class IlluminationAnalyzer:
         self.history.clear()
         self.peak_brightness = None
         self.variation = None
+
+
+class CalibrationPreview(QLabel):
+    """Aspect-preserving preview that maps clicks back to source pixels."""
+
+    point_selected = Signal(float, float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.source_size: tuple[int, int] | None = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001
+        pixmap = self.pixmap()
+        if self.source_size is not None and pixmap is not None and pixmap.width() and pixmap.height():
+            scale = min(self.width() / pixmap.width(), self.height() / pixmap.height())
+            shown_w, shown_h = pixmap.width() * scale, pixmap.height() * scale
+            left, top = (self.width() - shown_w) / 2, (self.height() - shown_h) / 2
+            px = (event.position().x() - left) / scale
+            py = (event.position().y() - top) / scale
+            if 0 <= px < pixmap.width() and 0 <= py < pixmap.height():
+                sw, sh = self.source_size
+                self.point_selected.emit(px * sw / pixmap.width(), py * sh / pixmap.height())
+        super().mousePressEvent(event)
 _RECENT_LOG_TEMPLATES = {
     "preview t=%.3fs index=%s event=%s",
     "Preview worker opening camera index %s",
@@ -513,10 +537,12 @@ class MainWindow(QMainWindow):
                 self.capture_status = QLabel("Status: Idle", page)
                 self.capture_status.setObjectName("captureStatus")
                 page_layout.addWidget(self.capture_status)
-                self.preview = QLabel(description, page)
+                self.preview = CalibrationPreview(page)
+                self.preview.setText(description)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.preview.setMinimumSize(320, 200)
+                self.preview.point_selected.connect(self._calibration_point_clicked)
                 controls = QHBoxLayout()
                 self.backend_selector = QComboBox(page)
                 self.backend_selector.setObjectName("previewBackend")
@@ -576,16 +602,27 @@ class MainWindow(QMainWindow):
                     self.load_calibration_button = QPushButton("Load calibration", page)
                     self.save_calibration_button = QPushButton("Save loaded calibration", page)
                     self.save_calibration_button.setEnabled(False)
+                    self.begin_calibration_button = QPushButton("Select playfield corners from preview", page)
+                    self.confirm_calibration_button = QPushButton("Confirm draft", page)
+                    self.cancel_calibration_button = QPushButton("Cancel draft", page)
+                    self.confirm_calibration_button.setEnabled(False)
+                    self.cancel_calibration_button.setEnabled(False)
                     self.calibration_status = QLabel("Calibration not loaded.", page)
                     self.calibration_detail = QPlainTextEdit(page)
                     self.calibration_detail.setReadOnly(True)
                     self.load_calibration_button.clicked.connect(self.load_calibration)
                     self.save_calibration_button.clicked.connect(self.save_calibration)
+                    self.begin_calibration_button.clicked.connect(self.begin_calibration)
+                    self.confirm_calibration_button.clicked.connect(self.confirm_calibration)
+                    self.cancel_calibration_button.clicked.connect(self.cancel_calibration)
                     page_layout.addWidget(self.setup_steps)
                     page_layout.addWidget(self.open_preview_button)
                     page_layout.addWidget(self.calibration_profile)
                     page_layout.addWidget(self.load_calibration_button)
                     page_layout.addWidget(self.save_calibration_button)
+                    page_layout.addWidget(self.begin_calibration_button)
+                    page_layout.addWidget(self.confirm_calibration_button)
+                    page_layout.addWidget(self.cancel_calibration_button)
                     page_layout.addWidget(self.calibration_status)
                     page_layout.addWidget(self.calibration_detail)
                 elif title == "Diagnostics":
@@ -678,6 +715,9 @@ class MainWindow(QMainWindow):
         self._input_event_worker: InputEventWorker | None = None
         self._loaded_calibration: TargetFrame | None = None
         self._loaded_calibration_profile: str | None = None
+        self._calibration_points: list[tuple[float, float]] = []
+        self._calibration_source_size: tuple[int, int] | None = None
+        self._calibration_draft: TargetFrame | None = None
         self._optical_detector: LaserDetector | None = None
         self._live_events_active = False
         self._live_events_stopping = False
@@ -754,6 +794,84 @@ class MainWindow(QMainWindow):
         self._loaded_calibration = validated
         self.calibration_status.setText(f"Saved calibration profile '{profile}'.")
         return True
+
+    def begin_calibration(self) -> None:
+        if self._worker is None or not self.preview.pixmap():
+            self.calibration_status.setText("Start camera preview and wait for a frame first.")
+            return
+        self._calibration_points.clear()
+        self._calibration_draft = None
+        self._calibration_source_size = self.preview.source_size
+        self.confirm_calibration_button.setEnabled(False)
+        self.cancel_calibration_button.setEnabled(True)
+        self.calibration_status.setText("Click four playfield corners in order: top-left, top-right, bottom-right, bottom-left.")
+
+    def _calibration_point_clicked(self, x: float, y: float) -> None:
+        if not self.cancel_calibration_button.isEnabled():
+            return
+        self._calibration_points.append((float(x), float(y)))
+        if len(self._calibration_points) < 4:
+            self.calibration_status.setText(
+                f"Selected corner {len(self._calibration_points)}/4 at ({x:.1f}, {y:.1f}).")
+            return
+        try:
+            self._build_calibration_draft()
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            self.calibration_status.setText(f"Invalid playfield geometry: {exc}. Cancel and select again.")
+            self._calibration_points.clear()
+            return
+        self.confirm_calibration_button.setEnabled(True)
+        self.calibration_status.setText("Four corners selected. Review mapped coordinates, then confirm or cancel.")
+
+    def _build_calibration_draft(self) -> None:
+        if len(self._calibration_points) != 4 or self._calibration_source_size is None:
+            raise ValueError("select four corners from a delivered preview frame")
+        width, height = self._calibration_source_size
+        points = np.asarray(self._calibration_points, dtype=np.float64)
+        if width <= 0 or height <= 0 or not np.isfinite(points).all():
+            raise ValueError("preview geometry is invalid")
+        if abs(cv2.contourArea(points.astype(np.float32))) < width * height * 0.01:
+            raise ValueError("playfield corners must enclose at least 1% of the frame")
+        destination = np.asarray(((0., 0.), (1., 0.), (1., 1.), (0., 1.)), dtype=np.float64)
+        homography = build_homography(self._calibration_points, destination.tolist())
+        self._calibration_draft = TargetFrame(
+            homography=homography, reference="GUI selected playfield corners",
+            image_size=(width, height), target_key="generic-playfield", scale=1.0,
+            image_points=tuple(self._calibration_points),
+            target_points=tuple(tuple(p) for p in destination.tolist()),
+        )
+        mapped = [self._calibration_draft.to_target(x, y) for x, y in self._calibration_points]
+        mapped = [tuple(0.0 if abs(value) < 1e-9 else value for value in point)
+                  for point in mapped]
+        self.calibration_detail.setPlainText(
+            "Mapped corner confirmation (normalized playfield coordinates):\n" +
+            "\n".join(f"Corner {i + 1}: ({x:.3f}, {y:.3f})" for i, (x, y) in enumerate(mapped)))
+
+    def confirm_calibration(self) -> None:
+        draft = self._calibration_draft
+        if draft is None:
+            self.calibration_status.setText("No valid calibration draft to confirm.")
+            return
+        profile = self.calibration_profile.currentText().strip()
+        if (not profile or len(profile) > 80 or
+                any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in profile)):
+            self.calibration_status.setText("Invalid profile name; use letters, numbers, '_' or '-'.")
+            return
+        self._loaded_calibration = TargetFrame.from_dict(draft.to_dict())
+        self._loaded_calibration_profile = profile
+        self._calibration_draft = None
+        self.confirm_calibration_button.setEnabled(False)
+        self.cancel_calibration_button.setEnabled(False)
+        self.save_calibration_button.setEnabled(True)
+        self.calibration_status.setText("Calibration confirmed in memory. Save to persist this profile.")
+
+    def cancel_calibration(self) -> None:
+        self._calibration_points.clear()
+        self._calibration_draft = None
+        self._calibration_source_size = None
+        self.confirm_calibration_button.setEnabled(False)
+        self.cancel_calibration_button.setEnabled(False)
+        self.calibration_status.setText("Calibration draft cancelled; saved profile is unchanged.")
 
     def start_live_events(self) -> None:
         """Start the existing asynchronous preview and generic event source."""
@@ -1292,6 +1410,7 @@ class MainWindow(QMainWindow):
             self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
+        self.preview.source_size = (width, height)
         self.preview.setPixmap(pixmap)
         if self._capture_state == "Starting":
             self._set_capture_state("Capturing")

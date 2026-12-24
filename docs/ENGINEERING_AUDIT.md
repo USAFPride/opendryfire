@@ -996,6 +996,15 @@ production data, detector or scoring behavior was changed.
 
 #### GUI configuration, navigation and workflow tests (W2–W4)
 
+Interactive geometric playfield calibration is now available from the existing
+camera preview. Four preview clicks map back to source pixels and reuse
+`build_homography`; validated normalized coordinate results are shown before
+confirmation. Confirmed drafts persist through the existing calibration
+profile path and atomic JSON writer. Cancellation and invalid geometry leave
+the previous file unchanged. Synthetic GUI tests cover coordinate mapping,
+validation, save/reload and cancellation. Targeted GUI and geometry regression
+tests passed **85 passed**.
+
 Device settings load validated existing calibration profiles through
 `TargetFrame.load` and display record metadata. Save revalidates through
 `TargetFrame.from_dict` and writes the existing JSON shape with the shared

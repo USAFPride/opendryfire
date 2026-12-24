@@ -413,6 +413,62 @@ def test_configuration_profile_load_validate_atomic_save_and_failure_recovery(
     window.close()
 
 
+def test_interactive_playfield_calibration_confirms_maps_and_persists(app, monkeypatch, tmp_path):
+    import numpy as np
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    path = tmp_path / "calibration" / "arcade.json"
+    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": path)
+    window = MainWindow()
+    window._worker = object()  # Models the already-open shared preview worker.
+    window.preview.setPixmap(gui.QPixmap(640, 480))
+    window.preview.source_size = (640, 480)
+    window.begin_calibration()
+    corners = ((100, 80), (500, 80), (500, 400), (100, 400))
+    for x, y in corners:
+        window._calibration_point_clicked(x, y)
+    assert window.confirm_calibration_button.isEnabled()
+    assert "Corner 1: (0.000, 0.000)" in window.calibration_detail.toPlainText()
+    window.confirm_calibration()
+    assert window.save_calibration()
+    saved = TargetFrame.load(path)
+    assert saved.image_size == (640, 480)
+    assert saved.to_target(300, 240) == pytest.approx((0.5, 0.5))
+    assert saved.target_key == "generic-playfield"
+    window._worker = None
+    window.close()
+
+
+def test_interactive_calibration_cancel_and_invalid_geometry_do_not_persist(app, monkeypatch, tmp_path):
+    import numpy as np
+    from opendryfire import gui
+
+    path = tmp_path / "calibration" / "default.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"original":true}', encoding="utf-8")
+    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": path)
+    window = MainWindow()
+    window._worker = object()
+    window.preview.setPixmap(gui.QPixmap(640, 480))
+    window.preview.source_size = (640, 480)
+    window.begin_calibration()
+    for point in ((20, 20), (620, 20), (620, 460), (20, 460)):
+        window._calibration_point_clicked(*point)
+    window.cancel_calibration()
+    assert path.read_text(encoding="utf-8") == '{"original":true}'
+    assert window._calibration_draft is None
+
+    window.begin_calibration()
+    for point in ((10, 10), (20, 20), (30, 30), (40, 40)):
+        window._calibration_point_clicked(*point)
+    assert not window.confirm_calibration_button.isEnabled()
+    assert "Invalid playfield geometry" in window.calibration_status.text()
+    assert path.read_text(encoding="utf-8") == '{"original":true}'
+    window._worker = None
+    window.close()
+
+
 def test_session_cancel_clears_detail_and_reporting(app, tmp_path):
     sessions = tmp_path / "sessions"
     sessions.mkdir()
