@@ -960,3 +960,29 @@ no longer reproducible and its cause remains unknown. A requested 30 FPS
 delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
 driver or exposure behavior is plausible, but an application defect has not
 been established.
+
+## 26. Guided setup, preview recovery and GUI preference backup
+
+The first GUI launch shows a setup guide on Camera preview and step-by-step
+instructions under Device settings. Verified discovery records can be selected
+by index; unverified native names remain informational and require a numeric
+index. The user confirms setup only after an actual frame reached Qt and the
+capture worker has released the camera. Before opening a worker, preview
+settings pass through the existing strict GUI preference schema. A failed
+capture clears the setup verification state, so a failed session cannot satisfy
+the guide. Existing saved GUI preferences continue to load as before.
+
+Camera status appears beside the preview and in the main window status bar.
+Start remains locked while an erroring worker still owns the camera; the
+completion signal restores controls after release. Empty reads use a short
+stop-aware wait to avoid a busy loop. Driver exceptions remain sanitized, and
+a release exception is reported without leaking driver details or escaping the
+worker thread. Native camera open and read calls can still block until the
+driver returns, so Stop and close stay asynchronous.
+
+The Preferences page exports only validated saved GUI settings. Import checks
+the same schema and rejects a DirectShow backend on non-Windows hosts before
+using the existing same-directory atomic JSON writer. A malformed file or
+failed write does not change the active `gui.json` or on-screen selection.
+Import and export stay disabled while capture owns the worker. No CLI settings,
+shared capture defaults, calibration or scoring state is included.

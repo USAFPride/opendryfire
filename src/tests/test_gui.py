@@ -26,6 +26,163 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
+    import numpy as np
+
+    from opendryfire.gui_preferences import load_gui_preferences
+
+    window = MainWindow()
+    assert "First run" in window.setup_guide.text()
+    assert not window.verify_preview_button.isEnabled()
+    window.navigation.setCurrentRow(1)
+    assert "select a verified camera" in window.setup_steps.text()
+    window.open_preview_button.click()
+    assert window.navigation.currentRow() == 0
+
+    class FrameWorker:
+        error = None
+        width, height, fps = 1280, 720, 60
+        delivery_status = (1280, 720, 30.0)
+        def latest_frame(self): return np.zeros((20, 30, 3), dtype=np.uint8)
+        def _elapsed(self, event): pass
+
+    window._worker = FrameWorker()
+    window._consume_frame()
+    assert "Preview displayed" in window.setup_guide.text()
+    assert not window.verify_preview_button.isEnabled()
+    window._worker = None
+    window._update_setup_guide()
+    assert window.verify_preview_button.isEnabled()
+    window.verify_preview_button.click()
+    assert load_gui_preferences(tmp_path / "gui.json").camera_index == 0
+    assert not window._setup_needed
+    window.close()
+
+
+def test_invalid_preview_configuration_fails_before_camera_open(app):
+    window = MainWindow()
+    window.resolution_selector.addItem("Unsupported", (123, 456))
+    window.resolution_selector.setCurrentIndex(window.resolution_selector.count() - 1)
+    window.start_preview()
+    assert window._worker is None
+    assert window.capture_status.text() == "Status: Failed"
+    assert "Unsupported preview settings" in window.preview.text()
+    assert window.start_button.isEnabled()
+    window.close()
+
+
+def test_capture_error_keeps_start_locked_until_worker_completes(app):
+    window = MainWindow()
+
+    class FailingWorker:
+        error = "camera unavailable"
+        def latest_frame(self): return None
+        def isRunning(self): return True
+        def stop(self): pass
+
+    worker = FailingWorker()
+    window._worker = worker
+    window.start_button.setEnabled(False)
+    window._consume_frame()
+    assert window.capture_status.text() == "Status: Failed"
+    assert not window.start_button.isEnabled()
+    assert "check the camera" in window.preview.text()
+    window._worker = None
+    window.close()
+
+
+def test_release_failure_is_reported_without_driver_details(monkeypatch):
+    from opendryfire import camera as camera_module
+
+    class Camera:
+        stage_timings = []
+        def __init__(self, index): pass
+        def read(self): raise RuntimeError("driver path: private-device-id")
+        def release(self): raise OSError("private-device-id")
+
+    monkeypatch.setattr(camera_module, "Camera", Camera)
+    worker = WebcamCaptureWorker()
+    worker.run()
+    assert worker.error == "Camera open or capture failed; check the index, connection and permissions."
+    assert "private-device-id" not in worker.error
+
+
+def test_failed_worker_completion_allows_another_preview(app, monkeypatch):
+    from opendryfire import gui
+
+    class FailingWorker(gui.WebcamCaptureWorker):
+        def run(self):
+            self.error = "camera unavailable"
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", FailingWorker)
+    window = MainWindow()
+    window.start_preview()
+    assert _wait_for(lambda: window._worker is None)
+    assert window.capture_status.text() == "Status: Failed"
+    assert window.start_button.isEnabled()
+
+    class RetryWorker(gui.WebcamCaptureWorker):
+        def run(self):
+            self._stop_event.wait(0.02)
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", RetryWorker)
+    window.start_preview()
+    assert window._worker is not None
+    window.stop_preview()
+    assert _wait_for(lambda: window._worker is None)
+    assert window.start_button.isEnabled()
+    window.close()
+
+
+def test_navigation_and_capture_status_are_visible(app):
+    window = MainWindow()
+    assert window.navigation.width() == 170
+    assert window.capture_status.text() == "Status: Idle"
+    window._set_capture_state("Starting")
+    assert window.capture_status.text() == "Status: Starting"
+    assert "Starting" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_gui_backup_restore_rejects_invalid_file_without_changing_settings(
+        app, tmp_path):
+    from opendryfire.gui_preferences import load_gui_preferences
+
+    window = MainWindow()
+    window.camera_index.setValue(5)
+    assert window.save_preferences()
+    active = tmp_path / "gui.json"
+    backup = tmp_path / "backup.json"
+    assert window.backup_preferences_file(backup)
+    window.camera_index.setValue(8)
+    assert window.save_preferences()
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text('{invalid', encoding="utf-8")
+    assert not window.import_preferences_file(invalid)
+    assert load_gui_preferences(active).camera_index == 8
+    assert "kept" in window.preferences_status.text()
+    assert window.import_preferences_file(backup)
+    assert load_gui_preferences(active).camera_index == 5
+    assert window.camera_index.value() == 5
+    window.close()
+
+
+def test_gui_restore_rejects_platform_incompatible_backup(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+    from opendryfire.gui_preferences import GuiPreferences, load_gui_preferences, save_gui_preferences
+
+    window = MainWindow()
+    window.camera_index.setValue(6)
+    assert window.save_preferences()
+    backup = tmp_path / "windows-backup.json"
+    save_gui_preferences(backup, GuiPreferences(2, "dshow_mjpg", 1920, 1080, 30))
+    monkeypatch.setattr(gui.platform, "system", lambda: "Darwin")
+    assert not window.import_preferences_file(backup)
+    assert load_gui_preferences(tmp_path / "gui.json").camera_index == 6
+    assert window.camera_index.value() == 6
+    window.close()
+
+
 def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     window = MainWindow()
     assert window.navigation.count() == len(PAGES) == 4
@@ -327,14 +484,19 @@ def test_preference_controls_remain_disabled_until_worker_finishes(app, monkeypa
     window.start_preview()
     assert not window.save_preferences_button.isEnabled()
     assert not window.restore_defaults_button.isEnabled()
+    assert not window.backup_preferences_button.isEnabled()
+    assert not window.import_preferences_button.isEnabled()
     window.save_preferences()
     window.restore_defaults()
     assert not (tmp_path / "gui.json").exists()
     window.stop_preview()
     assert not window.save_preferences_button.isEnabled()
+    assert not window.backup_preferences_button.isEnabled()
     assert _wait_for(lambda: window._worker is None)
     assert window.save_preferences_button.isEnabled()
     assert window.restore_defaults_button.isEnabled()
+    assert window.backup_preferences_button.isEnabled()
+    assert window.import_preferences_button.isEnabled()
     window.close()
 
 

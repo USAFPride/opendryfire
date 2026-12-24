@@ -1017,3 +1017,33 @@ The optional `gui` extra was restored with frozen sync, and the offscreen GUI
 test file reported **36 passed in 0.77 seconds**. Both runs used a workspace
 temporary directory and disabled pytest's cache plugin because this sandbox
 denies writes to the usual pytest cache path.
+
+#### Batches 26–29 consolidated GUI development
+
+- **26, first-run setup:** Device settings now provides a four-step camera
+  guide. Camera preview shows first-run guidance and allows setup confirmation
+  only after a frame rendered and the worker finished. Preview choices are
+  checked against the existing GUI preference schema before camera opening.
+- **27, camera reliability:** a failed capture keeps Start locked until worker
+  completion and camera release. Empty reads use a stop-aware wait; release
+  exceptions are sanitized and reported without escaping the worker thread.
+  The error text provides retry guidance.
+- **28, usability:** a fixed-width side navigation leaves space for preview,
+  and camera lifecycle status is visible on the page and status bar. Backup,
+  restore, camera and format controls stay disabled while capture or shutdown
+  owns the worker.
+- **29, backup and restore:** users can export validated saved GUI preferences
+  and restore a validated JSON backup. Imports reject unsupported platform
+  settings before an atomic write. Invalid files and write failures preserve
+  the active preferences file and current controls.
+
+Targeted offscreen GUI and GUI preference tests passed: **56 passed**. They
+cover the first-run gate, invalid configuration, error recovery, status and
+navigation, backup round-trip, malformed or incompatible imports, and failed
+atomic restore. Full regression and GitHub CI were left for external PowerShell
+validation as requested. Manual acceptance still needs a real camera: verify
+first-run selection and preview confirmation, unplug/reconnect recovery,
+repeated Start/Stop and close during a slow open, window layout at different
+sizes, and backup/restore through the file dialogs. Native open/read calls can
+still delay cancellation until the driver returns. Hardware behavior on
+additional cameras and Linux ARM64 remains unvalidated.

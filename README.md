@@ -60,8 +60,8 @@ uv run --frozen --extra gui dryfire-gui
 ```
 
 The existing `dryfire` CLI remains available and unchanged. The GUI provides
-camera preview, preferences and a read-only Diagnostics page, with placeholder
-device settings; it does not run drills or score shots.
+camera preview, guided first-run device setup, preferences and a read-only
+Diagnostics page; it does not run drills or score shots.
 On Windows, the generic camera preview offers a backend selector. The default
 uses the existing MSMF capture path. The optional DirectShow (MJPEG 1080p/30)
 mode requests that format at open time and verifies the delivered frame size
@@ -80,6 +80,16 @@ geometry to `~/.dryfire/gui.json`; it does not alter CLI `config.json`. Restore
 Defaults resets the GUI controls and window size in memory; click Save to keep
 those defaults for the next launch. Invalid GUI preferences are ignored with a
 visible message and the original file is left available for repair.
+On first run, the Camera preview and Device settings pages guide camera and
+format selection. Start preview, check the image and delivered format, then
+Stop and select **Confirm preview and save setup**. A failed or unrendered
+preview cannot complete this guided step. Camera errors remain visible while
+the worker releases the device; retry after the controls return.
+Preferences also offers **Back up saved preferences** and **Restore from
+backup**. Backup exports the saved `gui.json` settings to a chosen JSON file.
+Restore validates the file and platform before atomically replacing GUI
+preferences. Invalid or failed restores keep the existing file and controls.
+These actions are unavailable while the camera is active or stopping.
 Diagnostics shows application and library versions, the active camera backend,
 capture status, requested and delivered frame sizes and FPS, startup time to
 the first captured frame, cumulative read failures and recent GUI log messages.

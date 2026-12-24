@@ -75,4 +75,23 @@ def load_gui_preferences(path: Path) -> GuiPreferences:
 
 
 def save_gui_preferences(path: Path, prefs: GuiPreferences) -> None:
-    atomic_write_json(path, prefs.to_dict())
+    atomic_write_json(path, GuiPreferences.from_dict(prefs.to_dict()).to_dict())
+
+
+def backup_gui_preferences(source: Path, destination: Path) -> None:
+    """Export only a validated saved GUI configuration, atomically."""
+    if source.resolve() == destination.resolve():
+        raise ValueError("backup destination must differ from GUI preferences")
+    if not source.exists():
+        raise ValueError("no saved GUI preferences to back up")
+    save_gui_preferences(destination, load_gui_preferences(source))
+
+
+def restore_gui_preferences(source: Path, destination: Path) -> GuiPreferences:
+    """Validate before replacing the active file; return the imported values."""
+    prefs = load_gui_preferences(source)
+    if not source.exists():
+        raise ValueError("backup file does not exist")
+    if source.resolve() != destination.resolve():
+        save_gui_preferences(destination, prefs)
+    return prefs

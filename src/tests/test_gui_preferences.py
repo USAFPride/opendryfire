@@ -5,7 +5,8 @@ import json
 import pytest
 
 from opendryfire.gui_preferences import (
-    GuiPreferences, gui_prefs_path, load_gui_preferences, save_gui_preferences,
+    GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
+    restore_gui_preferences, save_gui_preferences,
 )
 
 
@@ -42,3 +43,43 @@ def test_invalid_gui_preferences_are_rejected(tmp_path, data):
 
 def test_missing_gui_preferences_use_defaults(tmp_path):
     assert load_gui_preferences(gui_prefs_path(tmp_path)) == GuiPreferences()
+
+
+def test_backup_and_restore_validated_gui_preferences(tmp_path):
+    active = gui_prefs_path(tmp_path)
+    backup = tmp_path / "backup.json"
+    original = GuiPreferences(3, "default", 640, 480, 30)
+    save_gui_preferences(active, original)
+    backup_gui_preferences(active, backup)
+    save_gui_preferences(active, GuiPreferences(camera_index=8))
+    assert restore_gui_preferences(backup, active) == original
+    assert load_gui_preferences(active) == original
+
+
+def test_invalid_backup_never_replaces_existing_preferences(tmp_path):
+    active = gui_prefs_path(tmp_path)
+    backup = tmp_path / "backup.json"
+    save_gui_preferences(active, GuiPreferences(camera_index=7))
+    before = active.read_bytes()
+    backup.write_text('{"camera_index": "private-device-id"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="backup.json"):
+        restore_gui_preferences(backup, active)
+    assert active.read_bytes() == before
+
+
+def test_failed_atomic_restore_keeps_existing_preferences(tmp_path, monkeypatch):
+    from opendryfire import gui_preferences
+
+    active = gui_prefs_path(tmp_path)
+    backup = tmp_path / "backup.json"
+    save_gui_preferences(active, GuiPreferences(camera_index=7))
+    save_gui_preferences(backup, GuiPreferences(camera_index=2))
+    before = active.read_bytes()
+
+    def fail(*args):
+        raise OSError("disk failure")
+
+    monkeypatch.setattr(gui_preferences, "atomic_write_json", fail)
+    with pytest.raises(OSError, match="disk failure"):
+        restore_gui_preferences(backup, active)
+    assert active.read_bytes() == before

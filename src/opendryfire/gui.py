@@ -1,4 +1,4 @@
-"""Optional PySide6-Essentials desktop shell with placeholder navigation."""
+"""Optional PySide6-Essentials desktop shell and generic webcam preview."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import math
 import os
 import platform
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -21,6 +22,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -33,7 +35,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .gui_preferences import GuiPreferences, gui_prefs_path, load_gui_preferences, save_gui_preferences
+from .gui_preferences import (
+    GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
+    restore_gui_preferences, save_gui_preferences,
+)
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -172,9 +177,9 @@ def _thread_identity() -> str:
 
 
 PAGES = (
-    ("Camera preview", "Camera preview is not implemented yet."),
-    ("Device settings", "Device settings are not implemented yet."),
-    ("Preferences", "Save preview preferences or restore defaults."),
+    ("Camera preview", "Select a camera and verify its preview."),
+    ("Device settings", "First-run setup and camera selection guidance."),
+    ("Preferences", "Save, back up or restore preview preferences."),
     ("Diagnostics", "Current capture status and recent GUI logs."),
 )
 
@@ -267,6 +272,7 @@ class WebcamCaptureWorker(QThread):
                         self.error = "camera returned no frames for 30 consecutive reads"
                         _LOG.error("Preview camera index %s: %s", self.index, self.error)
                         break
+                    self._stop_event.wait(0.03)
                     continue
                 failed_reads = 0
                 frame = result[0]
@@ -297,7 +303,12 @@ class WebcamCaptureWorker(QThread):
             if camera is not None:
                 try:
                     camera.release()
-                finally:
+                except Exception as exc:
+                    if self.error is None:
+                        self.error = "Camera release failed; disconnect and reconnect the camera before retrying."
+                    _LOG.error("Preview camera index %s: %s", self.index, self.error)
+                    _LOG.debug("Camera release exception type: %s", type(exc).__name__)
+                else:
                     _LOG.info("Preview camera index %s released", self.index)
             _LOG.debug("Preview run exiting worker=%#x %s", id(self), _thread_identity())
 
@@ -310,8 +321,9 @@ class MainWindow(QMainWindow):
         self._worker: WebcamCaptureWorker | None = None
         self._closing = False
         root = QWidget(self)
-        layout = QVBoxLayout(root)
+        layout = QHBoxLayout(root)
         self.navigation = QListWidget(root)
+        self.navigation.setFixedWidth(170)
         self.pages = QStackedWidget(root)
         for title, description in PAGES:
             self.navigation.addItem(title)
@@ -354,6 +366,10 @@ class MainWindow(QMainWindow):
                 device_controls.addWidget(self.camera_index)
                 page_layout.addLayout(device_controls)
                 page_layout.addWidget(self.discovered_devices)
+                self.setup_guide = QLabel(page)
+                self.setup_guide.setObjectName("setupGuide")
+                self.setup_guide.setWordWrap(True)
+                page_layout.addWidget(self.setup_guide)
                 format_controls = QHBoxLayout()
                 self.resolution_selector = QComboBox(page)
                 self.resolution_selector.setObjectName("previewResolution")
@@ -371,6 +387,9 @@ class MainWindow(QMainWindow):
                 self.delivered_format = QLabel("Delivered: waiting for frames", page)
                 self.delivered_format.setObjectName("deliveredFormat")
                 page_layout.addWidget(self.delivered_format)
+                self.capture_status = QLabel("Status: Idle", page)
+                self.capture_status.setObjectName("captureStatus")
+                page_layout.addWidget(self.capture_status)
                 self.preview = QLabel(description, page)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -385,13 +404,17 @@ class MainWindow(QMainWindow):
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
                 self.stop_button.setEnabled(False)
+                self.verify_preview_button = QPushButton("Confirm preview and save setup", page)
+                self.verify_preview_button.setEnabled(False)
                 controls.addWidget(self.backend_selector)
                 controls.addWidget(self.start_button)
                 controls.addWidget(self.stop_button)
                 page_layout.addWidget(self.preview, 1)
                 page_layout.addLayout(controls)
+                page_layout.addWidget(self.verify_preview_button)
                 self.start_button.clicked.connect(self.start_preview)
                 self.stop_button.clicked.connect(self.stop_preview)
+                self.verify_preview_button.clicked.connect(self.confirm_setup)
                 self._preview_timer = QTimer(self)
                 self._preview_timer.setInterval(33)
                 self._preview_timer.timeout.connect(self._consume_frame)
@@ -402,12 +425,29 @@ class MainWindow(QMainWindow):
                 if title == "Preferences":
                     self.save_preferences_button = QPushButton("Save", page)
                     self.restore_defaults_button = QPushButton("Restore Defaults", page)
+                    self.backup_preferences_button = QPushButton("Back up saved preferences", page)
+                    self.import_preferences_button = QPushButton("Restore from backup", page)
                     self.preferences_status = QLabel("GUI preferences are saved separately.", page)
                     page_layout.addWidget(self.save_preferences_button)
                     page_layout.addWidget(self.restore_defaults_button)
+                    page_layout.addWidget(self.backup_preferences_button)
+                    page_layout.addWidget(self.import_preferences_button)
                     page_layout.addWidget(self.preferences_status)
                     self.save_preferences_button.clicked.connect(self.save_preferences)
                     self.restore_defaults_button.clicked.connect(self.restore_defaults)
+                    self.backup_preferences_button.clicked.connect(self._choose_backup_path)
+                    self.import_preferences_button.clicked.connect(self._choose_import_path)
+                elif title == "Device settings":
+                    self.setup_steps = QLabel(
+                        "1. Open Camera preview and select a verified camera or numeric index.\n"
+                        "2. Choose a backend and format, then Start preview.\n"
+                        "3. Check the image and delivered format, then Stop preview.\n"
+                        "4. Confirm preview to save the GUI setup.", page)
+                    self.setup_steps.setWordWrap(True)
+                    self.open_preview_button = QPushButton("Open camera preview", page)
+                    self.open_preview_button.clicked.connect(lambda: self.navigation.setCurrentRow(0))
+                    page_layout.addWidget(self.setup_steps)
+                    page_layout.addWidget(self.open_preview_button)
                 elif title == "Diagnostics":
                     self.diagnostic_versions = QLabel(_version_text(), page)
                     self.diagnostic_versions.setWordWrap(True)
@@ -428,12 +468,32 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self._last_capture_diagnostics = "No preview session yet."
         self._capture_state = "Idle"
+        self._set_capture_state("Idle")
+        self._setup_frame_seen = False
+        self._setup_needed = True
         self._diagnostics_timer = QTimer(self)
         self._diagnostics_timer.setInterval(500)
         self._diagnostics_timer.timeout.connect(self._refresh_diagnostics)
         self.navigation.currentRowChanged.connect(self._diagnostics_page_changed)
         self._diagnostics_page_changed(self.navigation.currentRow())
         self._load_preferences()
+
+    def _set_capture_state(self, state: str) -> None:
+        self._capture_state = state
+        self.capture_status.setText(f"Status: {state}")
+        self.statusBar().showMessage(f"Camera: {state}")
+
+    def _update_setup_guide(self) -> None:
+        if not self._setup_needed:
+            self.setup_guide.setText("GUI setup saved. You can change the preview settings anytime.")
+        elif self._setup_frame_seen:
+            self.setup_guide.setText("Preview displayed. Stop the camera, then confirm to save setup.")
+        else:
+            self.setup_guide.setText(
+                "First run: select a verified camera or numeric index, start preview, "
+                "and check the image and delivered format. See Device settings for steps.")
+        self.verify_preview_button.setEnabled(
+            self._setup_needed and self._setup_frame_seen and self._worker is None)
 
     def _diagnostics_page_changed(self, row: int) -> None:
         if row == 3:
@@ -483,14 +543,18 @@ class MainWindow(QMainWindow):
             self.diagnostic_logs.setPlainText(lines)
 
     def _load_preferences(self) -> None:
+        path = gui_prefs_path()
         try:
-            prefs = load_gui_preferences(gui_prefs_path())
+            prefs = load_gui_preferences(path)
             if prefs.backend == _DSHOW_MJPG and platform.system() != "Windows":
                 raise ValueError("DirectShow preference is unavailable on this platform")
             self._apply_preferences(prefs)
+            self._setup_needed = not path.exists()
         except ValueError:
             _LOG.warning("GUI preferences ignored; inspect gui.json")
             self.preferences_status.setText("GUI preferences ignored; inspect gui.json.")
+            self._setup_needed = True
+        self._update_setup_guide()
 
     def _apply_preferences(self, prefs: GuiPreferences) -> None:
         self.camera_choice.setCurrentIndex(0)
@@ -509,25 +573,83 @@ class MainWindow(QMainWindow):
             else:
                 self.preferences_status.setText("Saved window position is off screen; using default.")
 
-    def save_preferences(self) -> None:
+    def save_preferences(self) -> bool:
         if self._worker is not None:
-            return
+            return False
+        try:
+            prefs = self._selected_preferences(include_geometry=True)
+            save_gui_preferences(gui_prefs_path(), prefs)
+        except (OSError, ValueError):
+            _LOG.warning("Could not save GUI preferences; check file permissions")
+            self.preferences_status.setText("Could not save GUI preferences; check file permissions.")
+            return False
+        self.preferences_status.setText("GUI preferences saved.")
+        return True
+
+    def _selected_preferences(self, *, include_geometry: bool = False) -> GuiPreferences:
         width, height = self.resolution_selector.currentData()
         prefs = GuiPreferences(
             camera_index=(self.camera_index.value() if self.camera_choice.currentData() is None
                           else self.camera_choice.currentData()),
             backend=self.backend_selector.currentData(), width=width, height=height,
             fps=self.fps_selector.currentData(),
-            window_geometry=(self.x(), self.y(), self.width(), self.height()),
+            window_geometry=(self.x(), self.y(), self.width(), self.height())
+            if include_geometry else None,
         )
-        try:
-            prefs = GuiPreferences.from_dict(prefs.to_dict())
-            save_gui_preferences(gui_prefs_path(), prefs)
-        except (OSError, ValueError):
-            _LOG.warning("Could not save GUI preferences; check file permissions")
-            self.preferences_status.setText("Could not save GUI preferences; check file permissions.")
+        return GuiPreferences.from_dict(prefs.to_dict())
+
+    def confirm_setup(self) -> None:
+        if not self._setup_needed or not self._setup_frame_seen or self._worker is not None:
             return
-        self.preferences_status.setText("GUI preferences saved.")
+        if self.save_preferences():
+            self._setup_needed = False
+            self._update_setup_guide()
+
+    def _choose_backup_path(self) -> None:
+        if self._worker is not None:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Back up GUI preferences", "gui-backup.json", "JSON files (*.json)")
+        if filename:
+            self.backup_preferences_file(Path(filename))
+
+    def _choose_import_path(self) -> None:
+        if self._worker is not None:
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Restore GUI preferences", "", "JSON files (*.json)")
+        if filename:
+            self.import_preferences_file(Path(filename))
+
+    def backup_preferences_file(self, destination: Path) -> bool:
+        if self._worker is not None:
+            return False
+        try:
+            backup_gui_preferences(gui_prefs_path(), destination)
+        except (OSError, ValueError):
+            self.preferences_status.setText("Backup failed; saved GUI preferences were not changed.")
+            return False
+        self.preferences_status.setText("Saved GUI preferences backed up.")
+        return True
+
+    def import_preferences_file(self, source: Path) -> bool:
+        if self._worker is not None:
+            return False
+        try:
+            # Reject platform-specific values before writing the active file.
+            prefs = load_gui_preferences(source)
+            if not source.exists() or (prefs.backend == _DSHOW_MJPG
+                                       and platform.system() != "Windows"):
+                raise ValueError("backup is missing or unsupported on this platform")
+            restore_gui_preferences(source, gui_prefs_path())
+        except (OSError, ValueError):
+            self.preferences_status.setText("Restore failed; current GUI preferences were kept.")
+            return False
+        self._apply_preferences(prefs)
+        self._setup_needed = False
+        self._update_setup_guide()
+        self.preferences_status.setText("GUI preferences restored from backup.")
+        return True
 
     def restore_defaults(self) -> None:
         if self._worker is not None:
@@ -547,13 +669,21 @@ class MainWindow(QMainWindow):
     def start_preview(self) -> None:
         if self._worker is not None:
             return
-        self._capture_state = "Starting"
+        try:
+            selection = self._selected_preferences()
+            if selection.backend == _DSHOW_MJPG and platform.system() != "Windows":
+                raise ValueError("DirectShow preview is unavailable on this platform")
+        except (TypeError, ValueError):
+            self._set_capture_state("Failed")
+            self.preview.setText("Unsupported preview settings; choose a listed camera format.")
+            return
+        self._set_capture_state("Starting")
+        self._setup_frame_seen = False
+        self._update_setup_guide()
         self.preview.setText("Starting camera…")
-        backend = self.backend_selector.currentData()
-        index = self.camera_choice.currentData()
-        index = self.camera_index.value() if index is None else index
-        width, height = self.resolution_selector.currentData()
-        fps = self.fps_selector.currentData()
+        backend = selection.backend
+        index = selection.camera_index
+        width, height, fps = selection.width, selection.height, selection.fps
         if (backend, width, height, fps) == ("default", 1280, 720, 60):
             self._worker = WebcamCaptureWorker(index, self)
         else:
@@ -576,6 +706,8 @@ class MainWindow(QMainWindow):
         self.fps_selector.setEnabled(False)
         self.save_preferences_button.setEnabled(False)
         self.restore_defaults_button.setEnabled(False)
+        self.backup_preferences_button.setEnabled(False)
+        self.import_preferences_button.setEnabled(False)
         self._preview_timer.start()
         _LOG.info("Starting preview timer and worker for camera index %s", index)
         self._worker.start()
@@ -587,7 +719,7 @@ class MainWindow(QMainWindow):
                   worker, _thread_identity(), self._preview_timer.isActive(), self._closing)
         if worker is not None:
             if worker.isRunning():
-                self._capture_state = "Closing" if self._closing else "Stopping"
+                self._set_capture_state("Closing" if self._closing else "Stopping")
                 _LOG.info("Stopping preview worker")
                 worker.stop()
                 self.preview.setText("Stopping camera…")
@@ -600,9 +732,13 @@ class MainWindow(QMainWindow):
                 self.fps_selector.setEnabled(False)
                 self.save_preferences_button.setEnabled(False)
                 self.restore_defaults_button.setEnabled(False)
+                self.backup_preferences_button.setEnabled(False)
+                self.import_preferences_button.setEnabled(False)
                 _LOG.debug("stop returning while awaiting completion worker=%#x", id(worker))
                 return
-            self._capture_state = "Failed" if worker.error else "Stopped"
+            self._set_capture_state("Failed" if worker.error else "Stopped")
+            if worker.error:
+                self._setup_frame_seen = False
             self._snapshot_capture_diagnostics()
             self._worker = None
             self._refresh_diagnostics()
@@ -616,6 +752,9 @@ class MainWindow(QMainWindow):
         self.fps_selector.setEnabled(True)
         self.save_preferences_button.setEnabled(True)
         self.restore_defaults_button.setEnabled(True)
+        self.backup_preferences_button.setEnabled(True)
+        self.import_preferences_button.setEnabled(True)
+        self._update_setup_guide()
         self.preview.clear()
         self.preview.setText("Preview stopped")
         _LOG.debug("stop restored controls timer_active=%s start_enabled=%s stop_enabled=%s",
@@ -629,11 +768,11 @@ class MainWindow(QMainWindow):
         frame = worker.latest_frame()
         if frame is None:
             if worker.error:
-                self._capture_state = "Failed"
+                self._set_capture_state("Failed")
+                self._setup_frame_seen = False
+                self._update_setup_guide()
                 self._preview_timer.stop()
-                self.preview.setText(f"Camera error: {worker.error}")
-                self.start_button.setEnabled(True)
-                self.stop_button.setEnabled(False)
+                self.preview.setText(f"Camera error: {worker.error} Stop, check the camera, then retry.")
             elif worker.isRunning() and self.preview.text().startswith("Starting camera"):
                 self.preview.setText("Initializing camera… first frame pending")
             return
@@ -648,7 +787,10 @@ class MainWindow(QMainWindow):
         )
         self.preview.setPixmap(pixmap)
         if self._capture_state == "Starting":
-            self._capture_state = "Capturing"
+            self._set_capture_state("Capturing")
+        if not self._setup_frame_seen:
+            self._setup_frame_seen = True
+            self._update_setup_guide()
         status = getattr(worker, "delivery_status", None)
         measured = status[2] if status is not None else None
         rate = f"{measured:.1f} FPS measured" if measured is not None else "measuring FPS"
@@ -686,6 +828,8 @@ class MainWindow(QMainWindow):
         # Snapshot state before clearing the active reference. The finished
         # callback may be duplicated or arrive late after another session.
         error = completed_worker.error
+        if error:
+            self._setup_frame_seen = False
         frame = completed_worker.latest_frame() if not error else None
         _LOG.debug(
             "completion snapshot error=%r pending_frame=%s closing=%s timer_active=%s "
@@ -693,7 +837,7 @@ class MainWindow(QMainWindow):
             error, frame is not None, self._closing, self._preview_timer.isActive(),
             self.start_button.isEnabled(), self.stop_button.isEnabled(),
         )
-        self._capture_state = "Closing" if self._closing else "Failed" if error else "Stopped"
+        self._set_capture_state("Closing" if self._closing else "Failed" if error else "Stopped")
         self._snapshot_capture_diagnostics()
         self._worker = None
         self._refresh_diagnostics()
@@ -722,6 +866,9 @@ class MainWindow(QMainWindow):
         self.fps_selector.setEnabled(True)
         self.save_preferences_button.setEnabled(True)
         self.restore_defaults_button.setEnabled(True)
+        self.backup_preferences_button.setEnabled(True)
+        self.import_preferences_button.setEnabled(True)
+        self._update_setup_guide()
         _LOG.info("Preview worker finished; controls restored")
         _LOG.debug("completion restored controls pending_frame_discarded=%s", frame is not None)
         _LOG.debug("completion exit active=%r timer_active=%s start_enabled=%s stop_enabled=%s",
