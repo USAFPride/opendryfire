@@ -185,6 +185,75 @@ one, so the legacy API is the correct one to match against.
 
 Fallbacks: pyobjc → `system_profiler SPCameraDataType` → bare indices.
 
+### Cross-platform discovery records
+
+Discovery results use `VideoDevice` as a platform-neutral record: display name,
+OpenCV index, backend hint, optional stable identifier, advertised formats, and
+an `IdentityStatus`. Existing positional construction and numeric `--camera`
+selection remain supported. Duplicate display names are ambiguous and must be
+resolved with a more specific name or a numeric index.
+
+The status describes evidence for the device-to-index mapping. `verified`
+means the platform adapter has a demonstrated mapping to the selected OpenCV
+backend; `unverified` means a native device was enumerated but index ordering
+has not been proven; `unavailable` means discovery could not establish an
+identity. A stable identifier is metadata, not proof that OpenCV opened that
+device. Unknown mappings must never be presented as verified.
+
+The current macOS AVFoundation ordering, format-based identity check,
+`system_profiler` fallback and Continuity Camera effects remain intact. Windows
+Linux native enumeration remains deferred to a separate batch. Windows Batch
+20B uses the OS-provided SetupAPI camera-interface list, with friendly name or
+device-description text and the interface path as an optional stable ID. This
+requires no new Python package. SetupAPI enumeration order is not OpenCV's
+DirectShow order, so every Windows record is `unverified`; names are useful for
+display and selection diagnostics but do not prove which OpenCV index they
+address. Numeric index selection remains the explicit fallback. Linux should
+evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Any future optional
+executable or library must receive a separate redistribution and license
+review.
+
+SetupAPI calls must declare ctypes argument and return types, especially the
+pointer-sized `HANDLE` return from `SetupDiGetClassDevsW`; default ctypes integer
+returns can truncate handles on 64-bit Windows. The first detail query is a
+size probe and normally reports `ERROR_INSUFFICIENT_BUFFER` (122), which is
+expected. `ERROR_NO_MORE_ITEMS` (259) from interface enumeration means a valid
+empty/end result; other failures are surfaced as sanitized operation names and
+numeric Windows error codes. The device-info set is always destroyed in a
+`finally` block. The camera interface GUID is KSCATEGORY_VIDEO_CAMERA and
+enumeration uses `DIGCF_PRESENT | DIGCF_DEVICEINTERFACE`.
+
+For comparison with Windows PnP tools, camera-interface enumeration should be
+checked against present devices in the imaging/camera device classes. These
+lists can differ: SetupAPI's camera interface category describes interfaces
+usable for capture, while a PnP class listing can include nodes with no active
+capture interface. Their order is never evidence for OpenCV index mapping.
+
+Acceptance tests for platform adapters:
+
+- mock native enumeration success, empty results, exceptions and malformed
+  records; failures return no misleading devices and keep numeric selection
+  usable;
+- verify repeated and duplicate display names remain ambiguous;
+- verify stable identifiers are optional metadata and do not imply verified
+  OpenCV mapping;
+- verify records retain backend hints and report unverified mappings until an
+  adapter proves the index relationship;
+- retain macOS AVFoundation ordering, system_profiler fallback, unique-format
+  identity checks and Continuity preflight behavior;
+- on Windows and Linux ARM64 hardware, compare listed devices with actual
+  OpenCV opens, including multiple cameras, reconnect/reorder, delivered
+  formats, and stable-ID persistence; record backend and OS versions;
+- verify numeric indices still open through the existing capture path on all
+  supported platforms.
+- Windows: mock SetupAPI enumeration, friendly-name fallback, duplicate names,
+  empty/error results, and verify returned device paths are stable metadata
+  while OpenCV identity remains unverified. Hardware acceptance must compare
+  each listed device to OpenCV opens without relying on enumeration order.
+
+These are discovery and identity tests only. They do not alter frame capture,
+laser detection, calibration, timing, or scoring.
+
 ### Center Stage is a correctness bug, not a cosmetic one
 
 Continuity Camera's Center Stage crops and pans the frame to follow people. Under
@@ -792,3 +861,247 @@ because its prominence test is a ratio rather than a level, but it is running
 with nothing like the margin that was there when its thresholds were set. That
 is a lead, not a root cause, and 32 instrumented reps failed to reproduce an
 actual miss.
+
+## 21. Webcam preview completion is independent of queued frames
+
+The generic desktop preview reads on a QThread and the GUI consumes a
+one-frame queue on a timer. Stop cancels further capture and stops the timer
+while the worker releases its camera. A native read already in progress can
+still return a frame after the stop request.
+
+A synthetic Windows test reproduced the reported stuck Stop state with that
+last frame pending. The real Qt finished signal reached the window on the main
+thread, and the worker reference was cleared, but the completion branch for a
+pending frame skipped restoring the controls. Earlier event-loop tests used
+workers that produced no frames and therefore missed this branch. Completion
+now stops the timer and restores the controls regardless of whether a final
+frame is discarded. Camera release still precedes final window closure.
+
+Completion diagnostics distinguish signal emission from delivery, record
+Python and Qt thread identity, and report the pending-frame and control state.
+Subsequent Windows hardware validation confirmed successful asynchronous
+shutdown, repeated start/stop and deferred closure.
+
+## 22. Optional DirectShow preview format
+
+The Windows GUI preview exposes a backend selector. Its default retains the
+shared `Camera` path and existing MSMF behavior. The optional DirectShow path
+opens index 0 with width, height, FPS and MJPG supplied together to OpenCV;
+it verifies MJPG readback and the first delivered frame's 1920×1080 dimensions.
+Failure releases the camera and reports an actionable error. This adapter is
+confined to the generic GUI preview: CLI capture defaults and calibration paths
+are unchanged. The selector is fixed while a worker is active, including during
+asynchronous stop, and becomes available after the worker releases the camera.
+
+The C922 measurement in the engineering audit found 29.97 measured FPS over
+30 seconds with that DirectShow format and 1.04 seconds to first frame. This is
+a candidate for wider validation, not a claim that every Windows camera offers
+MJPG at 1080p. MSMF remains the compatibility option.
+
+## 23. Generic preview settings and delivered format
+
+The preview exposes numeric camera selection, verified device names, a requested
+resolution and frame rate, and the backend choice. Native device names whose
+OpenCV index is unverified are listed separately and cannot be selected by
+enumeration order. Numeric index remains the fallback. All settings are fixed
+from worker start through asynchronous camera release, preventing a control
+change from being mistaken for an active capture change.
+
+The default preview selection still calls shared `Camera` with its original
+defaults. Other requests pass explicit dimensions and FPS to that constructor;
+the DirectShow adapter passes the same choices with MJPG at open time and checks
+the first delivered size. The worker measures capture FPS from successful reads
+over a bounded window, before the GUI's latest-frame queue drops frames. The
+GUI reports size from the delivered frame and measured capture FPS, not driver
+property claims or timer repaint frequency. These settings affect generic
+preview only; no calibration or scoring format is changed.
+
+## 24. GUI-only persistent preview preferences
+
+The desktop shell stores explicit preview settings and window geometry in
+`~/.dryfire/gui.json`, separate from the CLI's `config.json`. A strict schema
+accepts only numeric camera index 0–99, supported backend, listed resolution
+and FPS choices, and bounded window coordinates and size. This reuses the
+project's atomic JSON writer. Malformed, unsupported or unreadable preferences
+leave the GUI at defaults with a visible warning and do not overwrite the file.
+DirectShow preferences are rejected on other platforms. Saved window positions
+outside all available screens are ignored.
+
+Save is explicit. Restore Defaults changes controls and window geometry in
+memory; Save is needed to replace the stored choices. Both actions are disabled
+while capture or asynchronous shutdown owns the camera. The saved camera
+selection is a numeric index, so native names with unverified index mappings
+are never persisted as if their identity had been established. These settings
+do not modify shared capture defaults, calibration or scoring state.
+
+## 25. Read-only GUI diagnostics
+
+The Diagnostics page reads capture measurements published by the webcam worker.
+It shows package, Python, OpenCV, Qt and NumPy versions; the opened backend;
+actual frame dimensions; requested and measured FPS; elapsed time to the first
+captured frame; and cumulative read failures. Lifecycle status distinguishes
+Idle, Starting, Capturing, Stopping, Closing, Stopped and Failed. The last
+session's measurements remain visible after camera release. A bounded in-memory
+handler retains the latest 80 GUI INFO or higher log messages. Only allowlisted
+backend labels and numeric capture metadata are logged; arbitrary driver
+exception text and camera names are excluded. The Qt timer refreshes only while
+the Diagnostics page is selected. Completion snapshots final statistics even
+if the page is hidden. No frame contents or log files are stored by the page.
+
+An isolated C922 diagnostic compared the existing MSMF preview format with
+DirectShow/MJPEG using readbacks and aggregate grayscale statistics only. Both
+produced nearly uniform dark frames even with the camera aimed at a lit room.
+This points to a shared camera or scene state rather than a DirectShow-only
+rendering effect, but the readbacks do not establish the cause. Exposure, gain,
+brightness and automatic exposure remain unchanged until support and behavior
+can be verified independently. Subsequent manual checks found normal brightness
+in Windows Camera, standalone OpenCV and GUI preview. The earlier darkness is
+no longer reproducible and its cause remains unknown. A requested 30 FPS
+delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
+driver or exposure behavior is plausible, but an application defect has not
+been established.
+
+The Diagnostics page also provides a general illumination view from frames
+already delivered to the GUI preview. It reports mean grayscale brightness on
+a 0–255 scale, session peak, absolute change from the previous delivered frame,
+and a bounded 120-sample monotonic-time history. Frames larger than 320 pixels
+on the longest side are downsampled before analysis. The view uses the existing
+one-frame latest-frame queue; it does not add capture work or block the worker.
+Six recent capture timestamps and cumulative worker read failures provide
+context. These measurements describe overall image illumination; they do not
+identify a light source, alter exposure, correct image brightness, or feed the
+laser detector, calibration or scoring paths. History resets on preview start
+and final read-failure counts remain available after the worker stops.
+
+## 26. Guided setup, preview recovery and GUI preference backup
+
+The Sessions page lists JSON records from the existing `~/.dryfire/sessions`
+directory and opens a selected record through `Session.load`. It displays the
+saved session summary, rep validity and timing, shot positions, zones, points,
+pairing status and notes. Empty folders show an explicit empty state. Malformed
+records remain unchanged and produce a visible error with the filename. The
+browser reads the existing session schema, including legacy records that omit
+optional fields; it does not introduce a new persistence format or edit saved
+sessions. Tests redirect the session directory to temporary storage and use
+synthetic records.
+
+The Live Events page uses the same asynchronous webcam worker and latest-frame
+queue as Camera preview. It displays a scaled live image and accepts generic
+`InputEvent` records from an injectable source. `InputEventWorker` initializes,
+owns and closes that source on a dedicated thread; producers implement
+`initialize`, bounded `read_events(timeout)` and `close`. Events cross to the
+GUI through a 100-item queue that drops the oldest on overflow, and the GUI
+drains at most 25 per timer tick. Empty reads use a stop-aware backoff to avoid
+a busy loop. Source failures are reduced to exception type and shown without
+driver text. Event timestamps, kind and short detail text appear in a bounded
+200-line history with a counter and clear action. Start and Stop share the
+existing camera ownership rules; a second capture cannot overlap, Stop returns
+to idle only after camera and event-source cleanup, and close follows deferred shutdown. The
+default event source is passive; this page does not invoke detector, calibration,
+scoring or session-writing services. Synthetic GUI tests validate event display,
+history clearing, invalid event rejection, asynchronous stop and control restore.
+
+The first GUI launch shows a setup guide on Camera preview and step-by-step
+instructions under Device settings. Verified discovery records can be selected
+by index; unverified native names remain informational and require a numeric
+index. The user confirms setup only after an actual frame reached Qt and the
+capture worker has released the camera. Before opening a worker, preview
+settings pass through the existing strict GUI preference schema. A failed
+capture clears the setup verification state, so a failed session cannot satisfy
+the guide. Existing saved GUI preferences continue to load as before.
+
+Device settings can load an existing named calibration profile using the
+shared `calibration_path` and `TargetFrame.load` services. Profile names are
+restricted to safe filename characters. The view reports the validated
+reference, target, image size, scale, distance and reprojection error. Saving
+the loaded record revalidates it with `TargetFrame.from_dict` and uses the
+shared atomic JSON writer while preserving the existing calibration schema.
+Failed saves leave the previous file intact and report the error. This is
+record management only; the GUI does not run camera calibration.
+
+Interactive general-purpose playfield calibration is selected from the existing
+Camera preview. The preview preserves aspect ratio and maps click positions
+back to source-frame pixels. Users select four corners in top-left, top-right,
+bottom-right, bottom-left order. The shared `build_homography` service maps
+them to normalized playfield coordinates; non-finite, degenerate and too-small
+quadrilaterals are rejected. Mapped corner coordinates are shown before
+confirmation. Cancel discards the draft without touching the saved profile;
+confirmed drafts use the existing `TargetFrame` schema and atomic profile
+writer. Calibration selection never opens another camera, so the preview worker
+retains sole camera ownership.
+
+The Sessions page uses the saved `Session` model for lifecycle viewing and
+summary reporting. Opening a record displays its persisted details and existing
+`Session.summary`; Cancel selection clears the current view without altering
+the file. These controls do not launch drills or write session data.
+
+Live Events now feeds delivered preview frames to the existing `LaserDetector`
+and displays completed optical flashes as generic input events. If a validated
+`TargetFrame` profile is loaded, pixel coordinates are mapped to printed
+playfield inches through its existing homography. The same `WebcamCaptureWorker`
+owns the camera; detection consumes its delivered frame in the GUI event loop,
+and input event delivery remains on the bounded event-source queue. This path
+does not create a second capture or invoke firearm session scoring. The GUI
+does not yet provide an arcade timer, game rules, neutral result model or
+arcade report; existing `Session`/`ShotRecord` persistence contains training
+semantics and is not silently repurposed for game results.
+
+The Live Events page includes a general in-memory session clock with explicit
+idle, running, paused, finished and cancelled states. Start resets elapsed time
+and event count; pause/resume excludes paused duration; finish and cancel freeze
+the monotonic elapsed value. A 100 ms Qt timer refreshes presentation without
+blocking capture. Generic input events increment the count only while running.
+Reset returns to idle, Start after a terminal state begins a fresh run, and
+application close stops the timer and cancels an active clock. This lifecycle
+does not modify saved `Session` records or implement drills, game rules or
+scoring.
+
+Finish and Cancel freeze a plain-text result summary containing terminal
+status, monotonic elapsed duration and generic event count. The result remains
+visible after the display timer stops and can be copied with the system
+clipboard. Reset clears it; starting again clears the old result and begins a
+new lifecycle. Cancelled results are explicitly labelled and cannot be
+confused with completed results. The existing training `Session.summary` is
+not used because its clean-rep wording does not describe generic events.
+
+Device settings also exposes a geometric shape preview backed directly by
+`targets.TARGETS`, `TargetSpec` and `Zone`. The selector is separate from
+calibration profile selection and only changes the drawing. The preview draws
+the target's rectangular dimension bounds and the regions defined by each
+zone: rectangles, circles and polygon zones. Loading a saved `TargetFrame`
+restores its `image_points` as numbered preview references; points are scaled
+for display if the delivered preview dimensions differ from the recorded
+`image_size`. Profiles without stored reference points load without markers.
+The persisted calibration format and scoring path are unchanged.
+
+The current built-in definitions include rectangular USPSA/IPSC regions and
+concentric circular B-8 regions. `Zone` can describe polygons, and the preview
+can render them, but there is no GUI for authoring or saving custom polygons.
+`TargetSpec` supplies rectangular width/height bounds rather than a general
+outer polygon, so the preview does not claim to show an accurate silhouette.
+Only one library `TargetSpec` is shown at a time; composing several independent
+shapes into one scene is not supported. The shape preview does not alter
+calibration profiles, detector behavior or scoring.
+
+Combined synthetic GUI acceptance exercises calibration-profile load and
+cancel, one camera initialization and matching release, asynchronous synthetic
+event delivery, start/pause/resume/finish, event count, clipboard summary,
+restart, cancellation and shutdown in one event-loop workflow. Error recovery
+is additionally covered by existing worker failure and restart tests. The test
+uses temporary configuration storage and a mocked camera; it is not hardware
+acceptance.
+
+Camera status appears beside the preview and in the main window status bar.
+Start remains locked while an erroring worker still owns the camera; the
+completion signal restores controls after release. Empty reads use a short
+stop-aware wait to avoid a busy loop. Driver exceptions remain sanitized, and
+a release exception is reported without leaking driver details or escaping the
+worker thread. Native camera open and read calls can still block until the
+driver returns, so Stop and close stay asynchronous.
+
+The Preferences page exports only validated saved GUI settings. Import checks
+the same schema and rejects a DirectShow backend on non-Windows hosts before
+using the existing same-directory atomic JSON writer. A malformed file or
+failed write does not change the active `gui.json` or on-screen selection.
+Import and export stay disabled while capture owns the worker. No CLI settings,
+shared capture defaults, calibration or scoring state is included.

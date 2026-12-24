@@ -44,8 +44,10 @@ from .detect import (
 from .devices import (
     CameraMismatch,
     CameraNotFound,
+    WindowsDiscoveryError,
     list_devices,
     preflight,
+    redact_stable_id,
     resolve,
 )
 from .drills import ParLadder, coaching_note, evaluate_rep
@@ -63,6 +65,7 @@ from .geometry import (
 )
 from .plans import PlanError, bundled_plans, load_plan
 from .session import Rep, Session, ShotRecord, calibration_path, sessions_dir
+from .storage import atomic_write_json
 from .targets import TARGETS, group_stats
 from .ui import click_calibration, draw_overlay, scoreboard
 from .vault import VaultPaths, append_to_tracker, session_note
@@ -144,15 +147,28 @@ def _prefs() -> dict:
     p = ROOT / "config.json"
     if p.exists():
         try:
-            return json.loads(p.read_text())
-        except json.JSONDecodeError:
-            return {}
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("config.json must contain a JSON object")
+            allowed = {"camera", "vault", "vault_sessions", "vault_tracker", "vault_plan_note"}
+            if set(data) - allowed:
+                raise ValueError("config.json contains unknown settings")
+            if "camera" in data and (
+                type(data["camera"]) not in (int, str)
+                or (type(data["camera"]) is int and data["camera"] < 0)
+            ):
+                raise ValueError("config.json camera must be a non-negative index or device name")
+            for key in allowed - {"camera"}:
+                if key in data and not isinstance(data[key], str):
+                    raise ValueError(f"config.json {key} must be text")
+            return data
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"invalid config.json: {exc}; repair or remove this file") from exc
     return {}
 
 
 def _save_prefs(d: dict) -> None:
-    ROOT.mkdir(parents=True, exist_ok=True)
-    (ROOT / "config.json").write_text(json.dumps(d, indent=2))
+    atomic_write_json(ROOT / "config.json", d)
 
 
 def _plan(args):  # noqa: ANN001, ANN201
@@ -244,10 +260,32 @@ def _geometry_ok(size: tuple[int, int], tf: TargetFrame, *, fatal: bool) -> bool
 
 def cmd_probe(args) -> int:  # noqa: ANN001
     print("Cameras")
+    if sys.platform == "win32":
+        print("  Windows native SetupAPI discovery (not OpenCV indices):")
+        try:
+            native = list_devices()
+        except WindowsDiscoveryError as exc:
+            print(f"    unavailable: SetupAPI error {exc.code} ({exc.operation})")
+            native = None
+        if native:
+            for dev in native:
+                print(f"    {dev.name} | backend={dev.backend_hint} | "
+                      f"identity={dev.identity_status.value} | "
+                      f"device_id={redact_stable_id(dev.stable_id)}")
+        elif native == []:
+            print("    no native camera interfaces found or SetupAPI unavailable")
+        print("  OpenCV is probed separately; device order is not assumed to match.")
     cams = enumerate_cameras(4)
     if not cams:
-        print("  none opened. On macOS grant camera access to your terminal:")
-        print("  System Settings > Privacy & Security > Camera")
+        print("  none opened by OpenCV")
+        if sys.platform == "darwin":
+            print("  Check terminal access: System Settings > Privacy & Security > Camera")
+        elif sys.platform == "win32":
+            print("  Check Windows Settings > Privacy & security > Camera and allow desktop apps.")
+        elif sys.platform.startswith("linux"):
+            print("  Check that /dev/video* is present and accessible to your user.")
+        else:
+            print("  Check camera connection, permissions, and OpenCV backend support.")
         return 1
     current = _prefs().get("camera")
     for c in cams:
@@ -986,11 +1024,20 @@ def _load_onset_config() -> OnsetConfig:
     p = ROOT / "audio.json"
     if p.exists():
         try:
-            d = json.loads(p.read_text())
-            return OnsetConfig(**{k: v for k, v in d.items()
-                                  if k in OnsetConfig.__annotations__})
-        except (json.JSONDecodeError, TypeError):
-            pass
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("audio.json must contain a JSON object")
+            allowed = OnsetConfig.__annotations__
+            if set(d) - set(allowed):
+                raise ValueError("audio.json contains unknown settings")
+            for key, value in d.items():
+                if type(value) not in ((int,) if key == "warmup_blocks" else (int, float)):
+                    raise ValueError(f"audio.json {key} has the wrong type")
+                if not np.isfinite(value) or value <= 0:
+                    raise ValueError(f"audio.json {key} must be finite and positive")
+            return OnsetConfig(**d)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"invalid audio.json: {exc}; run dryfire audiocal again") from exc
     return OnsetConfig()
 
 
@@ -1024,10 +1071,7 @@ def cmd_audiocal(args) -> int:  # noqa: ANN001
     for line in cal.lines():
         print(f"  {line}")
 
-    ROOT.mkdir(parents=True, exist_ok=True)
-    (ROOT / "audio.json").write_text(
-        json.dumps({"floor": cal.floor, "ratio": cal.ratio}, indent=2)
-    )
+    atomic_write_json(ROOT / "audio.json", {"floor": cal.floor, "ratio": cal.ratio})
     print(f"\nSaved to {ROOT / 'audio.json'}")
     if not cal.ok:
         print("\nRe-run after improving the setup; the current floor will miss shots.")

@@ -16,6 +16,7 @@ overwrites a line a human wrote.
 
 from __future__ import annotations
 
+import ntpath
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -49,13 +50,42 @@ class VaultPaths:
     tracker_name: str = DEFAULT_TRACKER_NAME
     plan_note: str = ""
 
+    def _within_root(self, value: str, label: str) -> Path:
+        """Resolve a configured relative destination and refuse vault escapes."""
+        candidate = Path(value)
+        windows_drive, _ = ntpath.splitdrive(value)
+        if (
+            not value
+            or candidate.is_absolute()
+            or windows_drive
+            or value.startswith(("\\\\", "//"))
+            or any(part == ".." for part in candidate.parts)
+        ):
+            raise ValueError(f"{label} must be a non-empty relative path inside the vault")
+        root = self.root.expanduser().resolve()
+        destination = (root / candidate).resolve()
+        try:
+            destination.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{label} resolves outside the configured vault") from exc
+        return destination
+
+    def _recheck_destination(self, path: Path, label: str) -> None:
+        """Revalidate immediately before I/O; this narrows, but cannot erase, TOCTOU."""
+        root = self.root.expanduser().resolve()
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{label} resolves outside the configured vault") from exc
+
     @property
     def tracker(self) -> Path:
-        return self.root / self.tracker_name
+        return self._within_root(self.tracker_name, "vault tracker name")
 
     @property
     def sessions(self) -> Path:
-        return self.root / self.session_folder
+        return self._within_root(self.session_folder, "vault session folder")
 
     def exists(self) -> bool:
         return self.root.is_dir()
@@ -162,8 +192,10 @@ def session_note(
     body = "\n".join(lines)
 
     if write:
+        paths._recheck_destination(path, "vault session note")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
+        paths._recheck_destination(path, "vault session note")
+        _write_vault_text(paths, path, body, "vault session note")
     return path, body
 
 
@@ -180,8 +212,10 @@ def append_to_tracker(
     just before its closing marker.
     """
     path = paths.tracker
-    existing = path.read_text() if path.exists() else ""
-    stamp = date.today().strftime("%-m/%-d/%Y")
+    paths._recheck_destination(path, "vault tracker")
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    today = date.today()
+    stamp = f"{today.month}/{today.day}/{today.year}"
     line = f"- {stamp} — {format_summary_line(session, target)}"
 
     if MARKER_BEGIN in existing and MARKER_END in existing:
@@ -195,9 +229,38 @@ def append_to_tracker(
         updated = existing.rstrip() + block
 
     if write:
+        paths._recheck_destination(path, "vault tracker")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(updated)
+        paths._recheck_destination(path, "vault tracker")
+        _write_vault_text(paths, path, updated, "vault tracker")
     return path, line
+
+
+def _write_vault_text(paths: VaultPaths, path: Path, text: str, label: str) -> None:
+    """Replace a vault file atomically after a final resolved containment check."""
+    import os
+    import tempfile
+
+    paths._recheck_destination(path, label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    paths._recheck_destination(path, label)
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        paths._recheck_destination(path, label)
+        if mode is not None and os.name != "nt":
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def current_week(plan_start: date, today: date | None = None) -> int:

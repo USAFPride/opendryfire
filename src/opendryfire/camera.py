@@ -116,20 +116,44 @@ class Camera:
 
         self.index = index
         self.name = describe(index, devices)
+        self.stage_timings: list[tuple[str, float]] = []
+        stage_started = time.monotonic()
         self._cap = cv2.VideoCapture(index, _BACKEND)
+        self.stage_timings.append(("VideoCapture opening", time.monotonic() - stage_started))
         if not self._cap.isOpened():
+            import platform
+
+            system = platform.system()
+            if system == "Darwin":
+                permission_hint = (
+                    "Check System Settings > Privacy & Security > Camera and "
+                    "enable your terminal."
+                )
+            elif system == "Windows":
+                permission_hint = (
+                    "Check Windows Settings > Privacy & security > Camera and "
+                    "allow desktop apps."
+                )
+            elif system == "Linux":
+                permission_hint = "Check that /dev/video* exists and is accessible to your user."
+            else:
+                permission_hint = "Check camera permissions and OpenCV backend support."
             raise RuntimeError(
                 f"could not open camera {index} ({self.name}).\n"
                 f"  - If this is an iPhone, Continuity Camera may have "
                 f"disconnected; run `dryfire probe` to see what is available.\n"
-                f"  - Otherwise it is usually permissions: System Settings > "
-                f"Privacy & Security > Camera, and enable your terminal."
+                f"  - {permission_hint}"
             )
         self.info = CameraInfo(
             index=index, width=0, height=0, reported_fps=0.0, name=self.name
         )
+        stage_started = time.monotonic()
         self._configure(width, height, fps)
+        self.stage_timings.append(("property configuration and frame retries",
+                                   time.monotonic() - stage_started))
+        stage_started = time.monotonic()
         self._verify_identity()
+        self.stage_timings.append(("identity verification", time.monotonic() - stage_started))
 
     def _verify_identity(self) -> None:
         """Check that the device that opened is the one the name resolved to.
@@ -271,7 +295,12 @@ def enumerate_cameras(max_index: int = 4) -> list[CameraInfo]:
     """
     from .devices import list_devices
 
-    named = {d.index: d.name for d in list_devices()}
+    # Native Windows order is unrelated to OpenCV's DirectShow indices. Keep
+    # those labels out of the OpenCV probe until a mapping is verified.
+    named = {
+        d.index: d.name for d in list_devices()
+        if d.identity_status.value == "verified"
+    }
     found: list[CameraInfo] = []
     for i in range(max_index):
         cap = cv2.VideoCapture(i, _BACKEND)

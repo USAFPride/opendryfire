@@ -108,11 +108,11 @@ def test_untimed_block_judges_on_the_hit_alone():
 # -- block definitions --------------------------------------------------------
 
 
-def test_block_f_is_untimed_by_default():
-    """The plan: 'This is the one block where the clock is the enemy.'"""
-    assert BLOCKS["F15"].timed is False
+def test_block_f_defaults_match_the_bundled_plan():
+    """F15 is timed; F25 is the untimed distance-refinement block."""
+    assert BLOCKS["F15"].timed is True
     assert BLOCKS["F25"].timed is False
-    assert BLOCKS["F15"].start_par is None
+    assert BLOCKS["F15"].start_par == pytest.approx(2.5)
 
 
 def test_block_b_starts_where_the_plan_says():

@@ -33,7 +33,10 @@ import json
 import platform
 import shutil
 import subprocess
+import ctypes
+import re
 from dataclasses import dataclass
+from enum import Enum
 
 try:  # pragma: no cover - platform dependent
     import AVFoundation as _AV
@@ -53,6 +56,21 @@ _OPENCV_VISIBLE_TYPES = (
 )
 
 
+class IdentityStatus(str, Enum):
+    VERIFIED = "verified"
+    UNVERIFIED = "unverified"
+    UNAVAILABLE = "unavailable"
+
+
+class WindowsDiscoveryError(RuntimeError):
+    """Sanitized SetupAPI failure; never includes a device path or serial."""
+
+    def __init__(self, operation: str, code: int) -> None:
+        self.operation = operation
+        self.code = int(code)
+        super().__init__(f"Windows camera discovery failed during {operation} (error {code})")
+
+
 @dataclass(frozen=True)
 class VideoDevice:
     index: int
@@ -64,6 +82,9 @@ class VideoDevice:
     # — the only evidence available that the index mapping was right.
     formats: tuple[tuple[int, int], ...] = ()
     builtin: bool = False
+    backend_hint: str = "avfoundation"
+    stable_id: str | None = None
+    identity_status: IdentityStatus = IdentityStatus.VERIFIED
 
     @property
     def is_continuity(self) -> bool:
@@ -80,7 +101,7 @@ class VideoDevice:
 
 
 def list_devices() -> list[VideoDevice]:
-    """Video devices, indexed the way OpenCV indexes them."""
+    """Discover devices and report whether their OpenCV index is verified."""
     if HAVE_AVF:
         try:
             return _list_avfoundation()
@@ -91,7 +112,148 @@ def list_devices() -> list[VideoDevice]:
             return _list_system_profiler()
         except Exception:  # pragma: no cover
             pass
+    if platform.system() == "Windows":
+        try:
+            return _list_windows()
+        except WindowsDiscoveryError:
+            raise
+        except Exception:  # pragma: no cover - defensive against OS API failures
+            return []
     return []
+
+
+def _list_windows() -> list[VideoDevice]:  # pragma: no cover - Windows only
+    """Enumerate camera interfaces with SetupAPI; never infer OpenCV ordering.
+
+    SetupAPI is part of Windows, so discovery adds no Python dependency. Device
+    interface paths are retained as stable identifiers; the friendly name is
+    descriptive and may be duplicated. Native enumeration order is explicitly
+    not treated as OpenCV's DirectShow index order.
+    """
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+    class SP_DEVICE_INTERFACE_DATA(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("InterfaceClassGuid", GUID),
+                    ("Flags", wintypes.DWORD), ("Reserved", ctypes.c_size_t)]
+
+    class SP_DEVINFO_DATA(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("ClassGuid", GUID),
+                    ("DevInst", wintypes.DWORD), ("Reserved", ctypes.c_size_t)]
+
+    class SP_DEVICE_INTERFACE_DETAIL_DATA_W(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("DevicePath", wintypes.WCHAR * 1)]
+
+    setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    # KSCATEGORY_VIDEO_CAMERA, from ks.h.
+    camera_guid = GUID(0xE5323777, 0xF976, 0x4F5B,
+                       (ctypes.c_ubyte * 8)(0x9B, 0x55, 0xB9, 0x46, 0x99, 0xC4, 0x6E, 0x44))
+    flags = 0x12  # DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
+    invalid = ctypes.c_void_p(-1).value
+    setupapi.SetupDiGetClassDevsW.argtypes = [ctypes.POINTER(GUID), wintypes.LPCWSTR,
+                                             wintypes.HWND, wintypes.DWORD]
+    setupapi.SetupDiGetClassDevsW.restype = wintypes.HANDLE
+    setupapi.SetupDiEnumDeviceInterfaces.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
+        ctypes.POINTER(GUID), wintypes.DWORD, ctypes.POINTER(SP_DEVICE_INTERFACE_DATA)]
+    setupapi.SetupDiEnumDeviceInterfaces.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [wintypes.HANDLE,
+        ctypes.POINTER(SP_DEVICE_INTERFACE_DATA), ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(SP_DEVINFO_DATA)]
+    setupapi.SetupDiGetDeviceInterfaceDetailW.restype = wintypes.BOOL
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [wintypes.HANDLE]
+    setupapi.SetupDiDestroyDeviceInfoList.restype = wintypes.BOOL
+    setupapi.SetupDiGetDeviceRegistryPropertyW.argtypes = [wintypes.HANDLE,
+        ctypes.POINTER(SP_DEVINFO_DATA), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    setupapi.SetupDiGetDeviceRegistryPropertyW.restype = wintypes.BOOL
+    info_set = setupapi.SetupDiGetClassDevsW(ctypes.byref(camera_guid), None, None, flags)
+    if info_set == invalid:
+        raise WindowsDiscoveryError("SetupDiGetClassDevsW", ctypes.get_last_error())
+    result: list[VideoDevice] = []
+    try:
+        i = 0
+        while True:
+            interface = SP_DEVICE_INTERFACE_DATA()
+            interface.cbSize = ctypes.sizeof(interface)
+            ok = setupapi.SetupDiEnumDeviceInterfaces(
+                info_set, None, ctypes.byref(camera_guid), i, ctypes.byref(interface)
+            )
+            if not ok:
+                if ctypes.get_last_error() == 259:  # ERROR_NO_MORE_ITEMS
+                    break
+                raise WindowsDiscoveryError("SetupDiEnumDeviceInterfaces", ctypes.get_last_error())
+            needed = wintypes.DWORD()
+            devinfo = SP_DEVINFO_DATA()
+            devinfo.cbSize = ctypes.sizeof(devinfo)
+            detail_ok = setupapi.SetupDiGetDeviceInterfaceDetailW(
+                info_set, ctypes.byref(interface), None, 0, ctypes.byref(needed),
+                ctypes.byref(devinfo),
+            )
+            if not detail_ok and not needed.value:
+                code = ctypes.get_last_error()
+                if code == 122:  # expected sizing probe: ERROR_INSUFFICIENT_BUFFER
+                    pass
+                elif code == 259 and i == 0:
+                    break
+                else:
+                    raise WindowsDiscoveryError("SetupDiGetDeviceInterfaceDetailW(size)", code)
+            if not needed.value:
+                raise WindowsDiscoveryError("SetupDiGetDeviceInterfaceDetailW(size)", 0)
+            buf = ctypes.create_string_buffer(needed.value)
+            detail = ctypes.cast(buf, ctypes.POINTER(SP_DEVICE_INTERFACE_DETAIL_DATA_W))
+            detail.contents.cbSize = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
+            if not setupapi.SetupDiGetDeviceInterfaceDetailW(
+                info_set, ctypes.byref(interface), detail, needed, None, ctypes.byref(devinfo)
+            ):
+                raise WindowsDiscoveryError("SetupDiGetDeviceInterfaceDetailW(data)", ctypes.get_last_error())
+            path = ctypes.wstring_at(ctypes.addressof(detail.contents) + SP_DEVICE_INTERFACE_DETAIL_DATA_W.DevicePath.offset)
+            try:
+                name = _windows_device_name(setupapi, info_set, devinfo)
+            except Exception:
+                name = ""
+            result.append(windows_device_record(i, name, path))
+            i += 1
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(info_set)
+    return result
+
+
+def _windows_device_name(setupapi: object, info_set: object, devinfo: object) -> str:
+    """Read SetupAPI friendly name, falling back to device description."""
+    from ctypes import wintypes
+
+    for prop in (12, 0):  # SPDRP_FRIENDLYNAME, SPDRP_DEVICEDESC
+        buf = ctypes.create_unicode_buffer(1024)
+        required = wintypes.DWORD()
+        if setupapi.SetupDiGetDeviceRegistryPropertyW(
+            info_set, ctypes.byref(devinfo), prop, None, ctypes.cast(buf, ctypes.c_void_p),
+            ctypes.sizeof(buf), ctypes.byref(required),
+        ):
+            return buf.value
+    return ""
+
+
+def name_from_device_path(path: str) -> str:
+    """Readable fallback for a Windows interface path with no friendly name."""
+    tail = re.split(r"[\\#]", path.rstrip("\\#"))[-1]
+    return tail or "Windows camera"
+
+
+def windows_device_record(index: int, name: str, path: str) -> VideoDevice:
+    """Build an unverified Windows discovery record from SetupAPI fields."""
+    return VideoDevice(
+        index=index, name=name or name_from_device_path(path),
+        backend_hint="dshow", stable_id=path,
+        identity_status=IdentityStatus.UNVERIFIED,
+    )
+
+
+def redact_stable_id(value: str | None) -> str:
+    """Return a safe diagnostic label without exposing hardware identifiers."""
+    return "<redacted>" if value else "unavailable"
 
 
 def _list_avfoundation() -> list[VideoDevice]:  # pragma: no cover - needs hardware

@@ -78,10 +78,10 @@ wrong shape. Prefer an error the user can act on.
 
 ## Things that would genuinely help
 
-- **Linux and Windows support.** Detection, geometry, scoring and audio are
-  portable; camera enumeration and naming in `devices.py` are macOS-specific and
-  currently degrade to plain device indices elsewhere. Nobody has run this on
-  either platform.
+- **Linux ARM64 camera support.** Windows camera discovery and C922 preview have
+  been validated, but broader Windows hardware and complete dry-fire sessions
+  still need testing. Linux ARM64 has dependency coverage only; native camera
+  discovery and Raspberry Pi hardware validation remain open.
 - **Cartridge compatibility data.** Development used a red 635nm unit with a
   ~100ms pulse. Other makers, green lasers, and short-pulse cartridges are
   unexplored. If you own one, `dryfire spike` output plus your `autocal` numbers

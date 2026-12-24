@@ -141,25 +141,50 @@ class TargetFrame:
 
     @classmethod
     def from_dict(cls, d: dict) -> "TargetFrame":
-        return cls(
-            homography=np.array(d["homography"], dtype=np.float64),
-            reference=d.get("reference", ""),
-            image_size=tuple(d.get("image_size", (0, 0))),  # type: ignore[arg-type]
-            target_key=d.get("target_key", ""),
-            scale=d.get("scale", 1.0),
-            stand_distance_ft=d.get("stand_distance_ft", 0.0),
-            image_points=tuple(tuple(p) for p in d.get("image_points", ())),  # type: ignore[misc]
-            target_points=tuple(tuple(p) for p in d.get("target_points", ())),  # type: ignore[misc]
-            drift_signature=d.get("drift_signature", []),
-        )
+        if not isinstance(d, dict):
+            raise ValueError("calibration must be a JSON object; run dryfire calibrate again")
+        try:
+            h = np.asarray(d["homography"], dtype=np.float64)
+            size = tuple(d.get("image_size", (0, 0)))
+            scale = float(d.get("scale", 1.0))
+            distance = float(d.get("stand_distance_ft", 0.0))
+            if h.shape != (3, 3) or not np.all(np.isfinite(h)):
+                raise ValueError("homography must be a finite 3x3 matrix")
+            if len(size) != 2 or any(type(v) is not int or v < 0 for v in size):
+                raise ValueError("image_size must contain two non-negative integers")
+            if not np.isfinite(scale) or scale <= 0 or not np.isfinite(distance) or distance < 0:
+                raise ValueError("scale and stand distance must be finite and in range")
+            points = []
+            for key in ("image_points", "target_points"):
+                raw = d.get(key, ())
+                arr = np.asarray(raw, dtype=np.float64)
+                if arr.size and (arr.ndim != 2 or arr.shape[1] != 2 or not np.all(np.isfinite(arr))):
+                    raise ValueError(f"{key} must contain finite coordinate pairs")
+                points.append(tuple(tuple(float(x) for x in p) for p in arr.reshape(-1, 2)))
+            signature = np.asarray(d.get("drift_signature", []), dtype=np.float64)
+            if signature.ndim != 1 or signature.size > 4096 or not np.all(np.isfinite(signature)):
+                raise ValueError("drift_signature must be a finite one-dimensional array")
+            return cls(
+                homography=h,
+                reference=str(d.get("reference", "")),
+                image_size=size,
+                target_key=str(d.get("target_key", "")),
+                scale=scale,
+                stand_distance_ft=distance,
+                image_points=points[0],
+                target_points=points[1],
+                drift_signature=signature.tolist(),
+            )
+        except (KeyError, TypeError, OverflowError) as exc:
+            raise ValueError("invalid calibration data; run dryfire calibrate again") from exc
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), indent=2))
+        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> "TargetFrame":
-        return cls.from_dict(json.loads(path.read_text()))
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
 
 def frame_size_problem(
