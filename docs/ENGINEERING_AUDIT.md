@@ -983,6 +983,17 @@ connected to laser detection, calibration or scoring. Synthetic tests cover
 uniform and changing illumination, history bounds, reset, rendered diagnostics
 and read-failure reporting. No hardware illumination validation was performed.
 
+#### GUI session browser
+
+The desktop Diagnostics and Sessions pages reuse the existing preview worker
+metrics and JSON `Session.load` interface. The Sessions page lists saved JSON
+records, opens the selected record read-only, and displays session, rep and shot
+details. Empty storage is explicit; malformed records show a visible error and
+are left unchanged. GUI tests use synthetic records and monkeypatch the session
+directory to temporary storage. Coverage includes empty state, listing, opening,
+rendered fields and malformed-file handling. No existing session schema,
+production data, detector or scoring behavior was changed.
+
 #### Batch 25 CI coverage
 
 The Windows 2022 job now runs the base synthetic regression suite after a

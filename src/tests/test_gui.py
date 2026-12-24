@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtCore import QEventLoop, QTimer
 
 from opendryfire.gui import IlluminationAnalyzer, MainWindow, PAGES, WebcamCaptureWorker
+from opendryfire.session import Rep, Session, ShotRecord
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +20,7 @@ def isolated_gui_state(monkeypatch, tmp_path):
     from opendryfire import gui
     monkeypatch.setattr(devices, "list_devices", lambda: [])
     monkeypatch.setattr(gui, "gui_prefs_path", lambda: tmp_path / "gui.json")
+    monkeypatch.setattr(gui, "sessions_dir", lambda: tmp_path / "sessions")
 
 
 @pytest.fixture(scope="module")
@@ -186,8 +188,8 @@ def test_gui_restore_rejects_platform_incompatible_backup(app, monkeypatch, tmp_
 
 def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     window = MainWindow()
-    assert window.navigation.count() == len(PAGES) == 4
-    assert [window.navigation.item(i).text() for i in range(4)] == [p[0] for p in PAGES]
+    assert window.navigation.count() == len(PAGES) == 5
+    assert [window.navigation.item(i).text() for i in range(5)] == [p[0] for p in PAGES]
     window.navigation.setCurrentRow(2)
     assert window.pages.currentIndex() == 2
     label = window.pages.currentWidget().findChild(QLabel, "pageDescription")
@@ -323,6 +325,54 @@ def test_illumination_view_tracks_delivered_frames_and_read_failures(app):
     assert "frame-read failures: 2" in window.illumination_timestamps.text()
     assert "Capture timestamps (monotonic seconds" in window.illumination_timestamps.text()
     window._worker = None
+    window.close()
+
+
+def test_session_browser_empty_state_and_open_saved_synthetic_record(app, tmp_path):
+    from opendryfire import gui
+
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    window = MainWindow()
+    assert "No saved sessions" in window.session_status.text()
+    assert window.session_list.count() == 0
+
+    session = Session(
+        block="Synthetic GUI test", started="2026-04-05T12:00:00",
+        setup_key="synthetic", target_name="Test target", scale=0.2,
+        stand_distance_ft=9, sim_distance_yd=15,
+        reps=[Rep(index=1, first_shot_time=1.2,
+                  shots=[ShotRecord(index=1, x=0.1, y=-0.2, zone="A", points=5,
+                                    t=1.2, paired=True)])],
+    )
+    session_path = sessions / "synthetic-session.json"
+    session.save(session_path)
+    window.refresh_sessions()
+    assert window.session_list.count() == 1
+    window.session_list.setCurrentRow(0)
+    window.open_session_button.click()
+    view = window.session_detail.toPlainText()
+    assert "Synthetic GUI test" in view
+    assert "Rep 1: valid, 1.20s, 1 shot(s)" in view
+    assert "zone A, 5 points" in view
+    assert "Opened synthetic-session.json" in window.session_status.text()
+    assert Session.load(session_path).to_dict() == session.to_dict()
+    window.close()
+
+
+def test_session_browser_reports_malformed_file_without_changing_it(app, tmp_path):
+    from opendryfire import gui
+
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    malformed = sessions / "broken.json"
+    malformed.write_text("{broken", encoding="utf-8")
+    window = MainWindow()
+    window.session_list.setCurrentRow(0)
+    window.open_session_button.click()
+    assert "Could not open broken.json" in window.session_status.text()
+    assert "invalid session JSON" in window.session_status.text()
+    assert malformed.read_text(encoding="utf-8") == "{broken"
     window.close()
 
 

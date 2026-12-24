@@ -40,6 +40,7 @@ from .gui_preferences import (
     GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
     restore_gui_preferences, save_gui_preferences,
 )
+from .session import Session, sessions_dir
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -221,6 +222,7 @@ PAGES = (
     ("Device settings", "First-run setup and camera selection guidance."),
     ("Preferences", "Save, back up or restore preview preferences."),
     ("Diagnostics", "Current capture status and recent GUI logs."),
+    ("Sessions", "Browse saved session records."),
 )
 
 
@@ -513,6 +515,25 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.illumination_history)
                     page_layout.addWidget(self.illumination_timestamps)
                     page_layout.addWidget(self.diagnostic_logs, 1)
+                elif title == "Sessions":
+                    self.session_list = QListWidget(page)
+                    self.session_list.setObjectName("sessionList")
+                    self.session_detail = QPlainTextEdit(page)
+                    self.session_detail.setObjectName("sessionDetail")
+                    self.session_detail.setReadOnly(True)
+                    self.session_status = QLabel("No sessions loaded.", page)
+                    session_controls = QHBoxLayout()
+                    self.refresh_sessions_button = QPushButton("Refresh", page)
+                    self.open_session_button = QPushButton("Open selected session", page)
+                    session_controls.addWidget(self.refresh_sessions_button)
+                    session_controls.addWidget(self.open_session_button)
+                    page_layout.addWidget(self.session_status)
+                    page_layout.addWidget(self.session_list, 1)
+                    page_layout.addLayout(session_controls)
+                    page_layout.addWidget(self.session_detail, 2)
+                    self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
+                    self.open_session_button.clicked.connect(self.open_selected_session)
+                    self.session_list.itemDoubleClicked.connect(self.open_selected_session)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
@@ -533,6 +554,69 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(self._diagnostics_page_changed)
         self._diagnostics_page_changed(self.navigation.currentRow())
         self._load_preferences()
+        self.refresh_sessions()
+
+    def refresh_sessions(self) -> None:
+        """List saved JSON records without opening or rewriting them."""
+        self.session_list.clear()
+        root = sessions_dir()
+        try:
+            paths = sorted(root.glob("*.json"), key=lambda path: path.name.casefold())
+        except OSError as exc:
+            self.session_status.setText(f"Could not list saved sessions: {exc}")
+            return
+        if not paths:
+            self.session_status.setText("No saved sessions found.")
+            self.session_detail.clear()
+            return
+        for path in paths:
+            self.session_list.addItem(path.name)
+        self.session_status.setText(f"{len(paths)} saved session(s). Select one and open it.")
+
+    def open_selected_session(self, *_args) -> None:
+        item = self.session_list.currentItem()
+        if item is None:
+            self.session_status.setText("Select a session to open.")
+            return
+        path = sessions_dir() / item.text()
+        try:
+            # Resolve and contain the selected path so a crafted list item cannot
+            # make the read escape the sessions directory.
+            root = sessions_dir().resolve()
+            selected = path.resolve(strict=True)
+            if selected.parent != root or selected.suffix.lower() != ".json":
+                raise ValueError("selected record is outside the sessions folder")
+            session = Session.load(selected)
+        except (OSError, ValueError) as exc:
+            self.session_status.setText(f"Could not open {item.text()}: {exc}")
+            return
+        self.session_detail.setPlainText(self._format_session(session))
+        self.session_status.setText(f"Opened {item.text()}.")
+
+    @staticmethod
+    def _format_session(session: Session) -> str:
+        """Render saved record fields without changing the persisted format."""
+        lines = [
+            f"Block: {session.block}", f"Started: {session.started}",
+            f"Finished: {session.finished or 'not recorded'}",
+            f"Target: {session.target_name} ({session.scale:g} scale)",
+            f"Setup: {session.setup_key}",
+            f"Distance: {session.stand_distance_ft:g} ft / {session.sim_distance_yd:g} yd simulated",
+            f"Summary: {session.summary()}", f"Notes: {session.notes or 'none'}", "",
+        ]
+        for rep in session.reps:
+            timing = (f"{rep.first_shot_time:.2f}s" if rep.first_shot_time is not None
+                      else "no first-shot time")
+            status = "valid" if rep.valid else "discarded"
+            lines.append(f"Rep {rep.index}: {status}, {timing}, {len(rep.shots)} shot(s)")
+            if rep.note:
+                lines.append(f"  Note: {rep.note}")
+            for shot in rep.shots:
+                lines.append(
+                    f"  Shot {shot.index}: zone {shot.zone}, {shot.points} points, "
+                    f"x={shot.x:.2f} in, y={shot.y:.2f} in, t={shot.t:.2f}s, "
+                    f"paired={'yes' if shot.paired else 'no'}")
+        return "\n".join(lines)
 
     def _set_capture_state(self, state: str) -> None:
         self._capture_state = state

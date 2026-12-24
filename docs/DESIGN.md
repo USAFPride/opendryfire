@@ -975,6 +975,16 @@ and final read-failure counts remain available after the worker stops.
 
 ## 26. Guided setup, preview recovery and GUI preference backup
 
+The Sessions page lists JSON records from the existing `~/.dryfire/sessions`
+directory and opens a selected record through `Session.load`. It displays the
+saved session summary, rep validity and timing, shot positions, zones, points,
+pairing status and notes. Empty folders show an explicit empty state. Malformed
+records remain unchanged and produce a visible error with the filename. The
+browser reads the existing session schema, including legacy records that omit
+optional fields; it does not introduce a new persistence format or edit saved
+sessions. Tests redirect the session directory to temporary storage and use
+synthetic records.
+
 The first GUI launch shows a setup guide on Camera preview and step-by-step
 instructions under Device settings. Verified discovery records can be selected
 by index; unverified native names remain informational and require a numeric
