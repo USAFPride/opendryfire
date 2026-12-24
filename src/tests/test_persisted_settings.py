@@ -4,7 +4,7 @@ import pytest
 
 from opendryfire import cli
 from opendryfire.audio import OnsetConfig
-from opendryfire.session import Session
+from opendryfire.session import Rep, Session, ShotRecord, sessions_dir
 
 
 def test_missing_preferences_keep_default_behavior(monkeypatch, tmp_path):
@@ -61,6 +61,75 @@ def test_session_save_failure_preserves_existing_file(monkeypatch, tmp_path):
         session.save(path)
     assert path.read_text() == '{"original": true}'
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def _synthetic_session() -> Session:
+    """A non-training record for persistence and report tests."""
+    return Session(
+        block="Synthetic A", started="2026-03-04T05:06:07", setup_key="missing-test-setup",
+        target_name="Synthetic target", scale=0.2, stand_distance_ft=9,
+        sim_distance_yd=15, finished="2026-03-04T05:07:08",
+        notes="Unicode: café / 東京",
+        reps=[
+            Rep(index=1, par=2.0, first_shot_time=1.25, valid=True, note="synthetic rep",
+                shots=[ShotRecord(index=1, x=-0.25, y=0.5, zone="A", points=5,
+                                  t=1.25, split=None, drift_px=0.4, frames=3, paired=True)]),
+            Rep(index=2, valid=False, note="synthetic discarded rep"),
+        ],
+        par_history=[2.5, 2.0],
+    )
+
+
+def test_session_nested_round_trip_and_reload_after_application_restart(tmp_path):
+    root = tmp_path / "profile with spaces"
+    path = sessions_dir(root) / "synthetic-session.json"
+    original = _synthetic_session()
+    original.save(path)
+
+    # A fresh load models a new process opening the durable path.
+    restored = Session.load(path)
+    reloaded = Session.load(path)
+    assert restored.to_dict() == original.to_dict()
+    assert reloaded.to_dict() == restored.to_dict()
+    assert reloaded.reps[0].shots[0].x == -0.25
+    assert reloaded.reps[1].valid is False
+    assert reloaded.par_history == [2.5, 2.0]
+
+
+def test_session_round_trip_under_unicode_directory_and_filename(tmp_path):
+    path = tmp_path / "sesión 東京" / "résumé-保存.json"
+    original = _synthetic_session()
+    original.save(path)
+    assert Session.load(path).to_dict() == original.to_dict()
+
+
+@pytest.mark.parametrize("payload", [
+    "not json", "[]", '{"block":"B"}',
+    '{"block":"B","started":"x","setup_key":"x","target_name":"T",'
+    '"scale":1,"stand_distance_ft":9,"sim_distance_yd":15,"reps":[null]}',
+    '{"block":"B","started":"x","setup_key":"x","target_name":"T",'
+    '"scale":1,"stand_distance_ft":9,"sim_distance_yd":15,"reps":[{"index":1,"shots":[{"index":1}]}]}',
+    '{"block":"B","started":"x","setup_key":"x","target_name":"T",'
+    '"scale":1,"stand_distance_ft":9,"sim_distance_yd":15,"unexpected":true}',
+])
+def test_session_load_rejects_malformed_nested_records(tmp_path, payload):
+    path = tmp_path / "bad-session.json"
+    path.write_text(payload, encoding="utf-8")
+    with pytest.raises(ValueError):
+        Session.load(path)
+
+
+def test_report_generates_summary_from_saved_synthetic_sessions(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "ROOT", tmp_path / "user data")
+    path = sessions_dir(cli.ROOT) / "synthetic-session.json"
+    _synthetic_session().save(path)
+    args = type("Args", (), {"limit": 10})()
+
+    assert cli.cmd_report(args) == 0
+    report = capsys.readouterr().out
+    assert "Synthetic A" in report
+    assert "2" in report
+    assert "1/1" in report
 
 
 def test_atomic_settings_replace_preserves_posix_mode(tmp_path):
