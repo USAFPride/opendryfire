@@ -127,12 +127,15 @@ assignment. These are synthetic results, with no hardware session performed.
 The locked combination is sounddevice 0.5.6 with NumPy 2.5.2. The
 `sounddevice.playrec()` path assigns `data.shape = -1, channels` at
 `sounddevice.py:2795`, which triggers NumPy's deprecation warning for direct
-shape-attribute assignment. Current upstream source uses
-`data = data.reshape(-1, channels)` instead. The upstream releases page currently
-shows 0.5.6 as the latest tagged release and does not identify this correction
-in a released version. Retain the current dependencies and warning visibility
-until a tagged fix is available and compatibility-tested; do not suppress the
-warning. Sources: [0.5.6 source](https://github.com/spatialaudio/python-sounddevice/blob/0.5.6/src/sounddevice.py),
+shape-attribute assignment. The current unreleased upstream `_array()` instead
+computes the frame/channel shape from the buffer length and sample size, then
+constructs `np.ndarray(shape, dtype=dtype, buffer=buffer)`. It no longer assigns
+to `data.shape`; an earlier audit incorrectly described the change as a
+`reshape()` call. PyPI and upstream releases still show 0.5.6 as the latest
+official release, so no released upgrade resolves the warning yet. Retain the
+current dependencies and warning visibility until a tagged fix is available
+and compatibility-tested; do not suppress the warning. Sources:
+[0.5.6 source](https://github.com/spatialaudio/python-sounddevice/blob/0.5.6/src/sounddevice.py),
 [current upstream source](https://github.com/spatialaudio/python-sounddevice/blob/master/src/sounddevice.py),
 [release history](https://github.com/spatialaudio/python-sounddevice/releases).
 
@@ -1047,3 +1050,74 @@ repeated Start/Stop and close during a slow open, window layout at different
 sizes, and backup/restore through the file dialogs. Native open/read calls can
 still delay cancellation until the driver returns. Hardware behavior on
 additional cameras and Linux ARM64 remains unvalidated.
+
+## Batches 31–33: read-only Windows distribution, security and release review
+
+**Verified repository and acceptance evidence.** The project wheel is
+Apache-2.0 and includes `LICENSE`, `NOTICE`, Aysar Khalid's attribution and the
+bundled Lean Track plan. A base wheel install, imports, plan access and
+uninstall succeeded in an isolated Windows x64 Python 3.12 environment. The
+GUI extra is optional; Windows CI checks base Qt isolation and offscreen GUI
+tests. The C922 preview has Windows startup, restart and shutdown observations,
+but no combined offline package or complete dry-fire session has been accepted.
+The only tracked workflow runs tests and a weekly/manual Python dependency
+audit; it does not build or publish release artifacts. `uv.lock` records
+versions and hashes for selected wheels, while `pyproject.toml` permits ranged
+runtime dependencies and declares an unpinned `hatchling` build requirement.
+
+**Dependency license inventory from the lock, installed Windows metadata and
+upstream declarations (not wheel-content clearance):**
+
+| Distribution or component | Locked version and declared license | Distribution scope and review need |
+| --- | --- | --- |
+| OpenDryFire | 0.1.0, Apache-2.0 | Preserve project `LICENSE`, `NOTICE` and attribution. |
+| NumPy | 2.5.2, BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 in installed metadata | Runtime; inspect bundled numerical libraries and their notices. |
+| opencv-python | 5.0.0.93; installed metadata says Apache-2.0, while upstream identifies its packaging scripts as MIT and OpenCV itself as Apache-2.0 | Runtime non-headless wheel; inspect the actual platform binaries and `LICENSE-3RD-PARTY.txt`. |
+| SciPy | 1.18.0, BSD-3-Clause family in existing audit | Runtime; inspect bundled BLAS/LAPACK and other native component notices. |
+| sounddevice | 0.5.6, MIT | Runtime; Windows wheel includes PortAudio; verify the exact DLL and notices. |
+| cffi / pycparser | 2.1.1 MIT-0 / 3.0 BSD-3-Clause in installed metadata | Runtime transitives; retain each distribution's notices. |
+| PySide6-Essentials / shiboken6 | 6.12.1 each, LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only in installed metadata | Optional GUI; inventory Qt DLLs, plugins, third-party components, and the chosen license path. |
+| PyObjC AVFoundation and transitives | 12.2.2, macOS-only; upstream PyObjC declares MIT | Excluded from Windows runtime; review exact macOS wheels if distributed there. |
+| pytest and other dev tools | Development group only; `hatchling` is a separate build requirement | Exclude from a runtime notice set unless actually shipped; inventory them for build provenance. |
+
+**Native redistribution obligations still open.** [OpenCV's packaging
+documentation](https://github.com/opencv/opencv-python/blob/4.x/README.md#licensing)
+identifies FFmpeg under LGPL-2.1 in its wheels and Qt 5 under LGPL-3.0 in
+non-headless Linux wheels. The optional PySide6-Essentials wheel adds Qt 6 on
+Windows. [Qt's LGPL guidance](https://www.qt.io/development/open-source-lgpl-obligations)
+describes notices, license texts and users' ability to use modified libraries;
+the packaging method must be reviewed against those terms. The exact Windows
+OpenCV, Qt/shiboken, PortAudio, NumPy and SciPy wheel contents have not been
+extracted and reconciled to licenses. Windows and Linux wheel payloads can
+differ. Before redistributing a combined installer, inventory each selected
+wheel and native DLL/shared library, retain applicable copyright/license/
+notice files, resolve FFmpeg and Qt obligations, and review any bundled Python
+or system runtime. Hashes and package metadata alone do not clear a bundle.
+
+**Security and reproducibility limits.** The weekly `pip-audit` job exports
+locked runtime, all optional extras and development groups, then audits the
+Linux-selected Python distributions. It does not cover Windows-specific DLLs,
+OS libraries, drivers, or advisories outside its source; no fresh advisory
+scan was performed for this review. The earlier source review found no
+application network client, telemetry or automatic update path. CI actions
+are SHA-pinned and jobs use `contents: read`. Frozen sync reproduces locked
+package selection, not a bit-for-bit Windows installer: the Python patch
+version, runner image, build
+backend, packaging tool and native payload have not been fixed and compared
+for release builds. A clean, network-disconnected install and runtime check
+has not been completed. Release inputs must exclude user-owned `~/.dryfire`
+settings, logs, captures and optional vault files.
+
+**Release blockers and recommended gates.** First clear the exact binary and
+notice inventory, then build a Windows x64 portable directory or installer in
+a clean environment with frozen, retained artifacts. Check hashes and a
+platform-specific component inventory or SBOM; verify GUI Qt plugins, native
+imports, CLI, bundled plans, webcam and microphone access, asynchronous
+shutdown, uninstall and offline operation on a clean Windows host. Record
+build inputs and compare repeated outputs before claiming reproducibility.
+Only after these gates should a protected tag workflow build and attest
+artifacts; publishing, if chosen, should use short-lived credentials such as
+[PyPI trusted publishing](https://docs.pypi.org/trusted-publishers/) rather
+than a long-lived token. [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+can document provenance. No packaging, release automation, dependency change
+or publication was performed in this review.
