@@ -1064,6 +1064,25 @@ new lifecycle. Cancelled results are explicitly labelled and cannot be
 confused with completed results. The existing training `Session.summary` is
 not used because its clean-rep wording does not describe generic events.
 
+Device settings also exposes a geometric shape preview backed directly by
+`targets.TARGETS`, `TargetSpec` and `Zone`. The selector is separate from
+calibration profile selection and only changes the drawing. The preview draws
+the target's rectangular dimension bounds and the regions defined by each
+zone: rectangles, circles and polygon zones. Loading a saved `TargetFrame`
+restores its `image_points` as numbered preview references; points are scaled
+for display if the delivered preview dimensions differ from the recorded
+`image_size`. Profiles without stored reference points load without markers.
+The persisted calibration format and scoring path are unchanged.
+
+The current built-in definitions include rectangular USPSA/IPSC regions and
+concentric circular B-8 regions. `Zone` can describe polygons, and the preview
+can render them, but there is no GUI for authoring or saving custom polygons.
+`TargetSpec` supplies rectangular width/height bounds rather than a general
+outer polygon, so the preview does not claim to show an accurate silhouette.
+Only one library `TargetSpec` is shown at a time; composing several independent
+shapes into one scene is not supported. The shape preview does not alter
+calibration profiles, detector behavior or scoring.
+
 Combined synthetic GUI acceptance exercises calibration-profile load and
 cancel, one camera initialization and matching release, asynchronous synthetic
 event delivery, start/pause/resume/finish, event count, clipboard summary,

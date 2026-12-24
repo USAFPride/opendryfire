@@ -1315,3 +1315,29 @@ artifacts; publishing, if chosen, should use short-lived credentials such as
 than a long-lived token. [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 can document provenance. No packaging, release automation, dependency change
 or publication was performed in this review.
+
+#### GUI geometric shape preview and saved calibration references
+
+The Device settings page uses the existing `TargetSpec` and `Zone` records in
+`targets.py`; it does not define a second geometry model. A separate selector
+chooses a `TARGETS` entry and a Qt preview draws its dimension bounds and
+regions. Rectangle, circle and polygon zone rendering is supported, including
+the registered rectangular USPSA/IPSC regions and concentric B-8 circles.
+Shape selection does not change or rename the selected calibration profile.
+
+Loading a calibration profile restores its saved `TargetFrame.image_points`
+as numbered markers. The marker coordinates remain in recorded source pixels
+and are scaled for display when current preview dimensions differ. Existing
+records without `image_points` remain loadable and have no reference markers.
+The JSON format, homography service and scoring code are unchanged.
+
+Limitations are explicit: the GUI has no custom polygon authoring or custom
+shape persistence; polygon drawing is available for a `Zone` already supplied
+by the library. `TargetSpec` describes rectangular dimensions, not a general
+outer outline, so the preview does not claim to reconstruct an accurate
+silhouette. One `TargetSpec` can be displayed at a time; independently defined
+shapes cannot yet be composed into a single view. Synthetic GUI tests cover
+selector rendering (including a polygon fixture), profile separation, marker
+restoration and profile switching. The complete offscreen GUI test module
+passed **71 tests**. Hardware rendering has not been separately validated. No
+detection, scoring, data-format or dependency changes were made.

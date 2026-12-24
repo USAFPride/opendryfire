@@ -492,6 +492,92 @@ def test_multiple_calibration_profiles_save_load_replace_cancel_and_restart(
     final_restart.close()
 
 
+def test_shape_selector_renders_library_regions_without_changing_profile(app):
+    from opendryfire import gui
+    from opendryfire.targets import TARGETS, TargetSpec, Zone
+
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    profile = window.calibration_profile.currentText()
+    b8_index = window.shape_selector.findData("b8")
+    assert b8_index >= 0
+    window.shape_selector.setCurrentIndex(b8_index)
+    app.processEvents()
+    assert window.shape_preview.target_spec is TARGETS["b8"]
+    assert window.calibration_profile.currentText() == profile
+    b8_image = window.shape_preview.grab().toImage()
+    assert not b8_image.isNull()
+    assert len({b8_image.pixelColor(x, y).rgba()
+                for y in range(0, b8_image.height(), 2)
+                for x in range(0, b8_image.width(), 2)}) > 2
+
+    polygon_spec = TargetSpec(
+        "synthetic-polygon", "Synthetic polygon", 10, 10,
+        (Zone("outer", 1, "poly", poly=((-4, -4), (4, -4), (0, 4))),),
+        "outer",
+    )
+    window.shape_preview.set_target_spec(polygon_spec)
+    app.processEvents()
+    polygon_image = window.shape_preview.grab().toImage()
+    assert not polygon_image.isNull()
+    assert len({polygon_image.pixelColor(x, y).rgba()
+                for y in range(0, polygon_image.height(), 2)
+                for x in range(0, polygon_image.width(), 2)}) > 2
+    window.close()
+
+
+def test_loading_and_switching_calibration_profiles_restores_reference_markers(
+        app, monkeypatch, tmp_path):
+    import numpy as np
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_dir = tmp_path / "calibration"
+    monkeypatch.setattr(
+        gui, "calibration_path",
+        lambda root=None, name="default": profile_dir / f"{name}.json")
+    alpha_points = ((80., 60.), (560., 60.), (560., 420.), (80., 420.))
+    beta_points = ((100., 90.), (700., 90.), (700., 510.), (100., 510.))
+    target_points = ((0., 0.), (1., 0.), (1., 1.), (0., 1.))
+    TargetFrame(np.eye(3), "alpha refs", (640, 480), image_points=alpha_points,
+                target_points=target_points).save(
+        profile_dir / "alpha.json")
+    TargetFrame(np.eye(3), "beta refs", (800, 600), image_points=beta_points,
+                target_points=target_points).save(
+        profile_dir / "beta.json")
+
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    window.preview.set_frame(np.zeros((480, 640, 3), np.uint8))
+    window.calibration_profile.setCurrentText("alpha")
+    window.load_calibration_button.click()
+    assert window._calibration_points == list(alpha_points)
+    assert window._calibration_source_size == (640, 480)
+    assert window.preview._markers == alpha_points
+
+    window.calibration_profile.setCurrentText("beta")
+    window.load_calibration_button.click()
+    assert window._calibration_points == list(beta_points)
+    assert window._calibration_source_size == (800, 600)
+    assert window.preview._marker_source_size == (800, 600)
+    # The saved points retain their source coordinates while display scales to
+    # the currently delivered 640x480 frame.
+    window.navigation.setCurrentRow(0)
+    app.processEvents()
+    image = window.preview.pixmap().toImage()
+    assert not image.isNull()
+    assert window.preview._markers == beta_points
+    assert any(
+        (lambda color: color.red() > 220 and color.green() > 170
+         and color.blue() < 60)(image.pixelColor(x, y))
+        for y in range(image.height()) for x in range(image.width())
+    )
+    assert window.shape_selector.currentData() == "uspsa"
+    window.close()
+
+
 def test_interactive_playfield_calibration_confirms_maps_and_persists(app, monkeypatch, tmp_path):
     import numpy as np
     from opendryfire import gui

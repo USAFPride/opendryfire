@@ -17,13 +17,14 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot, Signal, qVersion
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRect, QRectF, QThread, QTimer, Qt, Slot, Signal, qVersion
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -47,6 +48,7 @@ from .geometry import TargetFrame, build_homography
 from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
+from .targets import TARGETS, TargetSpec
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -241,24 +243,30 @@ class CalibrationPreview(QLabel):
         self.source_size: tuple[int, int] | None = None
         self._source_frame: np.ndarray | None = None
         self._markers: tuple[tuple[float, float], ...] = ()
+        self._marker_source_size: tuple[int, int] | None = None
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def set_frame(self, frame: np.ndarray,
-                  markers: tuple[tuple[float, float], ...] | list[tuple[float, float]] = ()) -> None:
+                  markers: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
+                  marker_source_size: tuple[int, int] | None = None) -> None:
         """Keep the unscaled frame and redraw overlays at the current widget size."""
         self._source_frame = frame.copy()
         height, width = self._source_frame.shape[:2]
         self.source_size = (width, height)
         self._markers = tuple(markers)
+        self._marker_source_size = marker_source_size or (width, height)
         self._redraw()
 
     def set_markers(self, markers: tuple[tuple[float, float], ...] |
-                    list[tuple[float, float]]) -> None:
+                    list[tuple[float, float]],
+                    source_size: tuple[int, int] | None = None) -> None:
         self._markers = tuple(markers)
+        self._marker_source_size = source_size or self.source_size
         self._redraw()
 
     def clear_feedback(self) -> None:
         self._markers = ()
+        self._marker_source_size = None
         self._redraw()
 
     def _redraw(self) -> None:
@@ -277,9 +285,14 @@ class CalibrationPreview(QLabel):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(QColor(255, 220, 0), 3))
             radius = max(7, round(min(pixmap.width(), pixmap.height()) * 0.018))
+            marker_width, marker_height = self._marker_source_size or (width, height)
+            if marker_width <= 0 or marker_height <= 0:
+                painter.end()
+                self.setPixmap(pixmap)
+                return
             for number, (source_x, source_y) in enumerate(self._markers, 1):
-                cx = round(source_x * pixmap.width() / width)
-                cy = round(source_y * pixmap.height() / height)
+                cx = round(source_x * pixmap.width() / marker_width)
+                cy = round(source_y * pixmap.height() / marker_height)
                 painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
                 painter.drawText(cx + radius, cy - radius, str(number))
             painter.end()
@@ -301,6 +314,69 @@ class CalibrationPreview(QLabel):
                 sw, sh = self.source_size
                 self.point_selected.emit(px * sw / pixmap.width(), py * sh / pixmap.height())
         super().mousePressEvent(event)
+
+
+class GeometryShapePreview(QWidget):
+    """Draw an existing TargetSpec and its geometric regions without scoring."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.target_spec: TargetSpec | None = None
+        self.setMinimumHeight(180)
+
+    def set_target_spec(self, spec: TargetSpec | None) -> None:
+        self.target_spec = spec
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), self.palette().color(self.backgroundRole()))
+        spec = self.target_spec
+        if spec is None or spec.width <= 0 or spec.height <= 0:
+            painter.end()
+            return
+
+        margin = 18.0
+        scale = min((self.width() - margin * 2) / spec.width,
+                    (self.height() - margin * 2) / spec.height)
+        if scale <= 0:
+            painter.end()
+            return
+        center_x, center_y = self.width() / 2.0, self.height() / 2.0
+
+        def to_point(x: float, y: float) -> QPointF:
+            return QPointF(center_x + x * scale, center_y - y * scale)
+
+        bounds = QPolygonF((
+            to_point(-spec.width / 2, spec.height / 2),
+            to_point(spec.width / 2, spec.height / 2),
+            to_point(spec.width / 2, -spec.height / 2),
+            to_point(-spec.width / 2, -spec.height / 2),
+        ))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(130, 145, 160), 1.5))
+        painter.drawPolygon(bounds)
+        for zone in reversed(spec.zones):
+            color = QColor(30, 155, 210) if zone.name == spec.primary_zone else QColor(105, 115, 125)
+            painter.setPen(QPen(color, 1.5))
+            if zone.kind == "rect":
+                polygon = QPolygonF((
+                    to_point(zone.cx - zone.w / 2, zone.cy + zone.h / 2),
+                    to_point(zone.cx + zone.w / 2, zone.cy + zone.h / 2),
+                    to_point(zone.cx + zone.w / 2, zone.cy - zone.h / 2),
+                    to_point(zone.cx - zone.w / 2, zone.cy - zone.h / 2),
+                ))
+                painter.drawPolygon(polygon)
+            elif zone.kind == "circle":
+                point = to_point(zone.cx, zone.cy)
+                radius = zone.r * scale
+                painter.drawEllipse(QRectF(point.x() - radius, point.y() - radius,
+                                           radius * 2, radius * 2))
+            elif zone.kind == "poly":
+                painter.drawPolygon(QPolygonF([to_point(x, y) for x, y in zone.poly]))
+        painter.end()
 _RECENT_LOG_TEMPLATES = {
     "preview t=%.3fs index=%s event=%s",
     "Preview worker opening camera index %s",
@@ -716,6 +792,18 @@ class MainWindow(QMainWindow):
                     self.calibration_profile.setObjectName("calibrationProfile")
                     self.calibration_profile.addItem("default")
                     self.calibration_profile.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                    self.shape_group = QGroupBox("Geometric shape preview", page)
+                    shape_layout = QVBoxLayout(self.shape_group)
+                    self.shape_selector = QComboBox(self.shape_group)
+                    self.shape_selector.setObjectName("geometricShapeSelector")
+                    for key, spec in TARGETS.items():
+                        self.shape_selector.addItem(spec.name, key)
+                    self.shape_preview = GeometryShapePreview(self.shape_group)
+                    self.shape_selector.currentIndexChanged.connect(self._shape_selection_changed)
+                    shape_layout.addWidget(self.shape_selector)
+                    shape_layout.addWidget(self.shape_preview)
+                    self.shape_selector.setCurrentIndex(0)
+                    self._shape_selection_changed(0)
                     self.load_calibration_button = QPushButton("Load calibration", page)
                     self.save_calibration_button = QPushButton("Save loaded calibration", page)
                     self.save_calibration_button.setEnabled(False)
@@ -734,6 +822,7 @@ class MainWindow(QMainWindow):
                     self.cancel_calibration_button.clicked.connect(self.cancel_calibration)
                     page_layout.addWidget(self.setup_steps)
                     page_layout.addWidget(self.open_preview_button)
+                    page_layout.addWidget(self.shape_group)
                     page_layout.addWidget(self.calibration_profile)
                     page_layout.addWidget(self.load_calibration_button)
                     page_layout.addWidget(self.save_calibration_button)
@@ -911,6 +1000,11 @@ class MainWindow(QMainWindow):
         self.calibration_profile.addItems(ordered)
         self.calibration_profile.setCurrentText(current if current else "default")
 
+    def _shape_selection_changed(self, _index: int) -> None:
+        key = self.shape_selector.currentData()
+        spec = TARGETS.get(key) if key is not None else None
+        self.shape_preview.set_target_spec(spec)
+
     def refresh_sessions(self) -> None:
         """List saved JSON records without opening or rewriting them."""
         self.session_list.clear()
@@ -933,6 +1027,14 @@ class MainWindow(QMainWindow):
         self._loaded_calibration = None
         self._loaded_calibration_profile = None
         self.save_calibration_button.setEnabled(False)
+        self._calibration_draft = None
+        self._calibration_points.clear()
+        self._calibration_source_size = None
+        self.preview.clear_feedback()
+        self.confirm_calibration_button.setEnabled(False)
+        self.cancel_calibration_button.setEnabled(False)
+        self.preview.setToolTip("")
+        self.statusBar().clearMessage()
         if (not profile or len(profile) > 80 or
                 any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in profile)):
             self.calibration_status.setText("Invalid profile name; use letters, numbers, '_' or '-'.")
@@ -947,6 +1049,14 @@ class MainWindow(QMainWindow):
         self.calibration_status.setText(f"Loaded calibration profile '{profile}'.")
         self._loaded_calibration = frame
         self._loaded_calibration_profile = profile
+        self._calibration_draft = None
+        self._calibration_points = list(frame.image_points)
+        self._calibration_source_size = frame.image_size
+        self.preview.set_markers(self._calibration_points, frame.image_size)
+        self.confirm_calibration_button.setEnabled(False)
+        self.cancel_calibration_button.setEnabled(False)
+        self.preview.setToolTip("")
+        self.statusBar().clearMessage()
         self.save_calibration_button.setEnabled(True)
         self.calibration_detail.setPlainText(
             f"Reference: {frame.reference}\nTarget key: {frame.target_key or 'unspecified'}\n"
@@ -1004,7 +1114,7 @@ class MainWindow(QMainWindow):
         if not self.cancel_calibration_button.isEnabled():
             return
         self._calibration_points.append((float(x), float(y)))
-        self.preview.set_markers(self._calibration_points)
+        self.preview.set_markers(self._calibration_points, self._calibration_source_size)
         if len(self._calibration_points) < 4:
             message = f"Selected corner {len(self._calibration_points)}/4 at ({x:.1f}, {y:.1f}); select the next corner."
             self.calibration_status.setText(message)
@@ -1675,7 +1785,10 @@ class MainWindow(QMainWindow):
                 _LOG.debug("Could not analyze preview brightness for delivered frame")
         _LOG.debug("Rendering latest preview frame")
         height, width = frame.shape[:2]
-        self.preview.set_frame(frame, self._calibration_points)
+        self.preview.set_frame(
+            frame, self._calibration_points,
+            self._calibration_source_size if self._calibration_points else None,
+        )
         pixmap = self.preview.pixmap()
         if self._live_events_active:
             if pixmap is not None:
