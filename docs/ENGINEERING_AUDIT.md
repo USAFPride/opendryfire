@@ -1031,6 +1031,15 @@ reset, restart and clipboard presentation. Targeted GUI tests passed **63
 passed**. The existing firearm-oriented `Session.summary` remains unchanged and
 is not applied to generic event counts.
 
+Consolidated event-loop acceptance now combines calibration-profile loading and
+cancellation, one mocked camera open/release, asynchronous synthetic producer
+delivery, session start/pause/resume/finish, event count, copied result,
+restart, cancel and shutdown. The GUI regression file passed **64 passed**.
+Existing tests separately cover camera-open errors, source errors and recovery.
+These are synthetic checks; manual acceptance still needs to verify preview
+initialization/release and mapped optical events on supported hardware, plus
+shutdown while a real driver read is pending. No hardware claim is made.
+
 The later optical-input integration reuses `LaserDetector` for frames already
 delivered by the single preview camera worker. Completed flashes enter generic
 Live Events history; a loaded validated `TargetFrame` maps their pixels to

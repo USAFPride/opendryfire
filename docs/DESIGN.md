@@ -1064,6 +1064,14 @@ new lifecycle. Cancelled results are explicitly labelled and cannot be
 confused with completed results. The existing training `Session.summary` is
 not used because its clean-rep wording does not describe generic events.
 
+Combined synthetic GUI acceptance exercises calibration-profile load and
+cancel, one camera initialization and matching release, asynchronous synthetic
+event delivery, start/pause/resume/finish, event count, clipboard summary,
+restart, cancellation and shutdown in one event-loop workflow. Error recovery
+is additionally covered by existing worker failure and restart tests. The test
+uses temporary configuration storage and a mocked camera; it is not hardware
+acceptance.
+
 Camera status appears beside the preview and in the main window status bar.
 Start remains locked while an erroring worker still owns the camera; the
 completion signal restores controls after release. Empty reads use a short

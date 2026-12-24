@@ -614,6 +614,75 @@ def test_gui_result_presentation_copy_reset_and_restart(app):
     window.close()
 
 
+def test_integrated_live_workflow_camera_events_configuration_and_results(app, monkeypatch, tmp_path):
+    import threading
+    import time
+    import numpy as np
+    from types import SimpleNamespace
+    from opendryfire import camera as camera_module, gui
+    from opendryfire.geometry import TargetFrame
+
+    config = tmp_path / "calibration" / "default.json"
+    config.parent.mkdir()
+    TargetFrame(np.eye(3), "fixture", (64, 48)).save(config)
+    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": config)
+    camera_state = {"opens": 0, "releases": 0}
+
+    class FakeCamera:
+        stage_timings = []
+        info = SimpleNamespace(backend="MSMF", width=64, height=48)
+        def __init__(self, index): camera_state["opens"] += 1
+        def read(self):
+            time.sleep(0.005)
+            return np.zeros((48, 64, 3), np.uint8), time.monotonic()
+        def release(self): camera_state["releases"] += 1
+
+    monkeypatch.setattr(camera_module, "Camera", FakeCamera)
+    ready = threading.Event()
+    class Producer:
+        def __init__(self): self.n = 0
+        def initialize(self): ready.set()
+        def read_events(self, timeout):
+            time.sleep(0.005); self.n += 1
+            return [InputEvent("synthetic", float(self.n))]
+        def close(self): pass
+
+    window = MainWindow()
+    window._input_event_source = Producer()
+    window.load_calibration()
+    assert "Loaded calibration" in window.calibration_status.text()
+    previous = config.read_bytes()
+    window.cancel_calibration()
+    assert config.read_bytes() == previous
+    clock = SessionClock(lambda: 10.0 + window._live_event_count * 0.0)
+    window._session_clock = clock
+    window.start_general_session()
+    window.start_live_events()
+    assert ready.wait(1)
+    assert _wait_for(lambda: window._live_event_count >= 3)
+    assert camera_state["opens"] == 1
+    window.pause_general_session(); window.resume_general_session()
+    window.finish_general_session()
+    summary = window.session_result.text()
+    completed_count = window._session_clock.event_count
+    assert completed_count >= 3
+    assert f"finished | elapsed 0.00 s | events {completed_count}" in summary
+    window.copy_session_summary()
+    assert QApplication.clipboard().text() == summary
+    window.stop_live_events()
+    assert _wait_for(lambda: window._worker is None and window._input_event_worker is None)
+    assert camera_state == {"opens": 1, "releases": 1}
+
+    window.start_general_session(); window.start_live_events()
+    assert _wait_for(lambda: window._live_event_count > 3)
+    window.cancel_general_session()
+    assert "cancelled" in window.session_result.text()
+    window.stop_live_events()
+    assert _wait_for(lambda: window._worker is None and window._input_event_worker is None)
+    window.close()
+    assert camera_state == {"opens": 2, "releases": 2}
+
+
 def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):
     from opendryfire import gui
 
