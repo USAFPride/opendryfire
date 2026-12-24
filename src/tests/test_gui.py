@@ -393,6 +393,8 @@ def test_configuration_profile_load_validate_atomic_save_and_failure_recovery(
     )
     path.parent.mkdir(parents=True)
     frame.save(path)
+    monkeypatch.setattr(gui.QMessageBox, "question",
+                        lambda *args: gui.QMessageBox.StandardButton.Yes)
     window = MainWindow()
     window.load_calibration()
     assert "Loaded calibration" in window.calibration_status.text()
@@ -411,6 +413,83 @@ def test_configuration_profile_load_validate_atomic_save_and_failure_recovery(
     window.load_calibration()
     assert "Invalid profile name" in window.calibration_status.text()
     window.close()
+
+
+def test_multiple_calibration_profiles_save_load_replace_cancel_and_restart(
+        app, monkeypatch, tmp_path):
+    import numpy as np
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_dir = tmp_path / "calibration"
+    monkeypatch.setattr(
+        gui, "calibration_path",
+        lambda root=None, name="default": profile_dir / f"{name}.json")
+    responses = []
+    monkeypatch.setattr(
+        gui.QMessageBox, "question",
+        lambda *args: responses.pop(0) if responses else gui.QMessageBox.StandardButton.No)
+
+    alpha = TargetFrame(np.eye(3), "synthetic alpha", (640, 480), target_key="alpha")
+    beta_matrix = np.asarray(((1., 0., 12.), (0., 1., -4.), (0., 0., 1.)))
+    beta = TargetFrame(beta_matrix, "synthetic beta", (800, 600), target_key="beta")
+    changed_alpha = TargetFrame(
+        np.asarray(((1., 0., 3.), (0., 1., 8.), (0., 0., 1.))),
+        "updated alpha", (640, 480), target_key="alpha-updated")
+
+    first = MainWindow()
+    for name, frame in (("alpha", alpha), ("beta", beta)):
+        first.calibration_profile.setEditText(name)
+        first._calibration_draft = frame
+        first.confirm_calibration()
+        assert first.save_calibration()
+    alpha_path, beta_path = profile_dir / "alpha.json", profile_dir / "beta.json"
+    alpha_original, beta_original = alpha_path.read_bytes(), beta_path.read_bytes()
+    assert [first.calibration_profile.itemText(i)
+            for i in range(first.calibration_profile.count())] == ["default", "alpha", "beta"]
+    first.close()
+
+    restarted = MainWindow()
+    assert {restarted.calibration_profile.itemText(i)
+            for i in range(restarted.calibration_profile.count())} == {"default", "alpha", "beta"}
+    restarted.calibration_profile.setCurrentText("beta")
+    restarted.load_calibration_button.click()
+    assert restarted._loaded_calibration.to_dict() == beta.to_dict()
+    restarted.calibration_profile.setCurrentText("alpha")
+    restarted.load_calibration_button.click()
+    assert restarted._loaded_calibration.to_dict() == alpha.to_dict()
+
+    restarted._calibration_draft = changed_alpha
+    restarted.confirm_calibration()
+    responses.append(gui.QMessageBox.StandardButton.No)
+    assert not restarted.save_calibration()
+    assert alpha_path.read_bytes() == alpha_original
+    assert beta_path.read_bytes() == beta_original
+
+    responses.append(gui.QMessageBox.StandardButton.Yes)
+    assert restarted.save_calibration()
+    assert TargetFrame.load(alpha_path).to_dict() == changed_alpha.to_dict()
+    assert beta_path.read_bytes() == beta_original
+
+    alpha_changed_bytes = alpha_path.read_bytes()
+    restarted.calibration_profile.setCurrentText("beta")
+    restarted._calibration_draft = TargetFrame(
+        np.eye(3), "cancelled beta draft", (800, 600), target_key="cancelled")
+    restarted._calibration_points = [(10., 10.)]
+    restarted.cancel_calibration_button.setEnabled(True)
+    restarted.cancel_calibration_button.click()
+    assert alpha_path.read_bytes() == alpha_changed_bytes
+    assert beta_path.read_bytes() == beta_original
+    restarted.close()
+
+    final_restart = MainWindow()
+    final_restart.calibration_profile.setCurrentText("alpha")
+    final_restart.load_calibration()
+    assert final_restart._loaded_calibration.to_dict() == changed_alpha.to_dict()
+    final_restart.calibration_profile.setCurrentText("beta")
+    final_restart.load_calibration()
+    assert final_restart._loaded_calibration.to_dict() == beta.to_dict()
+    final_restart.close()
 
 
 def test_interactive_playfield_calibration_confirms_maps_and_persists(app, monkeypatch, tmp_path):

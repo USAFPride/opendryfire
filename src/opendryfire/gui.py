@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QPlainTextEdit,
@@ -714,6 +715,7 @@ class MainWindow(QMainWindow):
                     self.calibration_profile.setEditable(True)
                     self.calibration_profile.setObjectName("calibrationProfile")
                     self.calibration_profile.addItem("default")
+                    self.calibration_profile.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
                     self.load_calibration_button = QPushButton("Load calibration", page)
                     self.save_calibration_button = QPushButton("Save loaded calibration", page)
                     self.save_calibration_button.setEnabled(False)
@@ -888,6 +890,26 @@ class MainWindow(QMainWindow):
         self._diagnostics_page_changed(self.navigation.currentRow())
         self._load_preferences()
         self.refresh_sessions()
+        self.refresh_calibration_profiles()
+
+    def refresh_calibration_profiles(self, selected: str | None = None) -> None:
+        """Refresh profile names from the existing calibration storage directory."""
+        current = selected if selected is not None else self.calibration_profile.currentText().strip()
+        try:
+            directory = calibration_path(name="default").parent
+            names = {
+                path.stem for path in directory.glob("*.json")
+                if path.is_file() and path.stem and len(path.stem) <= 80
+                and all(char in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+                        for char in path.stem)
+            }
+        except OSError:
+            names = set()
+        names.add("default")
+        ordered = ["default", *sorted(names - {"default"}, key=str.casefold)]
+        self.calibration_profile.clear()
+        self.calibration_profile.addItems(ordered)
+        self.calibration_profile.setCurrentText(current if current else "default")
 
     def refresh_sessions(self) -> None:
         """List saved JSON records without opening or rewriting them."""
@@ -908,6 +930,9 @@ class MainWindow(QMainWindow):
 
     def load_calibration(self) -> None:
         profile = self.calibration_profile.currentText().strip()
+        self._loaded_calibration = None
+        self._loaded_calibration_profile = None
+        self.save_calibration_button.setEnabled(False)
         if (not profile or len(profile) > 80 or
                 any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in profile)):
             self.calibration_status.setText("Invalid profile name; use letters, numbers, '_' or '-'.")
@@ -936,13 +961,27 @@ class MainWindow(QMainWindow):
         if frame is None or profile is None or self.calibration_profile.currentText().strip() != profile:
             self.calibration_status.setText("Load the selected calibration profile before saving.")
             return False
+        path = calibration_path(name=profile)
+        if path.exists():
+            answer = QMessageBox.question(
+                self, "Replace calibration profile?",
+                f"Profile '{profile}' already exists. Replace this profile?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.calibration_status.setText(
+                    f"Save cancelled; calibration profile '{profile}' was not changed.")
+                return False
         try:
             validated = TargetFrame.from_dict(frame.to_dict())
-            atomic_write_json(calibration_path(name=profile), validated.to_dict())
+            atomic_write_json(path, validated.to_dict())
         except (OSError, TypeError, ValueError) as exc:
             self.calibration_status.setText(f"Could not save calibration '{profile}': {exc}")
             return False
         self._loaded_calibration = validated
+        self._loaded_calibration_profile = profile
+        self.refresh_calibration_profiles(profile)
         self.calibration_status.setText(f"Saved calibration profile '{profile}'.")
         return True
 
