@@ -44,8 +44,10 @@ from .detect import (
 from .devices import (
     CameraMismatch,
     CameraNotFound,
+    WindowsDiscoveryError,
     list_devices,
     preflight,
+    redact_stable_id,
     resolve,
 )
 from .drills import ParLadder, coaching_note, evaluate_rep
@@ -258,10 +260,32 @@ def _geometry_ok(size: tuple[int, int], tf: TargetFrame, *, fatal: bool) -> bool
 
 def cmd_probe(args) -> int:  # noqa: ANN001
     print("Cameras")
+    if sys.platform == "win32":
+        print("  Windows native SetupAPI discovery (not OpenCV indices):")
+        try:
+            native = list_devices()
+        except WindowsDiscoveryError as exc:
+            print(f"    unavailable: SetupAPI error {exc.code} ({exc.operation})")
+            native = None
+        if native:
+            for dev in native:
+                print(f"    {dev.name} | backend={dev.backend_hint} | "
+                      f"identity={dev.identity_status.value} | "
+                      f"device_id={redact_stable_id(dev.stable_id)}")
+        elif native == []:
+            print("    no native camera interfaces found or SetupAPI unavailable")
+        print("  OpenCV is probed separately; device order is not assumed to match.")
     cams = enumerate_cameras(4)
     if not cams:
-        print("  none opened. On macOS grant camera access to your terminal:")
-        print("  System Settings > Privacy & Security > Camera")
+        print("  none opened by OpenCV")
+        if sys.platform == "darwin":
+            print("  Check terminal access: System Settings > Privacy & Security > Camera")
+        elif sys.platform == "win32":
+            print("  Check Windows Settings > Privacy & security > Camera and allow desktop apps.")
+        elif sys.platform.startswith("linux"):
+            print("  Check that /dev/video* is present and accessible to your user.")
+        else:
+            print("  Check camera connection, permissions, and OpenCV backend support.")
         return 1
     current = _prefs().get("camera")
     for c in cams:

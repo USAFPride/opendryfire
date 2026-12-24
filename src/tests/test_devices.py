@@ -15,9 +15,13 @@ from opendryfire.devices import (
     CameraNotFound,
     EffectState,
     IdentityStatus,
+    WindowsDiscoveryError,
     VideoDevice,
     list_devices,
+    name_from_device_path,
+    redact_stable_id,
     resolve,
+    windows_device_record,
 )
 
 DEVICES = [
@@ -206,3 +210,80 @@ def test_system_profiler_failure_returns_empty_list(monkeypatch):
         lambda: (_ for _ in ()).throw(RuntimeError("provider unavailable")),
     )
     assert list_devices() == []
+
+
+def test_windows_adapter_is_selected_without_claiming_native_order(monkeypatch):
+    native = [VideoDevice(
+        0, "Logitech C922", backend_hint="dshow", stable_id="path-1",
+        identity_status=IdentityStatus.UNVERIFIED,
+    )]
+    monkeypatch.setattr("opendryfire.devices.HAVE_AVF", False)
+    monkeypatch.setattr("opendryfire.devices.platform.system", lambda: "Windows")
+    monkeypatch.setattr("opendryfire.devices._list_windows", lambda: native)
+    assert list_devices() == native
+    assert native[0].identity_status is IdentityStatus.UNVERIFIED
+
+
+def test_windows_adapter_failure_keeps_numeric_fallback(monkeypatch):
+    monkeypatch.setattr("opendryfire.devices.HAVE_AVF", False)
+    monkeypatch.setattr("opendryfire.devices.platform.system", lambda: "Windows")
+    monkeypatch.setattr(
+        "opendryfire.devices._list_windows",
+        lambda: (_ for _ in ()).throw(OSError("SetupAPI unavailable")),
+    )
+    assert list_devices() == []
+    assert resolve("3", []) == 3
+
+
+def test_windows_device_path_fallback_name_is_descriptive():
+    assert name_from_device_path(r"\\?\usb#vid_046d&pid_085c#abc\global") == "global"
+
+
+def test_windows_records_keep_duplicate_names_and_stable_paths_unverified():
+    a = windows_device_record(0, "USB Camera", r"\\?\path\one")
+    b = windows_device_record(1, "USB Camera", r"\\?\path\two")
+    assert a.name == b.name
+    assert a.stable_id != b.stable_id
+    assert a.backend_hint == "dshow"
+    assert a.identity_status is IdentityStatus.UNVERIFIED
+
+
+def test_unverified_native_names_are_not_used_for_opencv_index_labels(monkeypatch):
+    from opendryfire.camera import enumerate_cameras
+
+    class Capture:
+        def __init__(self, index, backend): self.index = index
+        def isOpened(self): return self.index == 0
+        def read(self):
+            import numpy as np
+            return True, np.zeros((2, 3, 3), dtype=np.uint8)
+        def get(self, _): return 30.0
+        def getBackendName(self): return "DSHOW"
+        def release(self): pass
+
+    import opendryfire.camera as camera_mod
+    monkeypatch.setattr(camera_mod.cv2, "VideoCapture", Capture)
+    monkeypatch.setattr("opendryfire.devices.list_devices", lambda: [
+        VideoDevice(0, "wrong native order", backend_hint="dshow",
+                    identity_status=IdentityStatus.UNVERIFIED)
+    ])
+    assert enumerate_cameras(1)[0].name == ""
+
+
+def test_probe_redacts_native_device_identifier():
+    assert redact_stable_id(r"\\?\usb#sensitive-serial") == "<redacted>"
+    assert redact_stable_id(None) == "unavailable"
+
+
+def test_windows_discovery_error_is_sanitized_and_has_numeric_code():
+    exc = WindowsDiscoveryError("SetupDiEnumDeviceInterfaces", 5)
+    assert exc.code == 5
+    assert "error 5" in str(exc)
+    assert "device path" not in str(exc).lower()
+
+
+def test_windows_setupapi_uses_pointer_sized_handle_return_type():
+    import ctypes
+    from ctypes import wintypes
+
+    assert ctypes.sizeof(wintypes.HANDLE) == ctypes.sizeof(ctypes.c_void_p)

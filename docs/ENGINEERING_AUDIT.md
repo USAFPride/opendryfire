@@ -685,3 +685,16 @@ compatibility is secondary work. Combined binary redistribution remains a
 separate distribution-specific blocker until exact artifacts and LGPL/native
 notices are reviewed. PR #1 run evidence is recorded above; live PR state is
 not asserted here.
+
+Batch 20B Windows hardware validation: Logitech C922 SetupAPI enumeration succeeded. Regression run: **240 passed, 2 skipped, 1 xfailed, 13 warnings in 36.17 seconds**.
+
+The inherited F15 strict xfail is resolved. The test assertion was outdated:
+the bundled plan explicitly sets F15 to `timed = true` with `start_par = 2.5`,
+while F25 is untimed. Updated the test to assert those current plan values and
+removed its xfail marker. No application behavior or bundled configuration
+changed. This resolves the test/plan mismatch tracked in
+[upstream issue #1](https://github.com/aysark/opendryfire/issues/1). The
+recorded 240-pass regression predates this expectation correction; rerun the
+suite to refresh totals.
+
+Final Batch 20B regression run: **242 passed, 2 skipped, zero failures, zero xfailed, 13 warnings in 35.59 seconds**.

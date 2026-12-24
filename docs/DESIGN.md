@@ -202,13 +202,32 @@ device. Unknown mappings must never be presented as verified.
 
 The current macOS AVFoundation ordering, format-based identity check,
 `system_profiler` fallback and Continuity Camera effects remain intact. Windows
-and Linux native enumeration are deferred to separate batches. Their adapters
-must not infer OpenCV indexes from a native list without evidence. Future
-Windows work should evaluate DirectShow/Media Foundation mapping; Linux should
-evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Neither work should add a
-mandatory Python dependency without a demonstrated need. OS-provided APIs and
-any optional executable/library must receive a separate redistribution and
-license review.
+Linux native enumeration remains deferred to a separate batch. Windows Batch
+20B uses the OS-provided SetupAPI camera-interface list, with friendly name or
+device-description text and the interface path as an optional stable ID. This
+requires no new Python package. SetupAPI enumeration order is not OpenCV's
+DirectShow order, so every Windows record is `unverified`; names are useful for
+display and selection diagnostics but do not prove which OpenCV index they
+address. Numeric index selection remains the explicit fallback. Linux should
+evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Any future optional
+executable or library must receive a separate redistribution and license
+review.
+
+SetupAPI calls must declare ctypes argument and return types, especially the
+pointer-sized `HANDLE` return from `SetupDiGetClassDevsW`; default ctypes integer
+returns can truncate handles on 64-bit Windows. The first detail query is a
+size probe and normally reports `ERROR_INSUFFICIENT_BUFFER` (122), which is
+expected. `ERROR_NO_MORE_ITEMS` (259) from interface enumeration means a valid
+empty/end result; other failures are surfaced as sanitized operation names and
+numeric Windows error codes. The device-info set is always destroyed in a
+`finally` block. The camera interface GUID is KSCATEGORY_VIDEO_CAMERA and
+enumeration uses `DIGCF_PRESENT | DIGCF_DEVICEINTERFACE`.
+
+For comparison with Windows PnP tools, camera-interface enumeration should be
+checked against present devices in the imaging/camera device classes. These
+lists can differ: SetupAPI's camera interface category describes interfaces
+usable for capture, while a PnP class listing can include nodes with no active
+capture interface. Their order is never evidence for OpenCV index mapping.
 
 Acceptance tests for platform adapters:
 
@@ -227,6 +246,10 @@ Acceptance tests for platform adapters:
   formats, and stable-ID persistence; record backend and OS versions;
 - verify numeric indices still open through the existing capture path on all
   supported platforms.
+- Windows: mock SetupAPI enumeration, friendly-name fallback, duplicate names,
+  empty/error results, and verify returned device paths are stable metadata
+  while OpenCV identity remains unverified. Hardware acceptance must compare
+  each listed device to OpenCV opens without relying on enumeration order.
 
 These are discovery and identity tests only. They do not alter frame capture,
 laser detection, calibration, timing, or scoring.
