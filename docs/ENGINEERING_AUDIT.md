@@ -671,8 +671,16 @@ security findings and licensing analysis remain in their original sections.
   narrow but cannot eliminate concurrent path replacement races.
 - Extend advisory review to platform-native libraries, build dependencies and
   Windows/macOS-specific lock selections; maintain action pins.
-- Complete hardware validation on representative macOS, Windows and Linux
-  devices, including reconnect behavior and full-duplex audio timing.
+- **Priority 1: Windows product readiness.** Finish camera identity mapping,
+  permissions, reconnect checks, full-duplex audio timing and desktop workflow
+  validation. Use the C922 SetupAPI check as discovery evidence only; native
+  enumeration is not yet mapped to OpenCV indices.
+- **Deferred: Linux-specific camera discovery and Raspberry Pi hardware.** Keep
+  generic numeric OpenCV capture available. Resume V4L2 naming, desktop capture
+  and Raspberry Pi hardware validation after Windows workflows and packaging
+  stabilize. Existing Linux ARM64 dependency CI is not hardware validation.
+- Assess a desktop GUI architecture after platform device behavior is stable.
+  Keep scoring and session services independent of the GUI.
 - Refresh stale test counts in README and CLAUDE.md and establish repository
   vulnerability reporting and ownership guidance.
 
@@ -698,3 +706,44 @@ recorded 240-pass regression predates this expectation correction; rerun the
 suite to refresh totals.
 
 Final Batch 20B regression run: **242 passed, 2 skipped, zero failures, zero xfailed, 13 warnings in 35.59 seconds**.
+
+### Desktop GUI architecture assessment
+
+The current application is a Python CLI with OpenCV HighGUI windows for
+calibration and live display. A desktop shell should call application services
+through a narrow controller layer; it should not own scoring, timing or device
+identity. Keep camera reads on the capture worker and send frames to the GUI
+through a bounded latest-frame queue, so rendering cannot stall capture.
+
+| Framework | Benefits | Costs and risks | Fit |
+| --- | --- | --- | --- |
+| **PySide6 / Qt** | Mature desktop widgets, layouts, accessibility and image display; suitable for a polished cross-platform shell. Python wheels exist for Windows and Linux ARM64 targets. | Adds a large mandatory runtime if made core; LGPLv3/GPLv3 and commercial Qt licensing choices, plus Qt notices and plugin packaging. OpenCV's non-headless Linux wheel already carries Qt/FFmpeg redistribution obligations, which must be checked for compatibility and completeness. | Strongest full desktop option if shipped as an optional GUI extra and bundled app. |
+| **Tkinter** | Included with many CPython distributions, small conceptual surface, permissive Tcl/Tk licensing, and enough widgets for setup forms. | Not guaranteed in minimal Linux/Pi Python builds; less suited to responsive video, scaling and modern interaction. Preview still needs frame conversion and careful event-loop scheduling. | Good for a small configuration utility; weaker for continuous camera preview. |
+| **Dear PyGui / other GPU-oriented immediate-mode GUI** | Responsive visual updates and compact UI code. | Extra native dependency, GPU/driver variability, less conventional accessibility and desktop integration; ARM64 package availability and bundling need proof. | Not preferred for broad offline desktop support. |
+| **WebView shell** | Familiar web UI and flexible layouts. | Requires shipping a browser runtime or relying on a system browser; larger offline package and platform-specific integration. | Defer unless there is a concrete web reuse requirement. |
+
+**Recommendation:** use PySide6 as an optional presentation layer, not a core
+dependency. Reuse the existing Python services and replace HighGUI interactions
+incrementally behind controller interfaces. Continue supporting the CLI. A
+PySide6 choice does not remove the need to audit the existing OpenCV Qt/FFmpeg
+components: inspect exact Windows and Linux ARM64 wheels, plugin loading,
+notices and LGPL obligations before bundling. Prefer an installer or portable
+directory over a single-file executable until camera backends and Qt plugins
+are proven across target systems. Build and smoke-test Windows x64 first;
+evaluate Linux ARM64 packaging later, after Raspberry Pi validation resumes.
+
+**Phased plan:** (1) Windows discovery/permissions and CLI workflows; (2) define
+GUI service interfaces and a frame-presentation prototype without changing
+scoring; (3) package a Windows PySide6 optional app and verify offline startup,
+camera preview, calibration interaction and audio; (4) assess license notices,
+wheel/plugin contents and update/install behavior; (5) only then resume Linux
+ARM64 and Raspberry Pi hardware evaluation. Acceptance includes preview latency
+and frame-drop observation, orderly capture shutdown, keyboard/accessibility
+checks, and unchanged CLI plus synthetic scoring results.
+
+### Batch 21 GUI foundation
+
+Windows GUI launch was verified with PySide6-Essentials 6.12.1. PySide6-Essentials remains isolated in the optional gui extra; the base CLI install does not require Qt. Regression results: **243 passed, 2 skipped, zero failures, 13 warnings in 36.38 seconds**.
+
+A Qt DLL load failure was resolved by reinstalling PySide6-Essentials. This records the successful workaround only; the underlying cause was not established. Licensing review for bundled Qt components and Linux ARM64/Pi GUI validation remain deferred.
+

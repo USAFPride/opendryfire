@@ -33,6 +33,10 @@ dependencies = [
 # The package is opendryfire; the command stays short, because it is
 # typed constantly and the brand belongs on the package.
 dryfire = "opendryfire.cli:main"
+dryfire-gui = "opendryfire.gui:main"
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.8"]
 
 [dependency-groups]
 dev = [

@@ -1,4 +1,4 @@
-# opendryfire
+﻿# opendryfire
 
 [![tests](https://github.com/aysark/opendryfire/actions/workflows/tests.yml/badge.svg)](https://github.com/aysark/opendryfire/actions/workflows/tests.yml)
 
@@ -31,7 +31,7 @@ it does. That is entirely on you, every single time.
 
 **For a dry fire session, additionally:**
 
-- **All live ammunition leaves the room** — not the bench, the room. Magazines
+- **All live ammunition leaves the room** â€” not the bench, the room. Magazines
   too.
 - **Verify the chamber visually *and* physically.** Look, then feel with a
   finger.
@@ -51,8 +51,20 @@ git clone https://github.com/aysark/opendryfire && cd opendryfire
 uv sync
 ```
 
+The optional desktop shell uses PySide6-Essentials (widgets only; it does not
+install Qt PDF or WebEngine modules). Install and launch it with:
+
+```bash
+uv sync --frozen --extra gui
+uv run --frozen --extra gui dryfire-gui
+```
+
+The existing `dryfire` CLI remains available and unchanged. The GUI currently
+contains placeholder navigation for camera preview, device settings,
+preferences and diagnostics; it does not run drills or score shots.
+
 The package is `opendryfire`; the command is `dryfire`. macOS prompts for camera
-and microphone access on first run — both are required.
+and microphone access on first run â€” both are required.
 
 ## Quick start
 
@@ -74,7 +86,7 @@ gives `spike` thresholds to detect with, `spike` measures how big your laser
 actually is, and the second pass sizes the detector's limits to that measurement
 instead of assuming. It will tell you which it did.
 
-**Camera placement:** two to four feet from the target, off to one side —
+**Camera placement:** two to four feet from the target, off to one side â€”
 **never** downrange or in the muzzle line. Perspective is removed
 mathematically, so an oblique view costs nothing. Keep bright red things out of
 frame; a charger LED is nearly as red as a 635nm laser, and `autocal` will say
@@ -86,16 +98,16 @@ so and point at it.
 
 The start beep is played *and recorded on the same stream* as the striker click:
 
-    draw_time = (click_sample − beep_sample) / 48000
+    draw_time = (click_sample âˆ’ beep_sample) / 48000
 
 Output latency, input latency and USB jitter cancel, because they apply to both
-events equally. Video timestamps are never used for timing — consumer webcams
+events equally. Video timestamps are never used for timing â€” consumer webcams
 cap near 30fps, which quantises a video-derived time to 33ms before the driver's
 pipeline delay is even counted.
 
 Position comes from a homography clicked off the target's **own** A-zone, so the
 reference points sit in the same plane as the surface being scored. Markers on a
-board behind a standing target do not, and skew every hit by about 0.3″ —
+board behind a standing target do not, and skew every hit by about 0.3â€³ â€”
 invisible in the output.
 
 Every shot needs **both** a flash and a click within 150ms. Click with no flash
@@ -111,7 +123,7 @@ What you run is a TOML file, not code. `dryfire plan` shows the active one.
 key = "f-15"
 target = "uspsa"           # or "b8"
 scale_denominator = 5      # 1/5 scale
-stand_distance_ft = 9.0    # → 15 yd equivalent, derived
+stand_distance_ft = 9.0    # â†’ 15 yd equivalent, derived
 
 [[blocks]]
 key = "F15"
@@ -132,11 +144,11 @@ Markdown export with group size, hit count and group shape classified to a fix.
 
 **Cartridge.** Any firing-pin-activated laser cartridge. The property that
 matters is **pulse length**: ~100ms gives 3 frames at 30fps. Some cartridges
-flash for ~1ms and a camera will miss most of those — a hardware limit no
+flash for ~1ms and a camera will miss most of those â€” a hardware limit no
 software fixes, so check before buying. Tuned for red 635-650nm.
 
 **Camera.** Anything OpenCV can open, addressed by *name* rather than index. If
-you use an iPhone, Center Stage is disabled per session automatically — it pans
+you use an iPhone, Center Stage is disabled per session automatically â€” it pans
 and crops to follow people, which silently invalidates a calibration.
 
 **Microphone.** Any. `audiocal` places the threshold between your room noise and
@@ -167,17 +179,18 @@ mid-pulse, a cream target on warm red-dominant wood, a striker click as a
 broadband burst over room tone.
 
 `docs/DESIGN.md` records why each threshold is what it is, including the
-approaches that were killed and the measurements that killed them — read the
+approaches that were killed and the measurements that killed them â€” read the
 relevant section before changing a constant. [CONTRIBUTING.md](CONTRIBUTING.md)
 has the rest; two rules carry most of the weight: measure rather than guess, and
 fail loudly rather than plausibly, because a wrong number that looks reasonable
 corrupts a training log for months.
 
 Bug reports are far more useful with `dryfire probe`, `autocal` and `audiocal`
-output attached — most detection problems are a room, not a bug, and those
+output attached â€” most detection problems are a room, not a bug, and those
 commands say which.
 
 ## License
 
 Apache-2.0. The copyright notice, the licence and the contents of `NOTICE`
 travel with the code and with any derivative work.
+
