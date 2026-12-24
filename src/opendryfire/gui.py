@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QRect, QThread, QTimer, Qt, Slot, Signal, qVersion
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -238,7 +238,55 @@ class CalibrationPreview(QLabel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.source_size: tuple[int, int] | None = None
+        self._source_frame: np.ndarray | None = None
+        self._markers: tuple[tuple[float, float], ...] = ()
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def set_frame(self, frame: np.ndarray,
+                  markers: tuple[tuple[float, float], ...] | list[tuple[float, float]] = ()) -> None:
+        """Keep the unscaled frame and redraw overlays at the current widget size."""
+        self._source_frame = frame.copy()
+        height, width = self._source_frame.shape[:2]
+        self.source_size = (width, height)
+        self._markers = tuple(markers)
+        self._redraw()
+
+    def set_markers(self, markers: tuple[tuple[float, float], ...] |
+                    list[tuple[float, float]]) -> None:
+        self._markers = tuple(markers)
+        self._redraw()
+
+    def clear_feedback(self) -> None:
+        self._markers = ()
+        self._redraw()
+
+    def _redraw(self) -> None:
+        if self._source_frame is None or self.width() <= 0 or self.height() <= 0:
+            return
+        rgb = cv2.cvtColor(self._source_frame, cv2.COLOR_BGR2RGB)
+        height, width = rgb.shape[:2]
+        image = QImage(rgb.data, width, height, rgb.strides[0],
+                       QImage.Format.Format_RGB888).copy()
+        pixmap = QPixmap.fromImage(image).scaled(
+            self.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        if self._markers:
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(255, 220, 0), 3))
+            radius = max(7, round(min(pixmap.width(), pixmap.height()) * 0.018))
+            for number, (source_x, source_y) in enumerate(self._markers, 1):
+                cx = round(source_x * pixmap.width() / width)
+                cy = round(source_y * pixmap.height() / height)
+                painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
+                painter.drawText(cx + radius, cy - radius, str(number))
+            painter.end()
+        self.setPixmap(pixmap)
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001
+        super().resizeEvent(event)
+        self._redraw()
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001
         pixmap = self.pixmap()
@@ -819,6 +867,7 @@ class MainWindow(QMainWindow):
         self._optical_detector: LaserDetector | None = None
         self._live_events_active = False
         self._live_events_stopping = False
+        self._live_events_owns_preview = False
         self._live_event_count = 0
         self._live_event_history: deque[str] = deque(maxlen=200)
         self._live_event_timer = QTimer(self)
@@ -902,28 +951,36 @@ class MainWindow(QMainWindow):
             self.calibration_status.setText("Start camera preview and wait for a frame first.")
             return
         self._calibration_points.clear()
+        self.preview.set_markers(())
         self._calibration_draft = None
         self._calibration_source_size = self.preview.source_size
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(True)
         self.calibration_status.setText("Click four playfield corners in order: top-left, top-right, bottom-right, bottom-left.")
+        self.preview.setToolTip("Calibration selection active: click top-left, top-right, bottom-right, then bottom-left.")
+        self.statusBar().showMessage("Playfield calibration active: select four ordered corners in the camera preview.")
+        self.navigation.setCurrentRow(0)
 
     def _calibration_point_clicked(self, x: float, y: float) -> None:
         if not self.cancel_calibration_button.isEnabled():
             return
         self._calibration_points.append((float(x), float(y)))
+        self.preview.set_markers(self._calibration_points)
         if len(self._calibration_points) < 4:
-            self.calibration_status.setText(
-                f"Selected corner {len(self._calibration_points)}/4 at ({x:.1f}, {y:.1f}).")
+            message = f"Selected corner {len(self._calibration_points)}/4 at ({x:.1f}, {y:.1f}); select the next corner."
+            self.calibration_status.setText(message)
+            self.statusBar().showMessage(message)
             return
         try:
             self._build_calibration_draft()
         except (ValueError, np.linalg.LinAlgError) as exc:
             self.calibration_status.setText(f"Invalid playfield geometry: {exc}. Cancel and select again.")
             self._calibration_points.clear()
+            self.preview.clear_feedback()
             return
         self.confirm_calibration_button.setEnabled(True)
         self.calibration_status.setText("Four corners selected. Review mapped coordinates, then confirm or cancel.")
+        self.statusBar().showMessage("Four playfield corners selected; review mapping on Device settings.")
 
     def _build_calibration_draft(self) -> None:
         if len(self._calibration_points) != 4 or self._calibration_source_size is None:
@@ -946,8 +1003,10 @@ class MainWindow(QMainWindow):
         mapped = [tuple(0.0 if abs(value) < 1e-9 else value for value in point)
                   for point in mapped]
         self.calibration_detail.setPlainText(
-            "Mapped corner confirmation (normalized playfield coordinates):\n" +
-            "\n".join(f"Corner {i + 1}: ({x:.3f}, {y:.3f})" for i, (x, y) in enumerate(mapped)))
+            "Mapped corner confirmation (source pixels -> normalized playfield):\n" +
+            "\n".join(
+                f"Corner {i + 1}: pixel ({px:.1f}, {py:.1f}) -> ({tx:.3f}, {ty:.3f})"
+                for i, ((px, py), (tx, ty)) in enumerate(zip(self._calibration_points, mapped))))
 
     def confirm_calibration(self) -> None:
         draft = self._calibration_draft
@@ -965,41 +1024,56 @@ class MainWindow(QMainWindow):
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(False)
         self.save_calibration_button.setEnabled(True)
+        self.preview.setToolTip("")
+        self.statusBar().clearMessage()
         self.calibration_status.setText("Calibration confirmed in memory. Save to persist this profile.")
 
     def cancel_calibration(self) -> None:
         self._calibration_points.clear()
         self._calibration_draft = None
         self._calibration_source_size = None
+        self.preview.clear_feedback()
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(False)
+        self.preview.setToolTip("")
+        self.statusBar().clearMessage()
         self.calibration_status.setText("Calibration draft cancelled; saved profile is unchanged.")
 
     def start_live_events(self) -> None:
         """Start the existing asynchronous preview and generic event source."""
         if self._live_events_active:
             return
-        if self._worker is not None:
-            self.live_event_status.setText("Camera is busy; stop the current preview first.")
-            return
         self._live_events_active = True
+        self._live_events_stopping = False
+        self._live_events_owns_preview = self._worker is None
         self._optical_detector = LaserDetector()
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(True)
         self.live_preview.setText("Starting live camera preview…")
-        self.live_event_status.setText("Live events active; waiting for camera frames.")
+        self.live_event_status.setText("Starting: waiting for camera and event source.")
         self._live_event_timer.start()
         event_worker = InputEventWorker(self._input_event_source, self)
         self._input_event_worker = event_worker
         event_worker.finished.connect(self._input_event_worker_finished)
         event_worker.start()
-        self.start_preview()
+        if self._worker is None:
+            self.start_preview()
+        else:
+            if not self._preview_timer.isActive():
+                self._preview_timer.start()
+            state = "Running" if self._capture_state == "Capturing" else "Starting"
+            self.live_event_status.setText(f"{state}: reusing the active camera preview.")
+        self.navigation.setCurrentRow(5)
         if self._worker is None:
             self._live_events_active = False
             self._live_event_timer.stop()
             event_worker.stop()
+            self._live_events_owns_preview = False
+            self.live_event_status.setText(
+                "Error: camera preview could not start; check the selected settings.")
             self.live_events_start_button.setEnabled(True)
             self.live_events_stop_button.setEnabled(False)
+            self._finish_live_event_shutdown_if_ready()
 
     def stop_live_events(self) -> None:
         """Stop polling immediately and defer control restoration until release."""
@@ -1019,7 +1093,8 @@ class MainWindow(QMainWindow):
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(False)
         self.live_event_status.setText("Stopping live events; waiting for camera release.")
-        self.stop_preview()
+        if self._live_events_owns_preview:
+            self.stop_preview()
         self._finish_live_event_shutdown_if_ready()
 
     def clear_live_events(self) -> None:
@@ -1124,22 +1199,12 @@ class MainWindow(QMainWindow):
 
         worker = self._worker
         if worker is None:
-            return
-        frame = worker.latest_frame()
-        if frame is None:
-            if worker.error:
-                self.live_event_status.setText("Camera error; stopping live events.")
-                self.stop_live_events()
-            return
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        height, width = rgb.shape[:2]
-        image = QImage(rgb.data, width, height, rgb.strides[0],
-                       QImage.Format.Format_RGB888).copy()
-        self.live_preview.setPixmap(QPixmap.fromImage(image).scaled(
-            self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
-        self._process_optical_frame(frame, time.monotonic())
-        self.live_event_status.setText("Live events active; camera frame received.")
+            self.live_event_status.setText("Starting: camera worker is initializing.")
+        elif worker.error:
+            self.live_event_status.setText(f"Error: {worker.error}")
+            self.stop_live_events()
+        elif self._capture_state == "Capturing":
+            self.live_event_status.setText("Running: camera and event source active.")
 
     def _process_optical_frame(self, frame: np.ndarray, timestamp: float) -> None:
         detector = self._optical_detector
@@ -1171,13 +1236,14 @@ class MainWindow(QMainWindow):
 
     def _finish_live_event_shutdown_if_ready(self) -> None:
         event_worker = self._input_event_worker
-        if self._live_events_active or self._worker is not None:
+        if self._live_events_active or (self._live_events_owns_preview and self._worker is not None):
             return
         if event_worker is not None and event_worker.isRunning():
             return
         if event_worker is not None:
             self._input_event_worker = None
         self._live_events_stopping = False
+        self._live_events_owns_preview = False
         self.live_events_start_button.setEnabled(True)
         self.live_events_stop_button.setEnabled(False)
         if self.live_event_status.text().startswith("Stopping"):
@@ -1569,16 +1635,16 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError, cv2.error):
                 _LOG.debug("Could not analyze preview brightness for delivered frame")
         _LOG.debug("Rendering latest preview frame")
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        height, width = rgb.shape[:2]
-        image = QImage(rgb.data, width, height, rgb.strides[0],
-                       QImage.Format.Format_RGB888).copy()
-        pixmap = QPixmap.fromImage(image).scaled(
-            self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.preview.source_size = (width, height)
-        self.preview.setPixmap(pixmap)
+        height, width = frame.shape[:2]
+        self.preview.set_frame(frame, self._calibration_points)
+        pixmap = self.preview.pixmap()
+        if self._live_events_active:
+            if pixmap is not None:
+                self.live_preview.setPixmap(pixmap.scaled(
+                    self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+            self.live_event_status.setText("Running: camera and event source active.")
+            self._process_optical_frame(frame, time.monotonic())
         if self._capture_state == "Starting":
             self._set_capture_state("Capturing")
         if not self._setup_frame_seen:
@@ -1639,8 +1705,12 @@ class MainWindow(QMainWindow):
         self._snapshot_capture_diagnostics()
         self._worker = None
         if self._live_events_active or self._live_events_stopping:
+            if error:
+                self.live_event_status.setText(f"Error: {error}")
+            elif self._live_events_active:
+                self.live_event_status.setText("Stopping: camera preview ended.")
             self._live_events_active = False
-            self._live_events_stopping = False
+            self._live_events_stopping = True
             self._live_event_timer.stop()
             try:
                 event_worker = self._input_event_worker

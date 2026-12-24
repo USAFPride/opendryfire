@@ -429,7 +429,7 @@ def test_interactive_playfield_calibration_confirms_maps_and_persists(app, monke
     for x, y in corners:
         window._calibration_point_clicked(x, y)
     assert window.confirm_calibration_button.isEnabled()
-    assert "Corner 1: (0.000, 0.000)" in window.calibration_detail.toPlainText()
+    assert "pixel (100.0, 80.0) -> (0.000, 0.000)" in window.calibration_detail.toPlainText()
     window.confirm_calibration()
     assert window.save_calibration()
     saved = TargetFrame.load(path)
@@ -465,6 +465,152 @@ def test_interactive_calibration_cancel_and_invalid_geometry_do_not_persist(app,
     assert not window.confirm_calibration_button.isEnabled()
     assert "Invalid playfield geometry" in window.calibration_status.text()
     assert path.read_text(encoding="utf-8") == '{"original":true}'
+    window._worker = None
+    window.close()
+
+
+def test_calibration_button_activates_visible_selection_on_live_preview(app):
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from opendryfire import gui
+
+    class ActiveWorker:
+        error = None
+        def isRunning(self): return True
+        def latest_frame(self): return None
+
+    window = MainWindow()
+    window.show()
+    window._worker = ActiveWorker()
+    window.preview.source_size = (640, 480)
+    window.preview.setPixmap(gui.QPixmap(640, 480))
+    window.navigation.setCurrentRow(1)
+    assert window.begin_calibration_button.isEnabled()
+
+    # Exercise the connected widget signal while a mocked camera worker owns capture.
+    QTest.mouseClick(window.begin_calibration_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert window.navigation.currentRow() == 0
+    assert window.cancel_calibration_button.isEnabled()
+    assert "Playfield calibration active" in window.statusBar().currentMessage()
+    assert "Calibration selection active" in window.preview.toolTip()
+
+    # A normal preview refresh must not remove the visible mode indicators.
+    window._consume_frame()
+    assert "Playfield calibration active" in window.statusBar().currentMessage()
+    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton,
+                     pos=QPoint(window.preview.width() // 2, window.preview.height() // 2))
+    assert len(window._calibration_points) == 1
+    assert "Selected corner 1/4" in window.statusBar().currentMessage()
+    window.cancel_calibration()
+    window._worker = None
+    window.close()
+
+
+def test_live_events_actual_start_control_opens_one_camera_and_renders_shared_frames(app, monkeypatch):
+    import numpy as np
+    from opendryfire import gui
+    opens = []
+    class FakeWorker(QObject):
+        finished = Signal()
+        error = None
+        def __init__(self, index=0, *args, **kwargs):
+            super().__init__(); opens.append(index); self.running = False
+            self.frames = [np.full((48, 64, 3), 80, np.uint8)]
+            self.delivery_status = (64, 48, 30.0)
+            self.width, self.height, self.fps = 64, 48, 30
+            self.startup_duration = 0.1; self.read_failures_total = 0
+        def start(self): self.running = True
+        def isRunning(self): return self.running
+        def latest_frame(self): return self.frames.pop(0) if self.frames else None
+        def stop(self): self.running = False
+        def _elapsed(self, event): pass
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
+    window = MainWindow()
+    window.navigation.setCurrentRow(5)
+    window.live_events_start_button.click()
+    assert len(opens) == 1 and window._worker is not None
+    assert window._live_events_active
+    assert "Starting:" in window.live_event_status.text()
+    window._capture_state = "Capturing"
+    window._consume_frame()
+    assert window.live_preview.pixmap() is not None
+    assert "Running:" in window.live_event_status.text()
+    window.stop_live_events()
+    assert "Stopping" in window.live_event_status.text()
+    if window._input_event_worker is not None:
+        window._input_event_worker.stop()
+        window._input_event_worker.wait(1000)
+    window._worker = None
+    window.close()
+
+
+def test_live_events_actual_start_reuses_existing_camera_worker(app, monkeypatch):
+    from opendryfire import gui
+    constructions = []
+    class FakeWorker(QObject):
+        finished = Signal()
+        error = None
+        def __init__(self, *args, **kwargs):
+            super().__init__(); constructions.append(1); self.running = True
+        def start(self): self.running = True
+        def isRunning(self): return self.running
+        def latest_frame(self): return None
+        def stop(self): self.running = False
+        def _elapsed(self, event): pass
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
+    window = MainWindow()
+    active_camera = FakeWorker()
+    window._worker = active_camera
+    window._capture_state = "Capturing"
+    window.live_events_start_button.click()
+    assert len(constructions) == 1
+    assert window._worker is active_camera and window._live_events_active
+    assert "reusing the active camera" in window.live_event_status.text()
+    window.stop_live_events()
+    assert window._worker is active_camera
+    assert window._preview_timer.isActive()
+    if window._input_event_worker is not None:
+        window._input_event_worker.stop()
+        window._input_event_worker.wait(1000)
+    window._worker = None
+    window.close()
+
+
+def test_calibration_markers_survive_preview_refresh_and_cancel_clears_them(app):
+    import numpy as np
+    window = MainWindow()
+    window.show()
+    window.preview.resize(640, 480)
+    app.processEvents()
+    class Worker:
+        error = None
+        delivery_status = (640, 480, 30.0)
+        width, height, fps = 640, 480, 30
+        def latest_frame(self): return np.zeros((480, 640, 3), np.uint8)
+        def _elapsed(self, event): pass
+    window._worker = Worker()
+    window._calibration_points = [(120.0, 100.0), (500.0, 100.0)]
+    window._calibration_source_size = (640, 480)
+    window._consume_frame()
+    first = window.preview.pixmap().toImage()
+    def marker_pixels(image):
+        return sum(
+            1 for y in range(image.height()) for x in range(image.width())
+            if (lambda color: color.red() > 220 and color.green() > 170
+                and color.blue() < 60)(image.pixelColor(x, y)))
+    assert marker_pixels(first) > 0
+    window.preview.resize(320, 240)
+    app.processEvents()
+    assert marker_pixels(window.preview.pixmap().toImage()) > 0
+    window._consume_frame()
+    second = window.preview.pixmap().toImage()
+    assert not second.isNull() and marker_pixels(second) > 0
+    window.cancel_calibration()
+    assert window._calibration_points == []
+    assert marker_pixels(window.preview.pixmap().toImage()) == 0
     window._worker = None
     window.close()
 
