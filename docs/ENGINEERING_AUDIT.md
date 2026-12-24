@@ -1060,6 +1060,13 @@ uninstall succeeded in an isolated Windows x64 Python 3.12 environment. The
 GUI extra is optional; Windows CI checks base Qt isolation and offscreen GUI
 tests. The C922 preview has Windows startup, restart and shutdown observations,
 but no combined offline package or complete dry-fire session has been accepted.
+The local read-only evidence files `native-inventory.csv`,
+`native-security.csv`, `native-versions.txt`, `license-inventory.txt`, and
+`license-details.txt` describe the current Windows x64 `.venv`. They are
+untracked working files, not a signed release manifest or a substitute for
+extracting the exact selected wheels. This follow-up preserves Batches 1–30
+acceptance evidence and records Batches 31–33 as **reviewed with release
+blockers**, not release-ready. Batches 34–35 remain deferred.
 The only tracked workflow runs tests and a weekly/manual Python dependency
 audit; it does not build or publish release artifacts. `uv.lock` records
 versions and hashes for selected wheels, while `pyproject.toml` permits ranged
@@ -1076,9 +1083,52 @@ upstream declarations (not wheel-content clearance):**
 | SciPy | 1.18.0, BSD-3-Clause family in existing audit | Runtime; inspect bundled BLAS/LAPACK and other native component notices. |
 | sounddevice | 0.5.6, MIT | Runtime; Windows wheel includes PortAudio; verify the exact DLL and notices. |
 | cffi / pycparser | 2.1.1 MIT-0 / 3.0 BSD-3-Clause in installed metadata | Runtime transitives; retain each distribution's notices. |
-| PySide6-Essentials / shiboken6 | 6.12.1 each, LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only in installed metadata | Optional GUI; inventory Qt DLLs, plugins, third-party components, and the chosen license path. |
+| PySide6-Essentials / shiboken6 | 6.12.1 each, LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only in installed metadata | Optional GUI; Qt DLLs and plugins are present, but the chosen license path and corresponding source provision remain open. |
 | PyObjC AVFoundation and transitives | 12.2.2, macOS-only; upstream PyObjC declares MIT | Excluded from Windows runtime; review exact macOS wheels if distributed there. |
 | pytest and other dev tools | Development group only; `hatchling` is a separate build requirement | Exclude from a runtime notice set unless actually shipped; inventory them for build provenance. |
+
+**Verified installed native fingerprints, Windows x64.** The two CSV files list
+377 `.dll`/`.pyd` files with paths and sizes; `native-security.csv` also records
+SHA-256 for every row and Windows file/product versions where supplied. Counts
+by installed tree are PySide6 228, SciPy 106 plus one OpenBLAS DLL, NumPy 19
+plus two DLLs, shiboken6 12, PortAudio variants 6, OpenCV 2, and cffi 1.
+Selected fingerprints below identify *these installed bytes only*. A PE file
+version, package version or hash does not establish upstream source revision,
+patch status, licensing, authentic provenance or runtime use.
+
+| Installed file or library | Observed version | SHA-256 |
+| --- | --- | --- |
+| `cv2/cv2.pyd` | OpenCV package 5.0.0.93; no PE version | `F1E76AB01CF4D33AF780ADF8ADA1A26C5EAEECC55D2CBE8A5E288195E8F9B0DD` |
+| `cv2/opencv_videoio_ffmpeg500_64.dll` | PE 2024.11.0 | `7AABFF029D1FA47CF56EDE4DBBE05DC62DA3208F07CD16471D4C966A33F9AA31` |
+| `PySide6/Qt6Core.dll` | PE 6.12.1.0 | `2DDD0DE52A60683FB8AE000E81755334A2892EB75E3B7A720A5CF721E6539835` |
+| `PySide6/Qt6Gui.dll` | PE 6.12.1.0 | `A03A55835FC415136C6853B3606DBF2BFB54869DEFFEFB7B9529A2C56A8CA62E` |
+| `PySide6/Qt6Widgets.dll` | PE 6.12.1.0 | `2CC6D2221D25D95C2571BAABF6AFBF7F014F2831E38939F1A206883DB264AC76` |
+| `numpy.libs/libscipy_openblas64_*.dll` | NumPy build reports OpenBLAS 0.3.34.0.0 | `327B2E0BCFFCE2882E0DC04CDEB4EAA6382ED4DBA29871B6176FA157782F484A` |
+| `scipy.libs/libscipy_openblas-*.dll` | SciPy build reports OpenBLAS 0.3.31.dev | `197EE2FC9B4D071F7E048078CAC741151A6585D871061CF5F88C0C73E31963A5` |
+| `libportaudio64bit.dll` / `libportaudio64bit-asio.dll` | Runtime reports PortAudio V19.7.0-devel, revision unknown; per-file build unknown | `EC080194F01E4095C7FB43DBD7ED05AF922C5B34295056A9FF56782741D65481` / `E38618A0CB83A0287BEE3B8BD68A710AE0D34178217EF4FA21ED56F765111943` |
+| `PySide6/vcruntime140.dll` / `numpy.libs/msvcp140-*.dll` | PE 14.44.35211.0 / 14.40.33810.0 | `656637D48FD0A54D07DBDE30DB0A0C95FD78B6F5F14F152608E98FC437D5B4BF` / `A4C2229BDC2A2A630ACDC095B4D86008E5C3E3BC7773174354F3DA4F5BEB9CDE` |
+
+`native-versions.txt` additionally reports OpenCV built with Protobuf 3.19.1,
+and FFmpeg library ABI versions `avcodec 61.19.100`, `avformat 61.7.100`,
+`avutil 59.39.100`, and `swscale 8.3.100`. The FFmpeg DLL's PE version
+`2024.11.0` and these ABI numbers do **not** identify its exact FFmpeg source
+tag, commit or security backports. Its patch level remains **unverified**;
+compare the DLL hash with an authenticated upstream build record or obtain
+the builder's source manifest before making vulnerability claims. FFmpeg's
+[release documentation](https://ffmpeg.org/download.html) distinguishes release
+branches and their backported fixes.
+
+**Protobuf security finding, not demonstrated application exploitability.**
+OpenCV's installed build report names Protobuf 3.19.1 and includes the `dnn`
+module. [Protobuf's CVE-2022-1941 advisory](https://github.com/protocolbuffers/protobuf/security/advisories/GHSA-8gq9-2x98-w8hf)
+places protobuf-cpp 3.19.0–3.19.4 in the affected range, fixed in 3.19.5;
+the reported denial of service requires parsing a specially crafted MessageSet.
+This version match does not prove that OpenCV's bundled code lacks a backport,
+that this application invokes the affected parser, or that attacker-controlled
+MessageSet input reaches it. Source review found no direct application `dnn`,
+ONNX or MessageSet use. Obtain OpenCV wheel build provenance and inspect the
+actual parser and reachable inputs before clearing this release blocker. A
+Python distribution vulnerability scan cannot settle the embedded C++ status.
 
 **Native redistribution obligations still open.** [OpenCV's packaging
 documentation](https://github.com/opencv/opencv-python/blob/4.x/README.md#licensing)
@@ -1087,18 +1137,50 @@ non-headless Linux wheels. The optional PySide6-Essentials wheel adds Qt 6 on
 Windows. [Qt's LGPL guidance](https://www.qt.io/development/open-source-lgpl-obligations)
 describes notices, license texts and users' ability to use modified libraries;
 the packaging method must be reviewed against those terms. The exact Windows
-OpenCV, Qt/shiboken, PortAudio, NumPy and SciPy wheel contents have not been
+OpenCV, Qt/shiboken, PortAudio, NumPy and SciPy **installed binaries** were
+enumerated above, but the exact wheel contents have not been independently
 extracted and reconciled to licenses. Windows and Linux wheel payloads can
 differ. Before redistributing a combined installer, inventory each selected
 wheel and native DLL/shared library, retain applicable copyright/license/
 notice files, resolve FFmpeg and Qt obligations, and review any bundled Python
 or system runtime. Hashes and package metadata alone do not clear a bundle.
 
+For a Windows bundle using PySide6's Qt 6 under LGPL, [Qt's upstream guidance](https://www.qt.io/development/open-source-lgpl-obligations)
+requires applicable license/copyright notices, the complete corresponding
+source for the LGPL libraries (including modifications) or a compliant written
+offer, and a way for users to replace or relink modified libraries. The
+installed Qt binaries and metadata do not establish that these requirements
+are met; an upstream download link alone should not be assumed sufficient.
+Select and document the applicable Qt license path and review the final package
+layout and source-delivery mechanism before release.
+
+The local `license-inventory.txt` lists distribution license files and
+`license-details.txt` includes OpenCV third-party notices and NumPy's
+OpenBLAS/LAPACK notices, but neither proves each shipped DLL's provenance or
+complete compliance. [sounddevice's installation documentation](https://github.com/spatialaudio/python-sounddevice/blob/master/doc/installation.rst)
+describes Windows PortAudio DLLs with and without ASIO; the local six-file
+inventory includes architecture variants. The runtime reports PortAudio
+V19.7.0-devel, but exact DLL source revisions, build flags and notice contents
+remain unverified. The ASIO-named DLL's presence does not prove it is used;
+its SDK terms and redistribution path must be established if shipped. The
+upstream [PortAudio license](https://github.com/PortAudio/portaudio/blob/master/include/portaudio.h)
+and [Steinberg's ASIO licensing FAQ](https://forums.steinberg.net/t/asio-sdk-proprietary-licensing-faq/1044024) are
+starting points, not clearance of these exact bytes. The two OpenBLAS DLLs
+report different build versions; reconcile their source revisions and bundled
+BLAS/LAPACK notices against [OpenBLAS's upstream license](https://github.com/OpenMathLib/OpenBLAS).
+Microsoft runtime DLLs are also present in multiple wheel trees, with different
+PE versions and hashes. Their supplying wheels and redistribution rights need
+reconciliation with [Microsoft's Visual C++ redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)
+before app-local packaging; the local inventory establishes presence only.
+
 **Security and reproducibility limits.** The weekly `pip-audit` job exports
 locked runtime, all optional extras and development groups, then audits the
 Linux-selected Python distributions. It does not cover Windows-specific DLLs,
 OS libraries, drivers, or advisories outside its source; no fresh advisory
-scan was performed for this review. The earlier source review found no
+scan was performed for this review. In particular, package-level results do
+not identify embedded Protobuf, FFmpeg, PortAudio, OpenBLAS, Qt or Microsoft
+runtime source revisions or establish reachable vulnerable code paths. The
+earlier source review found no
 application network client, telemetry or automatic update path. CI actions
 are SHA-pinned and jobs use `contents: read`. Frozen sync reproduces locked
 package selection, not a bit-for-bit Windows installer: the Python patch
@@ -1107,6 +1189,14 @@ backend, packaging tool and native payload have not been fixed and compared
 for release builds. A clean, network-disconnected install and runtime check
 has not been completed. Release inputs must exclude user-owned `~/.dryfire`
 settings, logs, captures and optional vault files.
+
+Before claiming a reproducible or redistributable build, map every shipped
+binary to its exact wheel URL/hash and `RECORD` entry, source revision and
+patch set; retain a Windows-specific SBOM and complete notices/source offers.
+Pin the Python patch release, installer, build backend and packaging tool,
+retain build inputs, rebuild in clean environments and compare outputs. The
+377 local hashes fingerprint one installed environment, not a repeatable
+release artifact or verified supply-chain provenance.
 
 **Release blockers and recommended gates.** First clear the exact binary and
 notice inventory, then build a Windows x64 portable directory or installer in
