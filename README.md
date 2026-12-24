@@ -188,14 +188,15 @@ your striker click, and says so plainly if the two overlap.
   cannot show how far you dipped. Read group *shape* over ten instead.
 - **Manual exposure is often unavailable** on macOS built-in and Continuity
   cameras. Compensated with red-dominance testing and a target-plane mask.
-- **macOS-first.** CI runs the full suite on Linux, so detection, geometry,
-  scoring and audio are known to work there. What has not happened elsewhere is
-  a real session against real hardware, which is where camera quirks live.
+- **Platform validation remains hardware-limited.** CI runs synthetic tests on
+  macOS and Linux, plus base and offscreen GUI tests on Windows. Windows C922
+  camera preview has been validated, but a complete dry-fire session and Linux
+  ARM64 camera behavior still need hardware validation.
 
 ## Development
 
 ```bash
-uv run pytest src/tests -q     # 185 tests, no hardware required
+uv run pytest src/tests -q     # synthetic suite, no hardware required
 ```
 
 Synthetic frames and synthesised audio, modelling the awkward cases on purpose:

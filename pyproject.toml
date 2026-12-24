@@ -23,7 +23,8 @@ dependencies = [
     # macOS only. Used for camera enumeration by name and for reading/
     # disabling Continuity Camera video effects. devices.py imports it
     # defensively and falls back to system_profiler, then to plain device
-    # indices, so other platforms lose naming but keep working.
+    # indices. Windows discovery uses SetupAPI separately; unverified native
+    # names are never assigned to OpenCV indices.
     "pyobjc-framework-avfoundation>=12.2.2; sys_platform == 'darwin'",
     "scipy>=1.18.0",
     "sounddevice>=0.5.6",

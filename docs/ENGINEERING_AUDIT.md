@@ -965,3 +965,32 @@ tests exercise redaction of path-like camera metadata and exception details,
 requested-versus-measured FPS, lifecycle transitions and final statistics
 after navigation away from Diagnostics. Hardware exposure behavior was not
 changed.
+
+#### Batch 25 CI coverage
+
+The Windows 2022 job now runs the base synthetic regression suite after a
+frozen base install, checks that PySide6-Essentials and shiboken6 are absent,
+then installs the optional `gui` extra and runs `test_gui.py` with Qt's
+`offscreen` platform. It checks installed dependencies and imports Qt modules
+after the GUI install. The base run excludes `test_gui.py` because that module
+imports Qt before its optional-dependency skip guard. The Linux and macOS
+matrix, Linux ARM64 dependency job, runner versions, action pins and job
+permissions remain as before.
+
+The locked dependency audit now exports all optional extras and development
+groups. It explicitly verifies that PySide6-Essentials and shiboken6 appear in
+the audit input before pip-audit runs. The audit executes on Ubuntu, so its
+platform-marker selection and vulnerability result do not replace a Windows
+wheel or Qt redistribution review. Offscreen GUI tests use mocked camera
+workers; CI cannot validate physical cameras, driver timing, actual window
+display or complete dry-fire sessions. Linux ARM64 remains dependency-only
+coverage pending native discovery and Raspberry Pi hardware testing.
+
+Local Batch 25 checks on Windows: the workflow parsed as YAML with all four
+jobs present; `uv lock --check` succeeded; the frozen all-extras export included
+PySide6-Essentials 6.12.1 and shiboken6 6.12.1. Using the existing GUI-enabled
+virtual environment, the base test selection reported **251 passed, 2 skipped**
+and the offscreen GUI file reported **36 passed**. The base run retained 13
+known sounddevice/NumPy warnings; each run also reported a pytest cache write
+warning caused by this sandbox. These local runs do not prove base-install Qt
+isolation; the new Windows CI phase checks that in a fresh environment.

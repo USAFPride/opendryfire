@@ -25,8 +25,12 @@ jobs:
         with:
           python-version: '3.12'
           version: '0.14.0'
-      - name: Export locked runtime and development dependencies
-        run: uv export --frozen --all-groups --no-emit-project --format requirements-txt --output-file requirements-audit.txt
+      - name: Export locked runtime, optional and development dependencies
+        run: uv export --frozen --all-extras --all-groups --no-emit-project --format requirements-txt --output-file requirements-audit.txt
+      - name: Verify Qt dependencies are in the audit input
+        run: |
+          grep -E '^pyside6-essentials==' requirements-audit.txt
+          grep -E '^shiboken6==' requirements-audit.txt
       - name: Install pinned pip-audit
         run: uv tool install --python 3.12 pip-audit==2.9.0
       - name: Audit locked dependencies
@@ -40,9 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS is the primary target; Linux runs to catch anything that
-        # accidentally depends on a macOS-only path. The suite needs no camera,
-        # microphone or cartridge, so both are meaningful.
+        # Keep the full synthetic suite on macOS and Linux. Windows runs the
+        # base suite and optional offscreen GUI tests in its own job.
         os: [macos-15, ubuntu-24.04]
 
     steps:
@@ -82,7 +85,7 @@ jobs:
           uv run --frozen --python 3.12 dryfire targets
 
   windows-dependencies:
-    name: Windows dependency compatibility
+    name: Windows base and optional GUI
     permissions:
       contents: read
     runs-on: windows-2022
@@ -106,6 +109,22 @@ jobs:
       - name: Check installed dependencies
         run: uv pip check --python .venv\Scripts\python.exe
 
+      - name: Verify base installation excludes Qt
+        run: |
+          @'
+          import importlib.metadata
+          import importlib.util
+
+          assert importlib.util.find_spec('PySide6') is None
+          for name in ('PySide6-Essentials', 'shiboken6'):
+              try:
+                  importlib.metadata.distribution(name)
+              except importlib.metadata.PackageNotFoundError:
+                  pass
+              else:
+                  raise AssertionError(f'{name} is installed without the gui extra')
+          '@ | .\.venv\Scripts\python.exe -I -
+
       - name: Import native Python dependencies
         run: |
           @'
@@ -115,6 +134,32 @@ jobs:
               module = importlib.import_module(name)
               print(name, module.__version__)
           '@ | .\.venv\Scripts\python.exe -I -
+
+      - name: Run base regression tests
+        run: uv run --frozen --python 3.12 pytest src/tests -q --ignore=src/tests/test_gui.py
+
+      - name: Install optional GUI dependencies
+        run: uv sync --frozen --python 3.12 --extra gui
+
+      - name: Check installed GUI dependencies
+        run: uv pip check --python .venv\Scripts\python.exe
+
+      - name: Verify Qt imports
+        run: |
+          @'
+          import importlib
+          import importlib.metadata
+
+          for name in ('PySide6.QtCore', 'PySide6.QtGui', 'PySide6.QtWidgets', 'shiboken6'):
+              importlib.import_module(name)
+          for name in ('PySide6-Essentials', 'shiboken6'):
+              print(name, importlib.metadata.version(name))
+          '@ | .\.venv\Scripts\python.exe -I -
+
+      - name: Run offscreen GUI tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --frozen --python 3.12 --extra gui pytest src/tests/test_gui.py -q
 
   linux-arm64-dependencies:
     name: Linux ARM64 dependency compatibility

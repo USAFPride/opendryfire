@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 uv sync                                   # install (Python 3.12+, uv required)
-uv run pytest src/tests -q                # full suite, 154 tests, no hardware needed
+uv run pytest src/tests -q                # full synthetic suite, no hardware needed
 uv run pytest src/tests/test_detect.py -q                        # one file
 uv run pytest src/tests/test_detect.py::test_finds_a_dot_and_locates_it -q   # one test
 uv run pytest src/tests -q -k "chime or click"                   # by name
@@ -20,7 +20,8 @@ There is no linter or formatter configured — don't invent a `ruff`/`black` ste
 
 The importable package is `opendryfire`; the installed command is `dryfire`
 (entry point `opendryfire.cli:main`). CI (`.github/workflows/tests.yml`) runs the
-suite on macOS and Ubuntu.
+full synthetic suite on macOS and Ubuntu, the base suite and offscreen GUI tests
+on Windows, and dependency checks on Linux ARM64.
 
 ## The central idea
 
