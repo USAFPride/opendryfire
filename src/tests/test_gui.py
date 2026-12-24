@@ -70,6 +70,93 @@ def test_capture_worker_reports_open_failure(monkeypatch):
     assert worker.error == "mock camera failure"
 
 
+def test_directshow_preview_negotiates_mjpg_and_releases(monkeypatch):
+    import numpy as np
+    import cv2
+    from opendryfire import gui
+
+    monkeypatch.setattr(gui.platform, "system", lambda: "Windows")
+    captures = []
+
+    class Capture:
+        def __init__(self, index, backend, params):
+            assert (index, backend) == (0, cv2.CAP_DSHOW)
+            assert params == [cv2.CAP_PROP_FRAME_WIDTH, 1920,
+                              cv2.CAP_PROP_FRAME_HEIGHT, 1080,
+                              cv2.CAP_PROP_FPS, 30,
+                              cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")]
+            self.released = False
+            captures.append(self)
+
+        def isOpened(self): return True
+        def get(self, prop): return cv2.VideoWriter_fourcc(*"MJPG")
+        def read(self): return True, np.zeros((1080, 1920, 3), dtype=np.uint8)
+        def release(self): self.released = True
+
+    monkeypatch.setattr(gui.cv2, "VideoCapture", Capture)
+    camera = gui.DirectShowPreviewCamera(0)
+    assert camera.read()[0].shape[:2] == (1080, 1920)
+    camera.release()
+    assert captures[0].released
+
+
+@pytest.mark.parametrize("fourcc,shape", [
+    ("YUY2", (1080, 1920, 3)),
+    ("MJPG", (720, 1280, 3)),
+])
+def test_directshow_preview_rejects_unverified_format_and_releases(
+    monkeypatch, fourcc, shape,
+):
+    import numpy as np
+    import cv2
+    from opendryfire import gui
+
+    monkeypatch.setattr(gui.platform, "system", lambda: "Windows")
+    captures = []
+
+    class Capture:
+        def __init__(self, *args):
+            self.released = False
+            captures.append(self)
+        def isOpened(self): return True
+        def get(self, prop): return cv2.VideoWriter_fourcc(*fourcc)
+        def read(self): return True, np.zeros(shape, dtype=np.uint8)
+        def release(self): self.released = True
+
+    monkeypatch.setattr(gui.cv2, "VideoCapture", Capture)
+    if fourcc != "MJPG":
+        with pytest.raises(RuntimeError, match="did not negotiate MJPG"):
+            gui.DirectShowPreviewCamera(0)
+    else:
+        camera = gui.DirectShowPreviewCamera(0)
+        with pytest.raises(RuntimeError, match="instead of 1920x1080"):
+            camera.read()
+    assert captures[0].released
+
+
+def test_backend_selection_is_gui_only_and_locked_during_async_stop(app, monkeypatch):
+    from opendryfire import gui
+
+    monkeypatch.setattr(gui.platform, "system", lambda: "Windows")
+
+    class QuickWorker(gui.WebcamCaptureWorker):
+        def run(self):
+            self._stop_event.wait(0.03)
+
+    monkeypatch.setattr(gui, "WebcamCaptureWorker", QuickWorker)
+    window = MainWindow()
+    assert window.backend_selector.currentData() == "default"
+    window.backend_selector.setCurrentIndex(1)
+    window.start_preview()
+    assert window._worker.backend == "dshow_mjpg"
+    assert not window.backend_selector.isEnabled()
+    window.stop_preview()
+    assert not window.backend_selector.isEnabled()
+    assert _wait_for(lambda: window._worker is None)
+    assert window.backend_selector.isEnabled()
+    window.close()
+
+
 def test_capture_worker_reports_repeated_empty_reads_and_releases(monkeypatch):
     from opendryfire import camera as camera_module
 

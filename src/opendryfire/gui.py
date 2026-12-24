@@ -7,6 +7,7 @@ import queue
 import threading
 import logging
 import os
+import platform
 import time
 
 import cv2
@@ -16,6 +17,7 @@ from PySide6.QtGui import QImage, QPixmap
 
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -27,6 +29,52 @@ from PySide6.QtWidgets import (
 )
 
 _LOG = logging.getLogger(__name__)
+_DSHOW_MJPG = "dshow_mjpg"
+
+
+class DirectShowPreviewCamera:
+    """GUI-only 1080p/30 MJPG preview; never changes shared Camera defaults."""
+
+    def __init__(self, index: int) -> None:
+        if platform.system() != "Windows":
+            raise RuntimeError("DirectShow preview is available only on Windows")
+        self.index = index
+        self.stage_timings: list[tuple[str, float]] = []
+        started = time.monotonic()
+        self._cap = cv2.VideoCapture(index, cv2.CAP_DSHOW, [
+            cv2.CAP_PROP_FRAME_WIDTH, 1920,
+            cv2.CAP_PROP_FRAME_HEIGHT, 1080,
+            cv2.CAP_PROP_FPS, 30,
+            cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"),
+        ])
+        self.stage_timings.append(("VideoCapture opening", time.monotonic() - started))
+        try:
+            if not self._cap.isOpened():
+                raise RuntimeError(f"DirectShow could not open camera index {index}")
+            fourcc = int(self._cap.get(cv2.CAP_PROP_FOURCC))
+            if fourcc != cv2.VideoWriter_fourcc(*"MJPG"):
+                raise RuntimeError("DirectShow did not negotiate MJPG; try the default backend")
+        except Exception:
+            self.release()
+            raise
+        self._first_read = True
+
+    def read(self):
+        ok, frame = self._cap.read()
+        if not ok or frame is None:
+            return None
+        if self._first_read:
+            self._first_read = False
+            if frame.shape[:2] != (1080, 1920):
+                self.release()
+                raise RuntimeError(
+                    f"DirectShow delivered {frame.shape[1]}x{frame.shape[0]} "
+                    "instead of 1920x1080; try the default backend"
+                )
+        return frame, time.monotonic()
+
+    def release(self) -> None:
+        self._cap.release()
 
 
 def _thread_identity() -> str:
@@ -47,9 +95,10 @@ PAGES = (
 class WebcamCaptureWorker(QThread):
     """Capture frames off-thread, retaining only the newest unread frame."""
 
-    def __init__(self, index: int = 0, parent=None) -> None:
+    def __init__(self, index: int = 0, parent=None, backend: str = "default") -> None:
         super().__init__(parent)
         self.index = index
+        self.backend = backend
         self.frames: queue.Queue = queue.Queue(maxsize=1)
         self.error: str | None = None
         self._stop_event = threading.Event()
@@ -91,7 +140,8 @@ class WebcamCaptureWorker(QThread):
             self._elapsed("worker_run_enter")
             init_started = time.monotonic()
             _LOG.info("Preview worker opening camera index %s", self.index)
-            camera = Camera(self.index)
+            camera = (DirectShowPreviewCamera(self.index) if self.backend == _DSHOW_MJPG
+                      else Camera(self.index))
             self._elapsed(f"camera_constructed duration={time.monotonic()-init_started:.3f}s")
             try:
                 for stage, duration in camera.stage_timings:
@@ -159,9 +209,15 @@ class MainWindow(QMainWindow):
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.preview.setMinimumSize(320, 200)
                 controls = QHBoxLayout()
+                self.backend_selector = QComboBox(page)
+                self.backend_selector.setObjectName("previewBackend")
+                self.backend_selector.addItem("Default (MSMF on Windows)", "default")
+                if platform.system() == "Windows":
+                    self.backend_selector.addItem("DirectShow (MJPEG 1080p/30)", _DSHOW_MJPG)
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
                 self.stop_button.setEnabled(False)
+                controls.addWidget(self.backend_selector)
                 controls.addWidget(self.start_button)
                 controls.addWidget(self.stop_button)
                 page_layout.addWidget(self.preview, 1)
@@ -186,7 +242,9 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             return
         self.preview.setText("Starting camera…")
-        self._worker = WebcamCaptureWorker(0, self)
+        backend = self.backend_selector.currentData()
+        self._worker = (WebcamCaptureWorker(0, self, backend=backend)
+                        if backend == _DSHOW_MJPG else WebcamCaptureWorker(0, self))
         self._render_timed = False
         self._worker._elapsed("start_requested")
         worker = self._worker
@@ -195,6 +253,7 @@ class MainWindow(QMainWindow):
                   id(worker), _thread_identity(), self.thread())
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
+        self.backend_selector.setEnabled(False)
         self._preview_timer.start()
         _LOG.info("Starting preview timer and worker for camera index 0")
         self._worker.start()
@@ -211,12 +270,14 @@ class MainWindow(QMainWindow):
                 self.preview.setText("Stopping camera…")
                 self.start_button.setEnabled(False)
                 self.stop_button.setEnabled(False)
+                self.backend_selector.setEnabled(False)
                 _LOG.debug("stop returning while awaiting completion worker=%#x", id(worker))
                 return
             self._worker = None
             _LOG.debug("stop cleared already finished worker=%#x", id(worker))
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.backend_selector.setEnabled(True)
         self.preview.clear()
         self.preview.setText("Preview stopped")
         _LOG.debug("stop restored controls timer_active=%s start_enabled=%s stop_enabled=%s",
@@ -300,6 +361,7 @@ class MainWindow(QMainWindow):
             self.preview.setText("Preview stopped")
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.backend_selector.setEnabled(True)
         _LOG.info("Preview worker finished; controls restored")
         _LOG.debug("completion restored controls pending_frame_discarded=%s", frame is not None)
         _LOG.debug("completion exit active=%r timer_active=%s start_enabled=%s stop_enabled=%s",

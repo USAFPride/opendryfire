@@ -847,3 +847,21 @@ conditional property writes are its measured faster initialization path when
 the requested format can be verified. Native defaults avoid negotiation writes
 and sustain about 30 FPS at 640×480 on both backends. Keep asynchronous shutdown
 because MSMF open and individual setters can still block for several seconds.
+
+#### Optional DirectShow/MJPEG GUI preview validation
+
+Windows GUI hardware validation on the Logitech C922 succeeded with the
+optional DirectShow/MJPEG 1920×1080/30 preview. First GUI render took 1.032
+seconds on the initial start and 0.938 seconds after restart. Stop released the
+camera and restored the preview controls; the second start displayed video.
+The mean first-render time was 0.985 seconds, a 96.6% reduction against the
+approximately 29-second MSMF GUI initialization observed earlier. These are
+two hardware runs on one camera, so the improvement is specific to this setup.
+MSMF remains the default and compatibility path; other cameras still need
+DirectShow/MJPEG validation.
+
+The Windows synthetic regression suite reported **262 passed, 2 skipped, zero
+failures, 13 warnings in 36.09 seconds**. The warnings are the known
+sounddevice 0.5.6 / NumPy 2.5.2 shape-assignment deprecation. Mocked GUI tests
+cover format negotiation failures, release, backend selection and asynchronous
+control restoration; they do not substitute for the C922 hardware observation.

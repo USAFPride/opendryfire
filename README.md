@@ -62,6 +62,12 @@ uv run --frozen --extra gui dryfire-gui
 The existing `dryfire` CLI remains available and unchanged. The GUI currently
 contains placeholder navigation for camera preview, device settings,
 preferences and diagnostics; it does not run drills or score shots.
+On Windows, the generic camera preview offers a backend selector. The default
+uses the existing MSMF capture path. The optional DirectShow (MJPEG 1080p/30)
+mode requests that format at open time and verifies the delivered frame size
+and MJPEG negotiation. If the camera cannot provide it, choose the default.
+The DirectShow mode has been measured on a Logitech C922; other camera hardware
+still needs validation.
 
 The package is `opendryfire`; the command is `dryfire`. macOS prompts for camera
 and microphone access on first run â€” both are required.

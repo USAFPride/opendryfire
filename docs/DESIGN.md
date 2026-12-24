@@ -881,3 +881,19 @@ Completion diagnostics distinguish signal emission from delivery, record
 Python and Qt thread identity, and report the pending-frame and control state.
 Subsequent Windows hardware validation confirmed successful asynchronous
 shutdown, repeated start/stop and deferred closure.
+
+## 22. Optional DirectShow preview format
+
+The Windows GUI preview exposes a backend selector. Its default retains the
+shared `Camera` path and existing MSMF behavior. The optional DirectShow path
+opens index 0 with width, height, FPS and MJPG supplied together to OpenCV;
+it verifies MJPG readback and the first delivered frame's 1920×1080 dimensions.
+Failure releases the camera and reports an actionable error. This adapter is
+confined to the generic GUI preview: CLI capture defaults and calibration paths
+are unchanged. The selector is fixed while a worker is active, including during
+asynchronous stop, and becomes available after the worker releases the camera.
+
+The C922 measurement in the engineering audit found 29.97 measured FPS over
+30 seconds with that DirectShow format and 1.04 seconds to first frame. This is
+a candidate for wider validation, not a claim that every Windows camera offers
+MJPG at 1080p. MSMF remains the compatibility option.
