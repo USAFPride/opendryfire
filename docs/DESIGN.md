@@ -1129,3 +1129,13 @@ using the existing same-directory atomic JSON writer. A malformed file or
 failed write does not change the active `gui.json` or on-screen selection.
 Import and export stay disabled while capture owns the worker. No CLI settings,
 shared capture defaults, calibration or scoring state is included.
+
+The GUI configuration flow starts at Camera preview, which shows capture state,
+loaded calibration profile and delivered-format compatibility together. Direct
+links open Device settings for shape previews, local reference images and
+profile management, or Diagnostics for independent geometric verification.
+Diagnostics holds the reference grid, known-coordinate entry and error results,
+and links back to preview and profiles. Point selection uses the existing
+preview and returns to Diagnostics after recording or cancellation. These three
+pages scroll when space is limited. The camera worker, saved `TargetFrame` and
+geometry mapping service remain shared across the workflow.

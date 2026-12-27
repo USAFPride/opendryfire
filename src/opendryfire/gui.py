@@ -722,7 +722,7 @@ PAGES = (
     ("Camera preview", "Select a camera and verify its preview."),
     ("Device settings", "First-run setup and camera selection guidance."),
     ("Preferences", "Save, back up or restore preview preferences."),
-    ("Diagnostics", "Current capture status and recent GUI logs."),
+    ("Diagnostics", "Independent geometry verification and capture diagnostics."),
     ("Sessions", "Browse saved session records."),
     ("Live Events", "View camera preview and generic input events."),
 )
@@ -875,7 +875,7 @@ class MainWindow(QMainWindow):
             self.navigation.addItem(title)
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
-            if title in {"Camera preview", "Device settings", "Live Events"}:
+            if title in {"Camera preview", "Device settings", "Diagnostics", "Live Events"}:
                 scroll = QScrollArea(page)
                 scroll.setWidgetResizable(True)
                 scroll.setHorizontalScrollBarPolicy(
@@ -935,6 +935,18 @@ class MainWindow(QMainWindow):
                 self.setup_guide.setObjectName("setupGuide")
                 self.setup_guide.setWordWrap(True)
                 page_layout.addWidget(self.setup_guide)
+                self.configuration_status = QLabel("Configuration: no calibration profile loaded.", page)
+                self.configuration_status.setObjectName("configurationStatus")
+                self.configuration_status.setWordWrap(True)
+                page_layout.addWidget(self.configuration_status)
+                setup_links = QHBoxLayout()
+                self.open_configuration_button = QPushButton("Shapes, reference image and profiles", page)
+                self.open_diagnostics_button = QPushButton("Verify geometry in Diagnostics", page)
+                self.open_configuration_button.clicked.connect(lambda: self.navigation.setCurrentRow(1))
+                self.open_diagnostics_button.clicked.connect(lambda: self.navigation.setCurrentRow(3))
+                setup_links.addWidget(self.open_configuration_button)
+                setup_links.addWidget(self.open_diagnostics_button)
+                page_layout.addLayout(setup_links)
                 format_controls = QHBoxLayout()
                 self.resolution_selector = QComboBox(page)
                 self.resolution_selector.setObjectName("previewResolution")
@@ -1025,7 +1037,8 @@ class MainWindow(QMainWindow):
                         "1. Open Camera preview and select a verified camera or numeric index.\n"
                         "2. Choose a backend and format, then Start preview.\n"
                         "3. Check the image and delivered format, then Stop preview.\n"
-                        "4. Confirm preview to save the GUI setup.", page)
+                        "4. Confirm preview to save the GUI setup.\n"
+                        "5. Load or save a calibration profile here; use Diagnostics to check independent points.", page)
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open camera preview", page)
                     self.open_preview_button.clicked.connect(lambda: self.navigation.setCurrentRow(0))
@@ -1159,8 +1172,21 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.calibration_status)
                     page_layout.addWidget(self.calibration_detail)
                     page_layout.addWidget(self.calibration_compatibility)
-                    page_layout.addWidget(self.verification_group)
                 elif title == "Diagnostics":
+                    self.diagnostics_setup_status = QLabel(
+                        "Load a calibration profile in Device settings and start Camera preview. "
+                        "A delivered frame must match the saved resolution before verification.", page)
+                    self.diagnostics_setup_status.setWordWrap(True)
+                    self.diagnostics_open_preview_button = QPushButton("Open camera preview", page)
+                    self.diagnostics_open_profiles_button = QPushButton("Open profiles and reference images", page)
+                    self.diagnostics_open_preview_button.clicked.connect(
+                        lambda: self.navigation.setCurrentRow(0))
+                    self.diagnostics_open_profiles_button.clicked.connect(
+                        lambda: self.navigation.setCurrentRow(1))
+                    page_layout.addWidget(self.diagnostics_setup_status)
+                    page_layout.addWidget(self.diagnostics_open_preview_button)
+                    page_layout.addWidget(self.diagnostics_open_profiles_button)
+                    page_layout.addWidget(self.verification_group)
                     self.diagnostic_versions = QLabel(_version_text(), page)
                     self.diagnostic_versions.setWordWrap(True)
                     self.diagnostic_capture = QLabel("No preview session yet.", page)
@@ -1403,6 +1429,12 @@ class MainWindow(QMainWindow):
         self._calibration_compatibility_problem = problem
         if self.calibration_compatibility.text() != message:
             self.calibration_compatibility.setText(message)
+        profile_name = self._loaded_calibration_profile or "none"
+        self.configuration_status.setText(
+            f"Camera: {self._capture_state}. Calibration profile: {profile_name}. {message}")
+        self.diagnostics_setup_status.setText(
+            f"Profile: {profile_name}. {message} "
+            "Enter a known target coordinate below, then select its image point in Camera preview.")
         self.verification_units.setText(units_message)
         self.verify_reference_button.setEnabled(compatible)
         if not compatible and self._verification_capture_active:
@@ -1413,7 +1445,7 @@ class MainWindow(QMainWindow):
             self.preview_interaction_status.setText(
                 "Reference selection cancelled because the delivered camera resolution changed.")
             self.statusBar().clearMessage()
-            self.navigation.setCurrentRow(1)
+            self.navigation.setCurrentRow(3)
         self.calibration_grid_preview.set_verification(frame, self._verification_results)
 
     def _grid_expected_selected(self, x: float, y: float) -> None:
@@ -1481,7 +1513,7 @@ class MainWindow(QMainWindow):
             status = "No preview selection is active."
             self.preview_interaction_status.setText(status)
         self.statusBar().clearMessage()
-        self.navigation.setCurrentRow(1)
+        self.navigation.setCurrentRow(3 if verification_selection else 1)
 
     def _record_reference_verification(self, pixel_x: float, pixel_y: float) -> None:
         frame = self._loaded_calibration
@@ -1653,7 +1685,7 @@ class MainWindow(QMainWindow):
             self.preview_interaction_status.setText(status)
             self.calibration_status.setText(status)
             self.statusBar().clearMessage()
-            self.navigation.setCurrentRow(1)
+            self.navigation.setCurrentRow(3)
             return
         if not self.cancel_calibration_button.isEnabled():
             return
@@ -2010,6 +2042,8 @@ class MainWindow(QMainWindow):
     def _set_capture_state(self, state: str) -> None:
         self._capture_state = state
         self.capture_status.setText(f"Status: {state}")
+        if hasattr(self, "configuration_status"):
+            self._update_calibration_compatibility()
         self.statusBar().showMessage(f"Camera: {state}")
 
     def _update_setup_guide(self) -> None:

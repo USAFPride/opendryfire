@@ -765,10 +765,32 @@ def test_gui_grid_verification_reports_independent_point_errors_and_resolution_s
     assert window.calibration_grid_preview.references
     assert window._verification_results[0][6] < 0.01
     assert window.calibration_grid_preview.grab().toImage().isNull() is False
-    assert window.navigation.currentRow() == 1
+    assert window.navigation.currentRow() == 3
     assert not window._verification_capture_active
     assert "Recorded independent point" in window.preview_interaction_status.text()
     window._worker = None
+    window.close()
+
+
+def test_configuration_links_and_verification_live_on_diagnostics(app):
+    window = MainWindow()
+    window.show()
+    assert window.verification_group.parentWidget() is not window.device_settings_content
+    assert window.page_scroll_areas["Diagnostics"].widget().isAncestorOf(
+        window.verification_group)
+    assert "Calibration profile: none" in window.configuration_status.text()
+    window.open_configuration_button.click()
+    assert window.navigation.currentRow() == 1
+    assert window.shape_selector.isVisible()
+    assert window.calibration_profile.isVisible()
+    window.open_preview_button.click()
+    assert window.navigation.currentRow() == 0
+    window.open_diagnostics_button.click()
+    assert window.navigation.currentRow() == 3
+    assert window.verification_group.isVisible()
+    assert "no calibration profile loaded" in window.diagnostics_setup_status.text().lower()
+    window.diagnostics_open_profiles_button.click()
+    assert window.navigation.currentRow() == 1
     window.close()
 
 
@@ -801,7 +823,7 @@ def test_reference_selection_cancel_restores_verification_page(app, monkeypatch,
     assert window._verification_capture_active
     assert "Independent reference selection active" in window.preview_interaction_status.text()
     QTest.mouseClick(window.cancel_preview_selection_button, Qt.MouseButton.LeftButton)
-    assert window.navigation.currentRow() == 1
+    assert window.navigation.currentRow() == 3
     assert not window._verification_capture_active
     assert window._verification_results == []
     assert "cancelled; no point was added" in window.calibration_status.text()
@@ -849,7 +871,8 @@ def test_device_settings_controls_are_scroll_accessible_in_constrained_window(ap
         (1, (window.shape_selector, window.calibration_profile,
              window.load_calibration_button, window.save_calibration_button,
              window.begin_calibration_button, window.cancel_calibration_button,
-             window.calibration_compatibility, window.verification_x, window.verification_y,
+             window.calibration_compatibility)),
+        (3, (window.verification_x, window.verification_y,
              window.verify_reference_button, window.calibration_grid_preview,
              window.verification_results)),
         (5, (window.live_preview, window.live_events_start_button,
@@ -868,10 +891,11 @@ def test_device_settings_controls_are_scroll_accessible_in_constrained_window(ap
             top_left = control.mapTo(scroll.viewport(), QPoint(0, 0))
             visible = QRect(top_left, control.size()).intersected(scroll.viewport().rect())
             assert control.isVisible() and not visible.isEmpty(), control.objectName()
+    diagnostics_content = window.page_scroll_areas["Diagnostics"].widget()
     grid_top = window.calibration_grid_preview.mapTo(
-        window.device_settings_content, QPoint(0, 0))
+        diagnostics_content, QPoint(0, 0))
     result_top = window.verification_results.mapTo(
-        window.device_settings_content, QPoint(0, 0))
+        diagnostics_content, QPoint(0, 0))
     grid_rect = QRect(grid_top, window.calibration_grid_preview.size())
     result_rect = QRect(result_top, window.verification_results.size())
     assert grid_rect.bottom() < result_rect.top()
@@ -925,7 +949,9 @@ def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
     window.calibration_profile.setCurrentText("grid")
     window.load_calibration_button.click()
     window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
-    window.device_settings_scroll.ensureWidgetVisible(window.calibration_grid_preview)
+    window.navigation.setCurrentRow(3)
+    window.page_scroll_areas["Diagnostics"].ensureWidgetVisible(
+        window.calibration_grid_preview)
     app.processEvents()
 
     expected_grid_point = window.calibration_grid_preview.point_for_coordinates(0.3, 0.7)
@@ -955,7 +981,7 @@ def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
                    round(top + 144 * pixmap.height() * scale / 480))
     QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
     assert len(window._verification_results) == 1
-    assert window.navigation.currentRow() == 1
+    assert window.navigation.currentRow() == 3
 
     window._verification_results[0] = (192., 144., 0.5, 0.5, 1.25, -0.2, 1.0)
     window.calibration_grid_preview.set_verification(frame, window._verification_results)

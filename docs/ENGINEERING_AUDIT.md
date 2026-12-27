@@ -1382,3 +1382,15 @@ can be selected at a time; combining multiple shapes into a composite scene
 is not supported. The rectangular `TargetSpec` bounds are not a general
 silhouette model. These GUI checks do not change shape definitions, calibration
 formats, optical detection or scoring.
+
+#### Configuration workflow consolidation
+
+Independent reference-grid verification now appears in Diagnostics. Camera
+preview shows active capture and calibration compatibility status and links
+directly to profile and shape controls or Diagnostics. Diagnostics links back
+to preview and profiles; selecting or cancelling an independent point returns
+to Diagnostics. Camera preview, Device settings and Diagnostics retain scrolling
+layouts. The camera worker, homography, saved calibration markers, profile files,
+shape rendering and local image loading are unchanged. Synthetic GUI regression
+checks cover the new navigation and verification placement; camera hardware
+behavior remains unobserved.
