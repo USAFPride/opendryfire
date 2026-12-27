@@ -1139,3 +1139,30 @@ and links back to preview and profiles. Point selection uses the existing
 preview and returns to Diagnostics after recording or cancellation. These three
 pages scroll when space is limited. The camera worker, saved `TargetFrame` and
 geometry mapping service remain shared across the workflow.
+
+### Dimensioned raster artwork presets
+
+The local reference-image panel accepts PNG, JPEG, BMP and GIF drawings. Qt
+decodes static images with automatic orientation handling and keeps their source
+pixel aspect ratio; GIF preview retains animation. Before decoding, the panel
+rejects invalid dimensions, sources above 40 megapixels and files above 100 MB.
+The preview lets the operator click two endpoints for a horizontal or vertical
+pixel span, or enter the span directly. The operator types a physical dimension
+with an explicit imperial or metric unit, reviews it, and confirms each retained
+measurement. Editing either the text or span clears its confirmation.
+
+`artwork.py` parses decimal and fractional lengths to millimetres. It accepts
+mm, cm, m, in and ft, and rejects unitless, nonpositive or malformed values.
+A scaled preset requires confirmed horizontal and vertical spans whose derived
+millimetres-per-pixel values agree within 2%. This is a consistency check, not
+a claim that the drawing is orthographic or printed at actual size. The operator
+can mark a drawing "not to scale"; confirmed physical dimensions are retained
+without assigning a global image scale.
+
+Presets are versioned JSON under `~/.dryfire/artwork-presets`, written with the
+existing atomic JSON helper. They contain a name, absolute local source path,
+SHA-256 fingerprint, decoded image size, scale mode and reviewed measurements.
+Users can load, edit, duplicate and delete presets; deletion keeps the source
+image. Missing or changed sources require locating the image and reconfirming
+measurements before saving. These presets are independent of camera calibration,
+target scoring and GUI preferences. No OCR, SVG or PDF interpretation is used.

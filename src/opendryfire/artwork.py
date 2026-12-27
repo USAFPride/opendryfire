@@ -1,0 +1,205 @@
+"""Local dimensioned artwork presets; no camera or scoring semantics."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .storage import atomic_write_json
+
+SCHEMA_VERSION = 1
+MAX_PIXELS = 40_000_000
+MAX_SOURCE_BYTES = 100_000_000
+EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif"}
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,79}\Z")
+_VALUE = re.compile(
+    r"\s*(?:(\d+(?:\.\d+)?)\s+)?(\d+)/(\d+)\s*(mm|cm|m|in|inch|inches|\"|ft|feet|')?\s*\Z"
+    r"|\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|\"|ft|feet|')\s*\Z",
+    re.IGNORECASE,
+)
+_UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0,
+            "in": 25.4, "inch": 25.4, "inches": 25.4, '"': 25.4,
+            "ft": 304.8, "feet": 304.8, "'": 304.8}
+
+
+def parse_measurement(text: str) -> float:
+    """Return positive millimetres; never guess an omitted unit."""
+    match = _VALUE.fullmatch(text)
+    if not match:
+        raise ValueError("Enter a positive measurement with a unit, e.g. 1 3/8 in or 35 mm.")
+    whole, numerator, denominator, fractional_unit, decimal, decimal_unit = match.groups()
+    unit = (fractional_unit or decimal_unit or "").lower()
+    if not unit:
+        raise ValueError("Measurement unit is required (mm, cm, m, in or ft).")
+    if numerator is not None:
+        bottom = int(denominator)
+        if bottom == 0:
+            raise ValueError("Fraction denominator must be greater than zero.")
+        value = float(whole or 0) + int(numerator) / bottom
+    else:
+        value = float(decimal)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("Measurement must be finite and greater than zero.")
+    result = value * _UNIT_MM[unit]
+    if not math.isfinite(result):
+        raise ValueError("Measurement is too large.")
+    return result
+
+
+def validate_source(path: Path, width: int, height: int) -> str:
+    path = Path(path)
+    if path.suffix.lower() not in EXTENSIONS:
+        raise ValueError("Choose a PNG, JPEG, BMP or GIF image.")
+    if type(width) is not int or type(height) is not int or not 0 < width <= MAX_PIXELS or not 0 < height <= MAX_PIXELS or width * height > MAX_PIXELS:
+        raise ValueError("Decoded image exceeds the 40 megapixel limit or has invalid dimensions.")
+    if path.stat().st_size > MAX_SOURCE_BYTES:
+        raise ValueError("Image file exceeds the 100 MB limit.")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class Dimension:
+    text: str
+    span_px: float
+    confirmed: bool = False
+
+    @property
+    def millimetres(self) -> float:
+        return parse_measurement(self.text)
+
+    def validate(self) -> None:
+        if (type(self.text) is not str or type(self.confirmed) is not bool or
+                type(self.span_px) not in (int, float) or
+                not math.isfinite(self.span_px) or self.span_px <= 0):
+            raise ValueError("Measurement pixel span must be finite and positive.")
+        self.millimetres
+
+
+@dataclass(frozen=True)
+class ArtworkPreset:
+    name: str
+    source_path: str
+    fingerprint: str
+    image_size: tuple[int, int]
+    not_to_scale: bool
+    horizontal: Dimension | None = None
+    vertical: Dimension | None = None
+    version: int = SCHEMA_VERSION
+
+    def validate(self) -> None:
+        if type(self.name) is not str or not _NAME.fullmatch(self.name):
+            raise ValueError("Preset name must be 1–80 letters, numbers, spaces, _ or -.")
+        if (type(self.source_path) is not str or type(self.fingerprint) is not str or
+                not Path(self.source_path).is_absolute() or
+                not re.fullmatch(r"[0-9a-f]{64}", self.fingerprint)):
+            raise ValueError("Preset needs an absolute source path and SHA-256 fingerprint.")
+        w, h = self.image_size
+        if type(w) is not int or type(h) is not int or not (0 < w and 0 < h and w * h <= MAX_PIXELS):
+            raise ValueError("Preset image dimensions are invalid.")
+        if (type(self.not_to_scale) is not bool or type(self.version) is not int or
+                self.version != SCHEMA_VERSION):
+            raise ValueError("Unsupported preset version or scale mode.")
+        for dimension in (self.horizontal, self.vertical):
+            if dimension is not None:
+                dimension.validate()
+                if not dimension.confirmed:
+                    raise ValueError("Confirm or correct every retained measurement before saving.")
+        if not self.not_to_scale:
+            if self.horizontal is None or self.vertical is None:
+                raise ValueError("Scaled drawings require confirmed horizontal and vertical spans.")
+            x_scale = self.horizontal.millimetres / self.horizontal.span_px
+            y_scale = self.vertical.millimetres / self.vertical.span_px
+            error = abs(x_scale - y_scale) / max(x_scale, y_scale)
+            if error > 0.02:
+                raise ValueError(f"Drawing scales disagree by {error:.1%}; check dimensions or mark not to scale.")
+
+    @property
+    def millimetres_per_pixel(self) -> float | None:
+        self.validate()
+        if self.not_to_scale:
+            return None
+        assert self.horizontal is not None and self.vertical is not None
+        return (self.horizontal.millimetres / self.horizontal.span_px +
+                self.vertical.millimetres / self.vertical.span_px) / 2
+
+    def source_problem(self) -> str | None:
+        try:
+            fingerprint = validate_source(Path(self.source_path), *self.image_size)
+        except (OSError, ValueError):
+            return "Source image is missing or unreadable; locate the original file."
+        if fingerprint != self.fingerprint:
+            return "Source image changed; review measurements and confirm the replacement."
+        return None
+
+    def to_dict(self) -> dict:
+        self.validate()
+        def encode(value: Dimension | None) -> dict | None:
+            return None if value is None else {"text": value.text, "span_px": value.span_px,
+                                                "confirmed": value.confirmed}
+        return {"version": self.version, "name": self.name, "source_path": self.source_path,
+                "fingerprint": self.fingerprint, "image_size": list(self.image_size),
+                "not_to_scale": self.not_to_scale, "horizontal": encode(self.horizontal),
+                "vertical": encode(self.vertical)}
+
+    @classmethod
+    def from_dict(cls, data: object) -> "ArtworkPreset":
+        if not isinstance(data, dict) or set(data) != {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}:
+            raise ValueError("Preset has an invalid schema.")
+        def decode(value: object) -> Dimension | None:
+            if value is None:
+                return None
+            if not isinstance(value, dict) or set(value) != {"text", "span_px", "confirmed"} or type(value["confirmed"]) is not bool or type(value["span_px"]) not in (int, float) or type(value["text"]) is not str:
+                raise ValueError("Preset measurement is invalid.")
+            return Dimension(**value)
+        size = data["image_size"]
+        if not isinstance(size, list) or len(size) != 2:
+            raise ValueError("Preset image dimensions are invalid.")
+        if type(data["name"]) is not str or type(data["source_path"]) is not str or type(data["fingerprint"]) is not str or type(data["version"]) is not int:
+            raise ValueError("Preset fields are invalid.")
+        preset = cls(data["name"], data["source_path"], data["fingerprint"], tuple(size),
+                     data["not_to_scale"], decode(data["horizontal"]), decode(data["vertical"]), data["version"])
+        preset.validate()
+        return preset
+
+
+def presets_dir(root: Path | None = None) -> Path:
+    return (root if root is not None else Path.home() / ".dryfire") / "artwork-presets"
+
+
+def preset_path(name: str, root: Path | None = None) -> Path:
+    if not _NAME.fullmatch(name):
+        raise ValueError("Invalid preset name.")
+    return presets_dir(root) / f"{name}.json"
+
+
+def list_presets(root: Path | None = None) -> list[str]:
+    return sorted((path.stem for path in presets_dir(root).glob("*.json") if _NAME.fullmatch(path.stem)), key=str.casefold)
+
+
+def save_preset(preset: ArtworkPreset, root: Path | None = None) -> None:
+    atomic_write_json(preset_path(preset.name, root), preset.to_dict())
+
+
+def load_preset(name: str, root: Path | None = None) -> ArtworkPreset:
+    return ArtworkPreset.from_dict(json.loads(preset_path(name, root).read_text(encoding="utf-8")))
+
+
+def duplicate_preset(name: str, new_name: str, root: Path | None = None) -> ArtworkPreset:
+    destination = preset_path(new_name, root)
+    if destination.exists():
+        raise ValueError("Destination preset already exists.")
+    copy = replace(load_preset(name, root), name=new_name)
+    save_preset(copy, root)
+    return copy
+
+
+def delete_preset(name: str, root: Path | None = None) -> None:
+    preset_path(name, root).unlink()

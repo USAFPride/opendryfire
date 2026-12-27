@@ -1394,3 +1394,18 @@ layouts. The camera worker, homography, saved calibration markers, profile files
 shape rendering and local image loading are unchanged. Synthetic GUI regression
 checks cover the new navigation and verification placement; camera hardware
 behavior remains unobserved.
+
+#### Dimensioned artwork preset workflow
+
+The reference-image panel now provides raster import, endpoint-based pixel span
+selection, explicit physical measurement entry and confirmation, scale agreement
+validation, a not-to-scale mode and local preset management. `artwork.py` owns
+measurement parsing, the versioned schema, source fingerprinting and CRUD;
+`storage.atomic_write_json` performs durable writes. The source artwork is not
+copied into the package or preset directory. Missing or changed source files
+are reported and require review before a replacement can be saved. No new
+dependencies, OCR, vector/PDF parsing, camera mapping or scoring behavior were
+introduced. Synthetic tests cover parser errors, schema and source validation,
+CRUD and GUI review/navigation; they do not establish behavior for every image
+codec or physical drawing. Windows and Raspberry Pi GUI rendering still require
+platform observation.
