@@ -741,6 +741,104 @@ def test_saved_artwork_preset_restores_in_new_window(app, monkeypatch, tmp_path)
     second.close()
 
 
+def test_home_reference_selection_restores_and_links_to_workflow(app, monkeypatch, tmp_path):
+    from PySide6.QtGui import QImage
+    from opendryfire import artwork
+
+    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "presets")
+    image_path = tmp_path / "reference.png"
+    image = QImage(100, 50, QImage.Format.Format_RGB32)
+    image.fill(0xFF445566)
+    assert image.save(str(image_path))
+    preset = artwork.ArtworkPreset(
+        "Plan view", str(image_path.resolve()), artwork.validate_source(image_path, 100, 50),
+        (100, 50), True)
+    artwork.save_preset(preset)
+    first = MainWindow()
+    first.show()
+    assert first.navigation.item(0).text() == "Home"
+    assert first.navigation.item(1).text() == "Settings"
+    assert first.home_reference.itemText(0) == "Built-in definitions"
+    assert first.home_reference.itemText(3) == "Imported artwork presets"
+    assert first.home_reference.model().item(0).isEnabled() is False
+    assert first.home_reference.model().item(3).isEnabled() is False
+    first.home_reference.setCurrentIndex(first.home_reference.findData("preset:Plan view"))
+    assert first.home_image_preview.image_path == image_path
+    assert first.home_image_preview.isVisible()
+    assert not first.home_shape_preview.isVisible()
+    first.home_artwork_button.click()
+    assert first.navigation.currentRow() == 1
+    first.open_preview_button.click()
+    first.home_live_events_button.click()
+    assert first.navigation.currentRow() == 5
+    first.close()
+    second = MainWindow()
+    assert second.home_reference.currentData() == "preset:Plan view"
+    assert second.home_image_preview.image_path == image_path
+    second.home_reference.setCurrentIndex(second.home_reference.findData("builtin:b8"))
+    assert second.home_shape_preview.target_spec.key == "b8"
+    second.close()
+
+
+def test_camera_refresh_preserves_explicit_selection_and_numeric_fallback(
+        app, monkeypatch):
+    from opendryfire import devices
+
+    found = [devices.VideoDevice(2, "Camera A"), devices.VideoDevice(4, "Camera B")]
+    monkeypatch.setattr(devices, "list_devices", lambda: found)
+    first = MainWindow()
+    assert first.camera_choice.count() == 3
+    first.camera_choice.setCurrentIndex(first.camera_choice.findData(4))
+    assert first._selected_preferences().camera_index == 4
+    assert not first.camera_index.isEnabled()
+    first.refresh_cameras_button.click()
+    assert first.camera_choice.currentData() == 4
+    active_camera = object()
+    first._worker = active_camera
+    first.refresh_camera_devices()
+    assert first.camera_choice.currentData() == 4
+    assert "Stop the active preview" in first.discovered_devices.text()
+    first._worker = None
+    found[:] = [devices.VideoDevice(2, "Camera A"), devices.VideoDevice(4, "Different camera")]
+    first.refresh_cameras_button.click()
+    assert first.camera_choice.currentData() is None
+    assert first.camera_index.value() == 4
+    assert "no longer verified" in first.discovered_devices.text()
+    assert first._selected_preferences().camera_index == 4
+    first.close()
+    second = MainWindow()
+    assert second.camera_choice.currentData() is None
+    assert second.camera_index.value() == 4
+    second.camera_index.setValue(7)
+    assert second._selected_preferences().camera_index == 7
+    second.close()
+    third = MainWindow()
+    assert third.camera_index.value() == 7
+    third.close()
+
+
+def test_verified_camera_identity_restores_only_when_stable_id_matches(app, monkeypatch):
+    from opendryfire import devices
+
+    found = [devices.VideoDevice(3, "Named camera", stable_id="device-a")]
+    monkeypatch.setattr(devices, "list_devices", lambda: found)
+    first = MainWindow()
+    first.camera_choice.setCurrentIndex(first.camera_choice.findData(3))
+    first.close()
+    second = MainWindow()
+    assert second.camera_choice.currentData() == 3
+    assert "Named camera" in second.camera_choice.currentText()
+    found[:] = [devices.VideoDevice(3, "Named camera", stable_id="device-b")]
+    second.refresh_camera_devices()
+    assert second.camera_choice.currentData() is None
+    second.close()
+    third = MainWindow()
+    assert third.camera_choice.currentData() is None
+    assert third.camera_index.value() == 3
+    assert "no longer verified" in third.discovered_devices.text()
+    third.close()
+
+
 @pytest.mark.parametrize("suffix", ["png", "jpg", "bmp"])
 def test_static_raster_artwork_import_preserves_source_ratio(app, tmp_path, suffix):
     from PySide6.QtGui import QImage
@@ -1366,7 +1464,10 @@ def test_live_events_actual_start_reuses_existing_camera_worker(app, monkeypatch
     active_camera = FakeWorker()
     window._worker = active_camera
     window._capture_state = "Capturing"
-    window.live_events_start_button.click()
+    window.home_start_recording_button.click()
+    assert not window._live_events_active
+    window._setup_frame_seen = True
+    window.home_start_recording_button.click()
     assert len(constructions) == 1
     assert window._worker is active_camera and window._live_events_active
     assert "reusing the active camera" in window.live_event_status.text()

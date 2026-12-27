@@ -1166,3 +1166,27 @@ Users can load, edit, duplicate and delete presets; deletion keeps the source
 image. Missing or changed sources require locating the image and reconfirming
 measurements before saving. These presets are independent of camera calibration,
 target scoring and GUI preferences. No OCR, SVG or PDF interpretation is used.
+
+### Consolidated Home workflow
+
+Home combines a grouped selector for built-in reference definitions and saved
+artwork presets, the existing live camera preview, delivered-format and
+calibration status, and direct actions for artwork management, Diagnostics and
+Live Events. Built-in definitions remain distinct from imported artwork;
+selecting artwork displays its local image and reviewed drawing scale but does
+not create scoring geometry or a camera calibration. The last Home reference is
+stored in versioned `reference-choice.json` beside `gui.json` and restored when
+available. Missing artwork remains selectable with an actionable source warning.
+
+Home's camera selector lists only verified names as selectable named devices;
+numeric index remains explicit fallback. Device refresh updates names without
+restarting and does not touch an active camera worker. A named selection is
+retained only while its index, display name and available stable ID still match;
+otherwise the numeric index remains and the user is told to confirm the preview.
+The last chosen camera index and identity are stored in versioned
+`camera-choice.json`, separately from confirmed GUI preview preferences.
+Advanced backend and format controls, calibration profiles and artwork editing
+reside in Settings; independent geometric checks remain in Diagnostics. Home's
+record action requires a delivered frame from the current running preview and
+reuses that same worker through the existing Live Events path. The scrollable
+Home layout supports reduced window sizes.

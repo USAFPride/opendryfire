@@ -1409,3 +1409,18 @@ introduced. Synthetic tests cover parser errors, schema and source validation,
 CRUD and GUI review/navigation; they do not establish behavior for every image
 codec or physical drawing. Windows and Raspberry Pi GUI rendering still require
 platform observation.
+
+#### Consolidated Home and camera selection
+
+The first page is now Home. Synthetic GUI coverage checks grouped built-in and
+artwork choices, restored reference and camera choices, named multi-camera
+discovery, identity-preserving refresh, numeric fallback on identity change,
+direct Live Events navigation and reuse of the active preview worker for Home
+recording. Settings holds advanced camera format, artwork and calibration
+controls; Diagnostics retains independent verification. Reference and camera
+choice files are separate from `gui.json`, calibration and artwork presets.
+These GUI tests do not establish that a platform driver will deliver the
+requested camera or that a numeric index retains the same physical device
+between launches. The operator must inspect the live preview before Home
+recording. No dependency, geometry, scoring or optical pipeline changes were
+made.
