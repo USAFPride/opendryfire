@@ -527,6 +527,87 @@ def test_shape_selector_renders_library_regions_without_changing_profile(app):
     window.close()
 
 
+def test_reference_image_loads_preserves_ratio_and_renders_responsively(app):
+    from pathlib import Path
+    from opendryfire.gui import ReferenceImagePreview
+
+    asset = Path(__file__).parents[2] / "docs" / "media" / "irl-demo.gif"
+    source_bytes = asset.read_bytes()
+    assert source_bytes[:6] in (b"GIF87a", b"GIF89a")
+    source_width = int.from_bytes(source_bytes[6:8], "little")
+    source_height = int.from_bytes(source_bytes[8:10], "little")
+    assert (source_width, source_height) == (440, 248)
+
+    preview = ReferenceImagePreview()
+    preview.load_image(asset)
+    preview.resize(440, 248)
+    preview.show()
+    app.processEvents()
+
+    assert preview.movie.isValid()
+    assert preview.original_size.width() == source_width
+    assert preview.original_size.height() == source_height
+    assert preview.aspect_ratio == pytest.approx(source_width / source_height)
+    assert preview.movie.scaledSize().width() / preview.movie.scaledSize().height() == pytest.approx(
+        preview.aspect_ratio)
+    assert not preview.grab().toImage().isNull()
+
+    preview.resize(300, 300)
+    app.processEvents()
+    scaled = preview.movie.scaledSize()
+    assert scaled.width() <= preview.image_label.width()
+    assert scaled.height() <= preview.image_label.height()
+    # QMovie uses integer output dimensions; any remaining ratio error is
+    # bounded to less than one output pixel.
+    ratio_error_pixels = abs(
+        scaled.width() * source_height - scaled.height() * source_width)
+    assert ratio_error_pixels <= max(source_width, source_height)
+    assert not preview.grab().toImage().isNull()
+    preview.close()
+
+
+def test_reference_image_shape_selector_loads_local_file_separately_from_profile(
+        app, monkeypatch):
+    from pathlib import Path
+
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    shape_key = window.shape_selector.currentData()
+    profile = window.calibration_profile.currentText()
+    image_index = window.shape_selector.findData("reference:local")
+    assert image_index >= 0
+    window.shape_selector.setCurrentIndex(image_index)
+    app.processEvents()
+    assert window.reference_image_group.isVisible()
+    assert window.reference_image_preview.movie is None
+    assert "No user-specific reference scale is assumed" in window.reference_image_dimensions.text()
+
+    source_path = Path(__file__).parents[2] / "docs" / "media" / "irl-demo.gif"
+    monkeypatch.setattr(
+        "opendryfire.gui.QFileDialog.getOpenFileName",
+        lambda *_args, **_kwargs: (str(source_path), "Images (*.gif)"),
+    )
+    window.choose_reference_image_button.click()
+    app.processEvents()
+    assert window.reference_image_preview.isVisible()
+    assert window.reference_image_preview.image_path == source_path
+    assert "440 × 248 pixels" in window.reference_image_dimensions.text()
+    assert "1.7742:1" in window.reference_image_dimensions.text()
+    assert "18.11 × 29.92 in" in window.reference_image_dimensions.text()
+    assert "physical reference size and scale are not inferred" in (
+        window.reference_image_dimensions.text())
+    assert window.calibration_profile.currentText() == profile
+    assert "not interpreted" in window.reference_image_note.text()
+
+    window.shape_selector.setCurrentIndex(window.shape_selector.findData(shape_key))
+    app.processEvents()
+    assert not window.reference_image_group.isVisible()
+    assert window.shape_preview.isVisible()
+    assert window.calibration_profile.currentText() == profile
+    window.close()
+
+
 def test_loading_and_switching_calibration_profiles_restores_reference_markers(
         app, monkeypatch, tmp_path):
     import numpy as np
@@ -575,6 +656,381 @@ def test_loading_and_switching_calibration_profiles_restores_reference_markers(
         for y in range(image.height()) for x in range(image.width())
     )
     assert window.shape_selector.currentData() == "uspsa"
+    window.close()
+
+
+def _perspective_grid_frame(perspective=True):
+    import numpy as np
+    from opendryfire.geometry import TargetFrame, build_homography
+
+    target_grid = [(x, y) for y in (0., 0.25, 0.5, 0.75, 1.)
+                   for x in (0., 0.25, 0.5, 0.75, 1.)]
+    target_corners = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)]
+    target_to_image = np.asarray(
+        ((500., 50., 100.), (20., 420., 80.), (0.2, 0.1, 1.))
+        if perspective else
+        ((400., 0., 100.), (0., 400., 40.), (0., 0., 1.)), dtype=np.float64)
+
+    def project(point):
+        vector = target_to_image @ np.asarray((*point, 1.), dtype=np.float64)
+        return float(vector[0] / vector[2]), float(vector[1] / vector[2])
+
+    image_corners = [project(point) for point in target_corners]
+    frame = TargetFrame(
+        build_homography(image_corners, target_corners), "synthetic perspective grid",
+        (640, 480), target_key="generic-playfield",
+        image_points=tuple(image_corners), target_points=tuple(target_corners),
+    )
+    independent = [(x, y, *project((x, y))) for x, y in target_grid
+                   if x not in (0., 1.) and y not in (0., 1.)]
+    return frame, independent, project
+
+
+@pytest.mark.parametrize("perspective", [False, True])
+def test_calibration_maps_independent_rectangular_grid_points(perspective):
+    frame, independent, _project = _perspective_grid_frame(perspective)
+    assert len(independent) == 9
+    errors = []
+    for expected_x, expected_y, pixel_x, pixel_y in independent:
+        mapped_x, mapped_y = frame.to_target(pixel_x, pixel_y)
+        errors.append(((mapped_x - expected_x) ** 2 + (mapped_y - expected_y) ** 2) ** 0.5)
+        assert mapped_x == pytest.approx(expected_x, abs=1e-7)
+        assert mapped_y == pytest.approx(expected_y, abs=1e-7)
+    assert max(errors) < 1e-7
+    perturbed = frame.to_target(independent[4][2] + 4., independent[4][3] - 3.)
+    assert ((perturbed[0] - independent[4][0]) ** 2
+            + (perturbed[1] - independent[4][1]) ** 2) ** 0.5 > 0.005
+
+
+def test_gui_grid_verification_reports_independent_point_errors_and_resolution_state(
+        app, monkeypatch, tmp_path):
+    import numpy as np
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from opendryfire import gui
+
+    frame, independent, project = _perspective_grid_frame()
+    profile_path = tmp_path / "calibration" / "grid.json"
+    frame.save(profile_path)
+    monkeypatch.setattr(gui, "calibration_path",
+                        lambda root=None, name="default": profile_path)
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    window.calibration_profile.setCurrentText("grid")
+    window.load_calibration_button.click()
+    assert not window._calibration_compatible
+    assert "Unverified" in window.calibration_compatibility.text()
+    assert "Selected capture request" in window.calibration_compatibility.text()
+    assert not window.verify_reference_button.isEnabled()
+
+    class FrameWorker:
+        error = None
+        delivery_status = (640, 480, 30.0)
+        width, height, fps = 640, 480, 30
+        read_failures_total = 0
+        def latest_frame(self): return np.zeros((480, 640, 3), dtype=np.uint8)
+        def isRunning(self): return True
+        def _elapsed(self, _event): pass
+
+    window._worker = FrameWorker()
+    window._consume_frame()
+    window._capture_state = "Capturing"
+    assert window._calibration_compatible
+    assert "640×480" in window.calibration_compatibility.text()
+    window.preview.resize(320, 240)
+    app.processEvents()
+    assert window._delivered_frame_size == (640, 480)
+    assert window._calibration_compatible
+    assert window.verify_reference_button.isEnabled()
+
+    known_x, known_y, pixel_x, pixel_y = independent[4]
+    window.verification_x.setValue(known_x)
+    window.verification_y.setValue(known_y)
+    window.verify_reference_button.click()
+    assert window.navigation.currentRow() == 0
+    assert window._verification_capture_active
+    assert window.cancel_preview_selection_button.isEnabled()
+    assert "Independent reference selection active" in window.preview_interaction_status.text()
+    pixmap = window.preview.pixmap()
+    scale = min(window.preview.width() / pixmap.width(),
+                window.preview.height() / pixmap.height())
+    left = (window.preview.width() - pixmap.width() * scale) / 2
+    top = (window.preview.height() - pixmap.height() * scale) / 2
+    click = QPoint(round(left + pixel_x * pixmap.width() * scale / 640),
+                   round(top + pixel_y * pixmap.height() * scale / 480))
+    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
+    assert "Independent points: 1" in window.verification_results.toPlainText()
+    assert "RMS error" in window.verification_results.toPlainText()
+    assert window.calibration_grid_preview.references
+    assert window._verification_results[0][6] < 0.01
+    assert window.calibration_grid_preview.grab().toImage().isNull() is False
+    assert window.navigation.currentRow() == 1
+    assert not window._verification_capture_active
+    assert "Recorded independent point" in window.preview_interaction_status.text()
+    window._worker = None
+    window.close()
+
+
+def test_reference_selection_cancel_restores_verification_page(app, monkeypatch, tmp_path):
+    import numpy as np
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_path = tmp_path / "calibration" / "profile.json"
+    TargetFrame(np.eye(3), "fixture", (640, 480),
+                target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.))).save(profile_path)
+    monkeypatch.setattr(gui, "calibration_path",
+                        lambda root=None, name="default": profile_path)
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    window._delivered_frame_size = (640, 480)
+    window.load_calibration()
+    window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+
+    class ActiveWorker:
+        def isRunning(self): return True
+
+    window._worker = ActiveWorker()
+    window._capture_state = "Capturing"
+    QTest.mouseClick(window.verify_reference_button, Qt.MouseButton.LeftButton)
+    assert window.navigation.currentRow() == 0
+    assert window._verification_capture_active
+    assert "Independent reference selection active" in window.preview_interaction_status.text()
+    QTest.mouseClick(window.cancel_preview_selection_button, Qt.MouseButton.LeftButton)
+    assert window.navigation.currentRow() == 1
+    assert not window._verification_capture_active
+    assert window._verification_results == []
+    assert "cancelled; no point was added" in window.calibration_status.text()
+    window._worker = None
+    window.close()
+
+
+def test_reference_selection_reports_inactive_camera_without_navigation(app, monkeypatch, tmp_path):
+    import numpy as np
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_path = tmp_path / "calibration" / "profile.json"
+    TargetFrame(np.eye(3), "fixture", (640, 480),
+                target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.))).save(profile_path)
+    monkeypatch.setattr(gui, "calibration_path",
+                        lambda root=None, name="default": profile_path)
+    window = MainWindow()
+    window.navigation.setCurrentRow(1)
+    window._delivered_frame_size = (640, 480)
+    window.load_calibration()
+    assert window.verify_reference_button.isEnabled()
+    QTest.mouseClick(window.verify_reference_button, Qt.MouseButton.LeftButton)
+    assert window.navigation.currentRow() == 1
+    assert not window._verification_capture_active
+    assert "active camera preview is required" in window.calibration_compatibility.text()
+    assert "Start camera preview" in window.calibration_status.text()
+    window.close()
+
+
+def test_device_settings_controls_are_scroll_accessible_in_constrained_window(app):
+    from PySide6.QtCore import QPoint, QRect
+
+    window = MainWindow()
+    window.resize(620, 400)
+    window.show()
+    app.processEvents()
+    assert window.width() == 620
+    assert window.height() == 400
+    page_controls = (
+        (0, (window.cancel_preview_selection_button, window.preview,
+             window.start_button, window.verify_preview_button)),
+        (1, (window.shape_selector, window.calibration_profile,
+             window.load_calibration_button, window.save_calibration_button,
+             window.begin_calibration_button, window.cancel_calibration_button,
+             window.calibration_compatibility, window.verification_x, window.verification_y,
+             window.verify_reference_button, window.calibration_grid_preview,
+             window.verification_results)),
+        (5, (window.live_preview, window.live_events_start_button,
+             window.session_start_button, window.session_copy_button,
+             window.live_event_history)),
+    )
+    for page_index, controls in page_controls:
+        window.navigation.setCurrentRow(page_index)
+        app.processEvents()
+        scroll = window.page_scroll_areas[window.navigation.item(page_index).text()]
+        assert scroll.isVisible() and scroll.widgetResizable()
+        assert scroll.verticalScrollBar().maximum() > 0
+        for control in controls:
+            scroll.ensureWidgetVisible(control)
+            app.processEvents()
+            top_left = control.mapTo(scroll.viewport(), QPoint(0, 0))
+            visible = QRect(top_left, control.size()).intersected(scroll.viewport().rect())
+            assert control.isVisible() and not visible.isEmpty(), control.objectName()
+    grid_top = window.calibration_grid_preview.mapTo(
+        window.device_settings_content, QPoint(0, 0))
+    result_top = window.verification_results.mapTo(
+        window.device_settings_content, QPoint(0, 0))
+    grid_rect = QRect(grid_top, window.calibration_grid_preview.size())
+    result_rect = QRect(result_top, window.verification_results.size())
+    assert grid_rect.bottom() < result_rect.top()
+    window.close()
+
+
+def test_reference_grid_distinguishes_expected_mapped_and_error_connector(app):
+    from opendryfire.gui import CalibrationGridPreview, TargetFrame
+    import numpy as np
+
+    frame = TargetFrame(np.eye(3), "grid fixture", (640, 480),
+                        target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.)))
+    grid = CalibrationGridPreview()
+    grid.resize(500, 280)
+    grid.set_verification(frame, [(40., 50., 0.2, 0.25, 0.72, 0.75, 0.72)])
+    grid.show()
+    app.processEvents()
+    image = grid.grab().toImage()
+    colors = [image.pixelColor(x, y) for y in range(image.height())
+              for x in range(image.width())]
+    assert any(color.green() > 150 and color.red() < 80 for color in colors)
+    assert any(color.red() > 180 and color.green() < 130 for color in colors)
+    assert any(90 < color.red() < 190 and 40 < color.blue() < 200 for color in colors)
+    expected = grid.point_for_coordinates(0.2, 0.25)
+    mapped = grid.point_for_coordinates(0.72, 0.75)
+    assert expected != mapped
+    grid.close()
+
+
+def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
+        app, monkeypatch, tmp_path):
+    import numpy as np
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_path = tmp_path / "calibration" / "grid.json"
+    frame = TargetFrame(
+        np.asarray(((1 / 640, 0., 0.), (0., -1 / 480, 1.), (0., 0., 1.))),
+        "grid fixture", (640, 480), target_key="generic-playfield",
+        target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.)),
+    )
+    frame.save(profile_path)
+    monkeypatch.setattr(gui, "calibration_path",
+                        lambda root=None, name="default": profile_path)
+    window = MainWindow()
+    window.show()
+    window.navigation.setCurrentRow(1)
+    window._delivered_frame_size = (640, 480)
+    window.calibration_profile.setCurrentText("grid")
+    window.load_calibration_button.click()
+    window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+    window.device_settings_scroll.ensureWidgetVisible(window.calibration_grid_preview)
+    app.processEvents()
+
+    expected_grid_point = window.calibration_grid_preview.point_for_coordinates(0.3, 0.7)
+    QTest.mouseClick(window.calibration_grid_preview, Qt.MouseButton.LeftButton,
+                     pos=QPoint(round(expected_grid_point.x()), round(expected_grid_point.y())))
+    assert window.verification_x.value() == pytest.approx(0.3, abs=0.01)
+    assert window.verification_y.value() == pytest.approx(0.7, abs=0.01)
+    assert "Expected grid coordinate selected" in window.verification_pick_status.text()
+    assert "Expected reference" in window.calibration_grid_legend.text()
+    assert "Mapped camera point" in window.calibration_grid_legend.text()
+    assert "connector" in window.calibration_grid_legend.text()
+    assert "outside grid" in window.calibration_grid_legend.text()
+
+    class ActiveWorker:
+        def isRunning(self): return True
+
+    window._worker = ActiveWorker()
+    window._capture_state = "Capturing"
+    window.verify_reference_button.click()
+    assert window.navigation.currentRow() == 0
+    pixmap = window.preview.pixmap()
+    scale = min(window.preview.width() / pixmap.width(),
+                window.preview.height() / pixmap.height())
+    left = (window.preview.width() - pixmap.width() * scale) / 2
+    top = (window.preview.height() - pixmap.height() * scale) / 2
+    click = QPoint(round(left + 192 * pixmap.width() * scale / 640),
+                   round(top + 144 * pixmap.height() * scale / 480))
+    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
+    assert len(window._verification_results) == 1
+    assert window.navigation.currentRow() == 1
+
+    window._verification_results[0] = (192., 144., 0.5, 0.5, 1.25, -0.2, 1.0)
+    window.calibration_grid_preview.set_verification(frame, window._verification_results)
+    assert window.calibration_grid_preview.out_of_bounds_indices == (1,)
+    out_of_bounds_image = window.calibration_grid_preview.grab().toImage()
+    assert any(
+        (lambda color: color.red() > 200 and 90 < color.green() < 200
+         and color.blue() < 80)(out_of_bounds_image.pixelColor(x, y))
+        for y in range(out_of_bounds_image.height())
+        for x in range(out_of_bounds_image.width())
+    )
+    window._record_reference_verification(192., 144.)
+    assert "MAPPED POINT OUTSIDE GRID BOUNDS" in window.verification_results.toPlainText()
+    assert "outside grid bounds: 1" in window.verification_results.toPlainText()
+    window.clear_verification_button.click()
+    assert window._verification_results == []
+    assert window.verification_results.toPlainText() == ""
+    assert window.calibration_grid_preview.references == ()
+    assert window.calibration_grid_preview.out_of_bounds_indices == ()
+    assert "cleared" in window.verification_pick_status.text()
+    window._worker = None
+    window.close()
+
+
+def test_incompatible_capture_resolution_disables_calibration_verification(
+        app, monkeypatch, tmp_path):
+    import numpy as np
+    from opendryfire import gui
+    from opendryfire.geometry import TargetFrame
+
+    profile_path = tmp_path / "calibration" / "profile.json"
+    TargetFrame(np.eye(3), "640x480 fixture", (640, 480),
+                target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.))).save(profile_path)
+    monkeypatch.setattr(gui, "calibration_path",
+                        lambda root=None, name="default": profile_path)
+    window = MainWindow()
+    window.calibration_profile.setCurrentText("profile")
+    window.load_calibration()
+
+    class FrameWorker:
+        error = None
+        delivery_status = (800, 600, 30.0)
+        width, height, fps = 800, 600, 30
+        read_failures_total = 0
+        frames = [np.zeros((600, 800, 3), dtype=np.uint8),
+                  np.zeros((480, 640, 3), dtype=np.uint8),
+                  np.zeros((600, 800, 3), dtype=np.uint8)]
+        def latest_frame(self): return self.frames.pop(0) if self.frames else None
+        def _elapsed(self, _event): pass
+
+    window._worker = FrameWorker()
+    window._consume_frame()
+    assert not window._calibration_compatible
+    assert not window.verify_reference_button.isEnabled()
+    assert "Incompatible calibration" in window.calibration_compatibility.text()
+    assert "640x480" in window.calibration_compatibility.text()
+    assert "800x600" in window.calibration_compatibility.text()
+    window._consume_frame()
+    assert window._calibration_compatible
+    assert window.verify_reference_button.isEnabled()
+    window.preview.resize(320, 240)
+    app.processEvents()
+    assert window._delivered_frame_size == (640, 480)
+    assert window._calibration_compatible
+    window._consume_frame()
+    assert not window._calibration_compatible
+    class SyntheticDetector:
+        def push(self, _frame, _timestamp):
+            return type("Optical", (), {"x": 15.0, "y": 20.0, "t_first": 1.0})()
+    window._optical_detector = SyntheticDetector()
+    window._process_optical_frame(np.zeros((600, 800, 3), dtype=np.uint8), 1.0)
+    event_text = window.live_event_history.toPlainText()
+    assert "pixel=(15.0,20.0)" in event_text
+    assert "playfield=" not in event_text
+    window._worker = None
     window.close()
 
 
@@ -810,7 +1266,9 @@ def test_live_optical_input_maps_detector_event_through_loaded_calibration(app, 
     window._loaded_calibration = gui.TargetFrame(
         homography=np.array([[0.5, 0, 0], [0, -0.25, 0], [0, 0, 1.0]]),
         reference="synthetic", image_size=(640, 480))
-    window._process_optical_frame(np.zeros((32, 32, 3), dtype=np.uint8), 4.25)
+    window._delivered_frame_size = (640, 480)
+    window._update_calibration_compatibility()
+    window._process_optical_frame(np.zeros((480, 640, 3), dtype=np.uint8), 4.25)
     shown = window.live_event_history.toPlainText()
     assert "optical_flash" in shown
     assert "pixel=(12.0,8.0)" in shown

@@ -1341,3 +1341,44 @@ selector rendering (including a polygon fixture), profile separation, marker
 restoration and profile switching. The complete offscreen GUI test module
 passed **71 tests**. Hardware rendering has not been separately validated. No
 detection, scoring, data-format or dependency changes were made.
+
+#### Independent geometric calibration verification
+
+The GUI now uses the existing `frame_size_problem` guard to compare a loaded
+profile's recorded `TargetFrame.image_size` with delivered frame dimensions.
+Requested resolution is displayed only as a hint before capture; compatibility
+is not marked verified until a real frame arrives. Delivered dimensions are
+cleared when capture starts or stops, so a historical frame cannot validate a
+new camera configuration. Resizing the preview widget does not change the
+recorded capture dimensions. A mismatch is shown as incompatible, disables
+independent point verification and prevents the loaded calibration from being
+used to append mapped playfield coordinates to optical events. Pixel events
+remain available.
+
+The Device settings verification interface displays a target-space grid and
+lets an operator enter a known X/Y coordinate, then click its independent
+physical reference in the camera preview. The GUI applies the existing
+`TargetFrame.to_target` mapping and reports every observed pixel, expected and
+mapped coordinates, per-point error, RMS error and maximum error in profile
+units. Green expected points and red mapped points appear on the grid. These
+validation points are not included in or used to recalculate the homography.
+
+Synthetic regression coverage uses frontal and perspective-distorted
+rectangular grids with 25 known coordinates each, fits only the four outer
+corners and verifies nine independent interior points per grid; maximum
+mapping error is below `1e-7` normalized units in both fixtures. GUI checks
+cover unverified-before-frame, 640x480
+versus 800x600 incompatibility and resolution changes, no mapped optical
+coordinates for an incompatible profile, preview-widget resizing, graphical
+grid rendering and independent point error reporting. The GUI and geometry
+test modules passed **101 tests**. No camera hardware was used.
+
+Shape-preview limitations remain: existing B-8 circles and multiple regions
+are drawn from their library `Zone` records; `Zone.poly` is renderable, but
+the GUI does not author arbitrary custom polygons and no registered built-in
+target currently supplies one. Nested/overlapping regions are rendered only
+when represented in the selected `TargetSpec`. One independent `TargetSpec`
+can be selected at a time; combining multiple shapes into a composite scene
+is not supported. The rectangular `TargetSpec` bounds are not a general
+silhouette model. These GUI checks do not change shape definitions, calibration
+formats, optical detection or scoring.

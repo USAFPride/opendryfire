@@ -17,12 +17,14 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, QRectF, QThread, QTimer, Qt, Slot, Signal, qVersion
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
+from PySide6.QtGui import QColor, QImage, QImageReader, QMovie, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -34,6 +36,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QPlainTextEdit,
     QRadioButton,
+    QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QSpinBox,
     QVBoxLayout,
@@ -44,7 +48,7 @@ from .gui_preferences import (
     GuiPreferences, backup_gui_preferences, gui_prefs_path, load_gui_preferences,
     restore_gui_preferences, save_gui_preferences,
 )
-from .geometry import TargetFrame, build_homography
+from .geometry import TargetFrame, build_homography, frame_size_problem
 from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
@@ -377,6 +381,207 @@ class GeometryShapePreview(QWidget):
             elif zone.kind == "poly":
                 painter.drawPolygon(QPolygonF([to_point(x, y) for x, y in zone.poly]))
         painter.end()
+
+
+class ReferenceImagePreview(QWidget):
+    """Responsive local image preview, without geometry or physical-size semantics."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.image_path: Path | None = None
+        self.original_size = QSize()
+        self.image_label = QLabel(self)
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setText("Choose a local reference image to preview.")
+        self.image_label.setMinimumSize(1, 1)
+        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                       QSizePolicy.Policy.Expanding)
+        self.movie: QMovie | None = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.image_label)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMinimumHeight(100)
+
+    @property
+    def aspect_ratio(self) -> float | None:
+        if self.original_size.isEmpty():
+            return None
+        return self.original_size.width() / self.original_size.height()
+
+    def load_image(self, image_path: Path) -> None:
+        """Load an image chosen by the user and preserve its source pixel ratio."""
+        image_path = Path(image_path)
+        reader = QImageReader(str(image_path))
+        original_size = reader.size()
+        if not reader.canRead() or original_size.isEmpty():
+            raise ValueError("The selected reference image could not be read.")
+        movie = QMovie(str(image_path), parent=self)
+        if not movie.isValid():
+            movie.deleteLater()
+            raise ValueError("The selected reference image format is not supported.")
+        if self.movie is not None:
+            self.movie.stop()
+            self.image_label.setText("")
+            self.image_label.setMovie(None)
+            self.movie.deleteLater()
+        self.image_path = image_path
+        self.original_size = original_size
+        self.movie = movie
+        self.image_label.setMovie(movie)
+        movie.start()
+        self._update_scaled_size()
+
+    def _update_scaled_size(self) -> None:
+        if self.movie is None or self.original_size.isEmpty():
+            return
+        available = self.image_label.size()
+        if available.width() <= 0 or available.height() <= 0:
+            return
+        scaled = self.original_size.scaled(
+            available, Qt.AspectRatioMode.KeepAspectRatio)
+        if not scaled.isEmpty():
+            self.movie.setScaledSize(scaled)
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001
+        super().resizeEvent(event)
+        self._update_scaled_size()
+
+
+class CalibrationGridPreview(QWidget):
+    """Target-space grid with independently observed and mapped references."""
+
+    point_selected = Signal(float, float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.target_frame: TargetFrame | None = None
+        self.references: tuple[tuple[float, float, float, float, float, float, float], ...] = ()
+        self.out_of_bounds_indices: tuple[int, ...] = ()
+        self._plot_rect = QRectF()
+        self._grid_bounds = (0.0, 1.0, 0.0, 1.0)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setMinimumHeight(210)
+
+    def set_verification(self, frame: TargetFrame | None,
+                         references: list[tuple[float, float, float, float,
+                                                float, float, float]]) -> None:
+        self.target_frame = frame
+        self.references = tuple(references)
+        if frame is not None:
+            x_min, x_max, y_min, y_max = self._bounds(frame)
+            self.out_of_bounds_indices = tuple(
+                index for index, point in enumerate(self.references, 1)
+                if not (x_min <= point[4] <= x_max and y_min <= point[5] <= y_max)
+            )
+        else:
+            self.out_of_bounds_indices = ()
+            self._plot_rect = QRectF()
+        self.update()
+
+    @staticmethod
+    def _bounds(frame: TargetFrame) -> tuple[float, float, float, float]:
+        points = frame.target_points or ((0.0, 0.0), (1.0, 0.0),
+                                         (1.0, 1.0), (0.0, 1.0))
+        x_values, y_values = [point[0] for point in points], [point[1] for point in points]
+        x_min, x_max = min(x_values), max(x_values)
+        y_min, y_max = min(y_values), max(y_values)
+        return ((0.0, 1.0, 0.0, 1.0) if x_max <= x_min or y_max <= y_min
+                else (x_min, x_max, y_min, y_max))
+
+    def point_for_coordinates(self, x: float, y: float) -> QPointF:
+        x_min, x_max, y_min, y_max = self._grid_bounds
+        return QPointF(self._plot_rect.left() + (x - x_min) * self._plot_rect.width() /
+                       (x_max - x_min),
+                       self._plot_rect.top() + (y_max - y) * self._plot_rect.height() /
+                       (y_max - y_min))
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001
+        if event.button() == Qt.MouseButton.LeftButton and self._plot_rect.contains(event.position()):
+            x_min, x_max, y_min, y_max = self._grid_bounds
+            x = x_min + ((event.position().x() - self._plot_rect.left()) /
+                         self._plot_rect.width() * (x_max - x_min))
+            y = y_max - ((event.position().y() - self._plot_rect.top()) /
+                         self._plot_rect.height() * (y_max - y_min))
+            self.point_selected.emit(float(x), float(y))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), self.palette().color(self.backgroundRole()))
+        frame = self.target_frame
+        if frame is None:
+            painter.setPen(self.palette().color(self.foregroundRole()))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
+                             "Load a verified calibration to view its reference grid")
+            painter.end()
+            return
+        x_min, x_max, y_min, y_max = self._bounds(frame)
+        self._grid_bounds = (x_min, x_max, y_min, y_max)
+        margin = 28.0
+        scale = min((self.width() - 2 * margin) / (x_max - x_min),
+                    (self.height() - 2 * margin) / (y_max - y_min))
+        if scale <= 0:
+            painter.end()
+            return
+        grid_w, grid_h = (x_max - x_min) * scale, (y_max - y_min) * scale
+        left, top = (self.width() - grid_w) / 2, (self.height() - grid_h) / 2
+        self._plot_rect = QRectF(left, top, grid_w, grid_h)
+
+        def to_point(x: float, y: float) -> QPointF:
+            return QPointF(left + (x - x_min) * scale,
+                           top + (y_max - y) * scale)
+
+        painter.setPen(QPen(QColor(100, 110, 120), 1))
+        painter.drawRect(QRectF(left, top, grid_w, grid_h))
+        for index in range(1, 5):
+            x = left + grid_w * index / 5
+            y = top + grid_h * index / 5
+            painter.drawLine(QPointF(x, top), QPointF(x, top + grid_h))
+            painter.drawLine(QPointF(left, y), QPointF(left + grid_w, y))
+        for index in range(6):
+            x = x_min + (x_max - x_min) * index / 5
+            y = y_min + (y_max - y_min) * index / 5
+            painter.drawText(QPointF(left + grid_w * index / 5 - 12, top + grid_h + 18),
+                             f"{x:.2f}")
+            painter.drawText(QPointF(left - 27, top + grid_h - grid_h * index / 5 + 4),
+                             f"{y:.2f}")
+        for index, (_pixel_x, _pixel_y, expected_x, expected_y,
+                    mapped_x, mapped_y, _error) in enumerate(self.references, 1):
+            expected = to_point(expected_x, expected_y)
+            outside = not (x_min <= mapped_x <= x_max and y_min <= mapped_y <= y_max)
+            bounded_x = min(max(mapped_x, x_min), x_max)
+            bounded_y = min(max(mapped_y, y_min), y_max)
+            mapped = to_point(bounded_x, bounded_y)
+            painter.setPen(QPen(QColor(130, 80, 170), 1.5, Qt.PenStyle.DashLine))
+            painter.drawLine(expected, mapped)
+            painter.setPen(QPen(QColor(30, 175, 80), 2))
+            painter.drawEllipse(expected, 5, 5)
+            painter.setPen(QPen(QColor(225, 70, 55), 2))
+            painter.drawLine(QPointF(mapped.x() - 5, mapped.y() - 5),
+                             QPointF(mapped.x() + 5, mapped.y() + 5))
+            painter.drawLine(QPointF(mapped.x() - 5, mapped.y() + 5),
+                             QPointF(mapped.x() + 5, mapped.y() - 5))
+            painter.drawText(QPointF(expected.x() + 6, expected.y() - 5), str(index))
+            if outside:
+                dx = -1.0 if mapped_x < x_min else 1.0 if mapped_x > x_max else 0.0
+                dy = 1.0 if mapped_y < y_min else -1.0 if mapped_y > y_max else 0.0
+                length = math.hypot(dx, dy) or 1.0
+                dx, dy = dx / length, dy / length
+                tip = QPointF(mapped.x() + dx * 14, mapped.y() + dy * 14)
+                normal_x, normal_y = -dy * 5, dx * 5
+                arrow = QPolygonF((tip,
+                                   QPointF(mapped.x() + normal_x, mapped.y() + normal_y),
+                                   QPointF(mapped.x() - normal_x, mapped.y() - normal_y)))
+                painter.setPen(QPen(QColor(230, 145, 20), 1))
+                painter.setBrush(QColor(230, 145, 20))
+                painter.drawPolygon(arrow)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.end()
 _RECENT_LOG_TEMPLATES = {
     "preview t=%.3fs index=%s event=%s",
     "Preview worker opening camera index %s",
@@ -664,10 +869,31 @@ class MainWindow(QMainWindow):
         self.navigation = QListWidget(root)
         self.navigation.setFixedWidth(170)
         self.pages = QStackedWidget(root)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.page_scroll_areas: dict[str, QScrollArea] = {}
         for title, description in PAGES:
             self.navigation.addItem(title)
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
+            if title in {"Camera preview", "Device settings", "Live Events"}:
+                scroll = QScrollArea(page)
+                scroll.setWidgetResizable(True)
+                scroll.setHorizontalScrollBarPolicy(
+                    Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                scroll.setVerticalScrollBarPolicy(
+                    Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                content = QWidget()
+                content.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+                content_layout = QVBoxLayout(content)
+                scroll.setWidget(content)
+                page_layout.addWidget(scroll)
+                self.page_scroll_areas[title] = scroll
+                if title == "Device settings":
+                    self.device_settings_scroll = scroll
+                    self.device_settings_content = content
+                    self.device_settings_content_layout = content_layout
+                page_layout = content_layout
             if title == "Camera preview":
                 self.camera_choice = QComboBox(page)
                 self.camera_choice.setObjectName("previewCamera")
@@ -725,19 +951,33 @@ class MainWindow(QMainWindow):
                 page_layout.addLayout(format_controls)
                 self.delivered_format = QLabel("Delivered: waiting for frames", page)
                 self.delivered_format.setObjectName("deliveredFormat")
+                self.delivered_format.setWordWrap(True)
                 page_layout.addWidget(self.delivered_format)
                 self.capture_status = QLabel("Status: Idle", page)
                 self.capture_status.setObjectName("captureStatus")
                 page_layout.addWidget(self.capture_status)
+                self.preview_interaction_status = QLabel("No preview selection active.", page)
+                self.preview_interaction_status.setObjectName("previewInteractionStatus")
+                self.preview_interaction_status.setWordWrap(True)
+                self.cancel_preview_selection_button = QPushButton(
+                    "Cancel point selection", page)
+                self.cancel_preview_selection_button.setEnabled(False)
+                self.cancel_preview_selection_button.clicked.connect(
+                    self.cancel_preview_selection)
+                page_layout.addWidget(self.preview_interaction_status)
+                page_layout.addWidget(self.cancel_preview_selection_button)
                 self.preview = CalibrationPreview(page)
                 self.preview.setText(description)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.preview.setMinimumSize(320, 200)
                 self.preview.point_selected.connect(self._calibration_point_clicked)
-                controls = QHBoxLayout()
+                controls = QGridLayout()
                 self.backend_selector = QComboBox(page)
                 self.backend_selector.setObjectName("previewBackend")
+                self.backend_selector.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                self.backend_selector.setMinimumContentsLength(17)
                 self.backend_selector.addItem("Default (MSMF on Windows)", "default")
                 if platform.system() == "Windows":
                     self.backend_selector.addItem("DirectShow (MJPEG)", _DSHOW_MJPG)
@@ -747,9 +987,9 @@ class MainWindow(QMainWindow):
                 self.stop_button.setEnabled(False)
                 self.verify_preview_button = QPushButton("Confirm preview and save setup", page)
                 self.verify_preview_button.setEnabled(False)
-                controls.addWidget(self.backend_selector)
-                controls.addWidget(self.start_button)
-                controls.addWidget(self.stop_button)
+                controls.addWidget(self.backend_selector, 0, 0, 1, 2)
+                controls.addWidget(self.start_button, 1, 0)
+                controls.addWidget(self.stop_button, 1, 1)
                 page_layout.addWidget(self.preview, 1)
                 page_layout.addLayout(controls)
                 page_layout.addWidget(self.verify_preview_button)
@@ -762,6 +1002,7 @@ class MainWindow(QMainWindow):
             else:
                 label = QLabel(description, page)
                 label.setObjectName("pageDescription")
+                label.setWordWrap(True)
                 page_layout.addWidget(label)
                 if title == "Preferences":
                     self.save_preferences_button = QPushButton("Save", page)
@@ -769,6 +1010,7 @@ class MainWindow(QMainWindow):
                     self.backup_preferences_button = QPushButton("Back up saved preferences", page)
                     self.import_preferences_button = QPushButton("Restore from backup", page)
                     self.preferences_status = QLabel("GUI preferences are saved separately.", page)
+                    self.preferences_status.setWordWrap(True)
                     page_layout.addWidget(self.save_preferences_button)
                     page_layout.addWidget(self.restore_defaults_button)
                     page_layout.addWidget(self.backup_preferences_button)
@@ -798,12 +1040,37 @@ class MainWindow(QMainWindow):
                     self.shape_selector.setObjectName("geometricShapeSelector")
                     for key, spec in TARGETS.items():
                         self.shape_selector.addItem(spec.name, key)
+                    self.shape_selector.addItem(
+                        "Reference image — choose local file", "reference:local")
                     self.shape_preview = GeometryShapePreview(self.shape_group)
                     self.shape_selector.currentIndexChanged.connect(self._shape_selection_changed)
                     shape_layout.addWidget(self.shape_selector)
                     shape_layout.addWidget(self.shape_preview)
                     self.shape_selector.setCurrentIndex(0)
-                    self._shape_selection_changed(0)
+                    self.reference_image_group = QGroupBox(
+                        "Dimensioned reference image (visual only)", page)
+                    reference_image_layout = QVBoxLayout(self.reference_image_group)
+                    self.reference_image_preview = ReferenceImagePreview(self.reference_image_group)
+                    self.reference_image_preview.setObjectName("referenceImagePreview")
+                    self.reference_image_dimensions = QLabel(
+                        "Documented full-size USPSA/IPSC Metric target: 460 × 760 mm "
+                        "(18.11 × 29.92 in). No user-specific reference scale is assumed.",
+                        self.reference_image_group)
+                    self.reference_image_dimensions.setWordWrap(True)
+                    self.choose_reference_image_button = QPushButton(
+                        "Choose local reference image…", self.reference_image_group)
+                    self.choose_reference_image_button.clicked.connect(
+                        self._choose_reference_image)
+                    self.reference_image_note = QLabel(
+                        "Visual reference only. Internal marks and regions are not interpreted.",
+                        self.reference_image_group)
+                    self.reference_image_note.setWordWrap(True)
+                    reference_image_layout.addWidget(self.reference_image_preview)
+                    reference_image_layout.addWidget(self.reference_image_dimensions)
+                    reference_image_layout.addWidget(self.choose_reference_image_button)
+                    reference_image_layout.addWidget(self.reference_image_note)
+                    self.reference_image_group.hide()
+                    self._shape_selection_changed(self.shape_selector.currentIndex())
                     self.load_calibration_button = QPushButton("Load calibration", page)
                     self.save_calibration_button = QPushButton("Save loaded calibration", page)
                     self.save_calibration_button.setEnabled(False)
@@ -815,6 +1082,65 @@ class MainWindow(QMainWindow):
                     self.calibration_status = QLabel("Calibration not loaded.", page)
                     self.calibration_detail = QPlainTextEdit(page)
                     self.calibration_detail.setReadOnly(True)
+                    self.calibration_compatibility = QLabel(
+                        "Calibration resolution: not verified until a camera frame is delivered.", page)
+                    self.calibration_compatibility.setWordWrap(True)
+                    self.verification_group = QGroupBox("Independent reference-grid verification", page)
+                    verification_layout = QVBoxLayout(self.verification_group)
+                    reference_controls = QGridLayout()
+                    self.verification_x = QDoubleSpinBox(self.verification_group)
+                    self.verification_y = QDoubleSpinBox(self.verification_group)
+                    for control in (self.verification_x, self.verification_y):
+                        control.setRange(-100000.0, 100000.0)
+                        control.setDecimals(4)
+                        control.setSingleStep(0.05)
+                    self.verification_x.setPrefix("Known X: ")
+                    self.verification_y.setPrefix("Known Y: ")
+                    self.verify_reference_button = QPushButton(
+                        "Select independent point in preview", self.verification_group)
+                    self.verify_reference_button.setEnabled(False)
+                    self.clear_verification_button = QPushButton(
+                        "Clear Verification Results", self.verification_group)
+                    self.verification_instructions = QLabel(
+                        "Click the grid to choose expected X/Y, or enter them manually. "
+                        "Then select a matching point in the camera preview.", self.verification_group)
+                    self.verification_instructions.setWordWrap(True)
+                    self.verification_units = QLabel(
+                        "Coordinates use units from the loaded calibration profile.",
+                        self.verification_group)
+                    self.verification_pick_status = QLabel(
+                        "No expected grid coordinate selected.", self.verification_group)
+                    self.verification_pick_status.setWordWrap(True)
+                    reference_controls.addWidget(self.verification_x, 0, 0)
+                    reference_controls.addWidget(self.verification_y, 0, 1)
+                    reference_controls.addWidget(self.verify_reference_button, 1, 0)
+                    reference_controls.addWidget(self.clear_verification_button, 1, 1)
+                    self.calibration_grid_preview = CalibrationGridPreview(self.verification_group)
+                    self.calibration_grid_preview.point_selected.connect(
+                        self._grid_expected_selected)
+                    self.calibration_grid_preview.setSizePolicy(
+                        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                    self.calibration_grid_preview.setMinimumHeight(170)
+                    self.calibration_grid_legend = QLabel(
+                        '<span style="color:#1eaf50">○ Expected reference</span> &nbsp; '
+                        '<span style="color:#e14637">× Mapped camera point</span> &nbsp; '
+                        '<span style="color:#8250aa">Dashed connector: mapping error</span> &nbsp; '
+                        '<span style="color:#e69114">Arrow: mapped point outside grid</span>',
+                        self.verification_group)
+                    self.calibration_grid_legend.setWordWrap(True)
+                    self.verification_results = QPlainTextEdit(self.verification_group)
+                    self.verification_results.setReadOnly(True)
+                    self.verification_results.setMaximumHeight(80)
+                    verification_layout.addLayout(reference_controls)
+                    verification_layout.addWidget(self.verification_instructions)
+                    verification_layout.addWidget(self.verification_units)
+                    verification_layout.addWidget(self.verification_pick_status)
+                    verification_layout.addWidget(self.calibration_grid_preview, 1)
+                    verification_layout.addWidget(self.calibration_grid_legend)
+                    verification_layout.addWidget(self.verification_results, 0)
+                    self.verify_reference_button.clicked.connect(
+                        self.toggle_reference_verification)
+                    self.clear_verification_button.clicked.connect(self.clear_verification_results)
                     self.load_calibration_button.clicked.connect(self.load_calibration)
                     self.save_calibration_button.clicked.connect(self.save_calibration)
                     self.begin_calibration_button.clicked.connect(self.begin_calibration)
@@ -823,6 +1149,7 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.setup_steps)
                     page_layout.addWidget(self.open_preview_button)
                     page_layout.addWidget(self.shape_group)
+                    page_layout.addWidget(self.reference_image_group)
                     page_layout.addWidget(self.calibration_profile)
                     page_layout.addWidget(self.load_calibration_button)
                     page_layout.addWidget(self.save_calibration_button)
@@ -831,6 +1158,8 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.cancel_calibration_button)
                     page_layout.addWidget(self.calibration_status)
                     page_layout.addWidget(self.calibration_detail)
+                    page_layout.addWidget(self.calibration_compatibility)
+                    page_layout.addWidget(self.verification_group)
                 elif title == "Diagnostics":
                     self.diagnostic_versions = QLabel(_version_text(), page)
                     self.diagnostic_versions.setWordWrap(True)
@@ -841,8 +1170,11 @@ class MainWindow(QMainWindow):
                     self.diagnostic_logs.setObjectName("diagnosticLogs")
                     self.diagnostic_logs.setReadOnly(True)
                     self.illumination_current = QLabel("Current frame brightness: waiting for frames", page)
+                    self.illumination_current.setWordWrap(True)
                     self.illumination_peak = QLabel("Peak frame brightness: —", page)
+                    self.illumination_peak.setWordWrap(True)
                     self.illumination_variation = QLabel("Frame-to-frame brightness variation: —", page)
+                    self.illumination_variation.setWordWrap(True)
                     self.illumination_history = QProgressBar(page)
                     self.illumination_history.setRange(0, 255)
                     self.illumination_history.setFormat("Brightness history (newest): waiting")
@@ -863,15 +1195,15 @@ class MainWindow(QMainWindow):
                     self.session_detail.setObjectName("sessionDetail")
                     self.session_detail.setReadOnly(True)
                     self.session_status = QLabel("No sessions loaded.", page)
-                    session_controls = QHBoxLayout()
+                    session_controls = QGridLayout()
                     self.refresh_sessions_button = QPushButton("Refresh", page)
                     self.open_session_button = QPushButton("Open selected session", page)
                     self.cancel_session_view_button = QPushButton("Cancel selection", page)
                     self.session_report = QPlainTextEdit(page)
                     self.session_report.setReadOnly(True)
-                    session_controls.addWidget(self.refresh_sessions_button)
-                    session_controls.addWidget(self.open_session_button)
-                    session_controls.addWidget(self.cancel_session_view_button)
+                    session_controls.addWidget(self.refresh_sessions_button, 0, 0)
+                    session_controls.addWidget(self.open_session_button, 0, 1)
+                    session_controls.addWidget(self.cancel_session_view_button, 1, 0, 1, 2)
                     page_layout.addWidget(self.session_status)
                     page_layout.addWidget(self.session_list, 1)
                     page_layout.addLayout(session_controls)
@@ -887,15 +1219,17 @@ class MainWindow(QMainWindow):
                     self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     self.live_preview.setMinimumSize(320, 200)
                     self.live_event_status = QLabel("Events stopped.", page)
+                    self.live_event_status.setWordWrap(True)
                     self.live_event_count = QLabel("Event count: 0", page)
                     self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
+                    self.session_clock_status.setWordWrap(True)
                     self.session_result = QLabel("No completed session.", page)
                     self.session_result.setObjectName("sessionResult")
                     self.session_result.setWordWrap(True)
                     self.live_event_history = QPlainTextEdit(page)
                     self.live_event_history.setObjectName("liveEventHistory")
                     self.live_event_history.setReadOnly(True)
-                    event_controls = QHBoxLayout()
+                    event_controls = QGridLayout()
                     self.live_events_start_button = QPushButton("Start live events", page)
                     self.live_events_stop_button = QPushButton("Stop live events", page)
                     self.live_events_stop_button.setEnabled(False)
@@ -913,14 +1247,15 @@ class MainWindow(QMainWindow):
                     self.session_finish_button.setEnabled(False)
                     self.session_cancel_button.setEnabled(False)
                     self.session_reset_button.setEnabled(False)
-                    event_controls.addWidget(self.live_events_start_button)
-                    event_controls.addWidget(self.live_events_stop_button)
-                    event_controls.addWidget(self.live_events_clear_button)
-                    for button in (self.session_start_button, self.session_pause_button,
-                                   self.session_resume_button, self.session_finish_button,
-                                   self.session_cancel_button, self.session_reset_button,
-                                   self.session_copy_button):
-                        event_controls.addWidget(button)
+                    event_buttons = (
+                        self.live_events_start_button, self.live_events_stop_button,
+                        self.live_events_clear_button, self.session_start_button,
+                        self.session_pause_button, self.session_resume_button,
+                        self.session_finish_button, self.session_cancel_button,
+                        self.session_reset_button, self.session_copy_button,
+                    )
+                    for index, button in enumerate(event_buttons):
+                        event_controls.addWidget(button, index // 2, index % 2)
                     page_layout.addWidget(self.live_preview, 2)
                     page_layout.addWidget(self.live_event_status)
                     page_layout.addWidget(self.live_event_count)
@@ -955,6 +1290,12 @@ class MainWindow(QMainWindow):
         self._calibration_points: list[tuple[float, float]] = []
         self._calibration_source_size: tuple[int, int] | None = None
         self._calibration_draft: TargetFrame | None = None
+        self._delivered_frame_size: tuple[int, int] | None = None
+        self._calibration_compatible = False
+        self._calibration_compatibility_problem: str | None = None
+        self._verification_capture_active = False
+        self._verification_results: list[
+            tuple[float, float, float, float, float, float, float]] = []
         self._optical_detector: LaserDetector | None = None
         self._live_events_active = False
         self._live_events_stopping = False
@@ -1004,6 +1345,174 @@ class MainWindow(QMainWindow):
         key = self.shape_selector.currentData()
         spec = TARGETS.get(key) if key is not None else None
         self.shape_preview.set_target_spec(spec)
+        reference_selected = key == "reference:local"
+        self.shape_preview.setVisible(not reference_selected)
+        self.reference_image_group.setVisible(reference_selected)
+
+    def _choose_reference_image(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Choose a local reference image", "",
+            "Images (*.gif *.png *.jpg *.jpeg *.bmp);;All files (*)",
+        )
+        if not filename:
+            return
+        try:
+            self.reference_image_preview.load_image(Path(filename))
+        except (OSError, ValueError) as exc:
+            self.reference_image_dimensions.setText(str(exc))
+            return
+        width = self.reference_image_preview.original_size.width()
+        height = self.reference_image_preview.original_size.height()
+        self.reference_image_dimensions.setText(
+            f"Original image dimensions: {width} × {height} pixels "
+            f"(aspect ratio {width / height:.4f}:1). Documented full-size "
+            "USPSA/IPSC Metric target: 460 × 760 mm (18.11 × 29.92 in). "
+            "The selected image's physical reference size and scale are not inferred."
+        )
+
+    def _update_calibration_compatibility(self) -> None:
+        frame = self._loaded_calibration
+        units_message = (
+            "Coordinates are normalized playfield units (0 to 1)."
+            if frame is not None and frame.target_key == "generic-playfield"
+            else "Coordinates use target-space units stored in this calibration profile."
+        )
+        problem: str | None = None
+        compatible = False
+        if frame is None:
+            message = "No calibration profile loaded."
+        elif frame.image_size[0] <= 0 or frame.image_size[1] <= 0:
+            problem = "This profile has no recorded source-image resolution; its geometry cannot be verified."
+            message = f"Unverified: {problem}"
+        elif self._delivered_frame_size is None:
+            problem = "Waiting for an actual camera frame to verify capture resolution."
+            requested = self.resolution_selector.currentData()
+            requested_text = (f" Selected capture request: {requested[0]}×{requested[1]}."
+                              if requested else "")
+            message = (f"Unverified: {problem}{requested_text} Actual delivered frames, "
+                       "not preview-widget resizing, determine compatibility.")
+        else:
+            problem = frame_size_problem(frame, self._delivered_frame_size)
+            compatible = problem is None
+            if problem:
+                message = f"Incompatible calibration: {problem}"
+            else:
+                width, height = self._delivered_frame_size
+                message = f"Verified: calibration matches delivered camera frames ({width}×{height})."
+        self._calibration_compatible = compatible
+        self._calibration_compatibility_problem = problem
+        if self.calibration_compatibility.text() != message:
+            self.calibration_compatibility.setText(message)
+        self.verification_units.setText(units_message)
+        self.verify_reference_button.setEnabled(compatible)
+        if not compatible and self._verification_capture_active:
+            self._verification_capture_active = False
+            self.verify_reference_button.setText("Select independent point in preview")
+            self.cancel_preview_selection_button.setEnabled(False)
+            self.preview.setToolTip("")
+            self.preview_interaction_status.setText(
+                "Reference selection cancelled because the delivered camera resolution changed.")
+            self.statusBar().clearMessage()
+            self.navigation.setCurrentRow(1)
+        self.calibration_grid_preview.set_verification(frame, self._verification_results)
+
+    def _grid_expected_selected(self, x: float, y: float) -> None:
+        self.verification_x.setValue(x)
+        self.verification_y.setValue(y)
+        self.verification_pick_status.setText(
+            f"Expected grid coordinate selected: X={self.verification_x.value():.4f}, "
+            f"Y={self.verification_y.value():.4f}. Click Select independent point in preview.")
+
+    def clear_verification_results(self) -> None:
+        self._verification_results.clear()
+        self.verification_results.clear()
+        self.calibration_grid_preview.set_verification(
+            self._loaded_calibration, self._verification_results)
+        self.verification_pick_status.setText("Verification results cleared.")
+
+    def _clear_delivered_frame_size(self) -> None:
+        if self._delivered_frame_size is not None:
+            self._delivered_frame_size = None
+            self._update_calibration_compatibility()
+
+    def toggle_reference_verification(self) -> None:
+        if self._verification_capture_active:
+            self.cancel_preview_selection()
+            return
+        worker = self._worker
+        if worker is None or not worker.isRunning() or self._capture_state != "Capturing":
+            self.calibration_status.setText(
+                "Start camera preview and wait for its first frame before selecting a reference point.")
+            self.calibration_compatibility.setText(
+                "Reference selection unavailable: an active camera preview is required.")
+            self.statusBar().showMessage("Start camera preview before selecting a reference point.")
+            return
+        if not self._calibration_compatible or self._loaded_calibration is None:
+            self.calibration_status.setText(
+                "Reference selection unavailable: the loaded calibration must match delivered camera frames.")
+            return
+        self._verification_capture_active = True
+        self.verify_reference_button.setText("Stop point selection")
+        self.cancel_preview_selection_button.setEnabled(True)
+        self.preview.setToolTip(
+            "Independent reference selection active: click the entered known grid coordinate.")
+        self.preview_interaction_status.setText(
+            f"Independent reference selection active. Known X={self.verification_x.value():.4f}, "
+            f"Y={self.verification_y.value():.4f}; click that point in the camera preview.")
+        self.statusBar().showMessage(
+            "Enter known grid X/Y, then click that independent reference location in the preview.")
+        self.navigation.setCurrentRow(0)
+
+    def cancel_preview_selection(self) -> None:
+        corner_selection = self.cancel_calibration_button.isEnabled()
+        verification_selection = self._verification_capture_active
+        self._verification_capture_active = False
+        self.verify_reference_button.setText("Select independent point in preview")
+        self.cancel_preview_selection_button.setEnabled(False)
+        self.preview.setToolTip("")
+        if corner_selection:
+            self.cancel_calibration()
+            status = "Playfield corner selection cancelled. Saved calibration is unchanged."
+        elif verification_selection:
+            status = "Independent reference selection cancelled; no point was added."
+            self.preview_interaction_status.setText(status)
+            self.calibration_status.setText(status)
+        else:
+            status = "No preview selection is active."
+            self.preview_interaction_status.setText(status)
+        self.statusBar().clearMessage()
+        self.navigation.setCurrentRow(1)
+
+    def _record_reference_verification(self, pixel_x: float, pixel_y: float) -> None:
+        frame = self._loaded_calibration
+        if frame is None or not self._calibration_compatible:
+            self._verification_capture_active = False
+            self.verify_reference_button.setText("Select independent point in preview")
+            return
+        expected_x, expected_y = self.verification_x.value(), self.verification_y.value()
+        mapped_x, mapped_y = frame.to_target(pixel_x, pixel_y)
+        error = math.hypot(mapped_x - expected_x, mapped_y - expected_y)
+        self._verification_results.append(
+            (pixel_x, pixel_y, expected_x, expected_y, mapped_x, mapped_y, error))
+        if len(self._verification_results) > 100:
+            self._verification_results.pop(0)
+        self.calibration_grid_preview.set_verification(frame, self._verification_results)
+        errors = [point[6] for point in self._verification_results]
+        rms = math.sqrt(sum(value * value for value in errors) / len(errors))
+        lines = [
+            f"Point {index}: observed pixel ({observed_x:.1f}, {observed_y:.1f}); "
+            f"known ({expected_x:.4f}, {expected_y:.4f}); "
+            f"mapped ({mapped_x:.4f}, {mapped_y:.4f}); error {error:.4f} profile units"
+            + ("; MAPPED POINT OUTSIDE GRID BOUNDS"
+               if index in self.calibration_grid_preview.out_of_bounds_indices else "")
+            for index, (observed_x, observed_y, expected_x, expected_y,
+                        mapped_x, mapped_y, error) in enumerate(self._verification_results, 1)
+        ]
+        outside_count = len(self.calibration_grid_preview.out_of_bounds_indices)
+        lines.append(f"Independent points: {len(errors)} | RMS error {rms:.4f} | "
+                     f"maximum error {max(errors):.4f} profile units | "
+                     f"outside grid bounds: {outside_count}")
+        self.verification_results.setPlainText("\n".join(lines))
 
     def refresh_sessions(self) -> None:
         """List saved JSON records without opening or rewriting them."""
@@ -1024,6 +1533,9 @@ class MainWindow(QMainWindow):
 
     def load_calibration(self) -> None:
         profile = self.calibration_profile.currentText().strip()
+        self._verification_capture_active = False
+        self.verify_reference_button.setText("Select independent point in preview")
+        self.cancel_preview_selection_button.setEnabled(False)
         self._loaded_calibration = None
         self._loaded_calibration_profile = None
         self.save_calibration_button.setEnabled(False)
@@ -1035,6 +1547,10 @@ class MainWindow(QMainWindow):
         self.cancel_calibration_button.setEnabled(False)
         self.preview.setToolTip("")
         self.statusBar().clearMessage()
+        self._verification_capture_active = False
+        self._verification_results.clear()
+        self.verification_results.clear()
+        self._update_calibration_compatibility()
         if (not profile or len(profile) > 80 or
                 any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in profile)):
             self.calibration_status.setText("Invalid profile name; use letters, numbers, '_' or '-'.")
@@ -1057,7 +1573,10 @@ class MainWindow(QMainWindow):
         self.cancel_calibration_button.setEnabled(False)
         self.preview.setToolTip("")
         self.statusBar().clearMessage()
+        self.cancel_preview_selection_button.setEnabled(False)
+        self.preview_interaction_status.setText("No preview selection active.")
         self.save_calibration_button.setEnabled(True)
+        self._update_calibration_compatibility()
         self.calibration_detail.setPlainText(
             f"Reference: {frame.reference}\nTarget key: {frame.target_key or 'unspecified'}\n"
             f"Image size: {frame.image_size[0]}×{frame.image_size[1]}\n"
@@ -1098,19 +1617,44 @@ class MainWindow(QMainWindow):
     def begin_calibration(self) -> None:
         if self._worker is None or not self.preview.pixmap():
             self.calibration_status.setText("Start camera preview and wait for a frame first.")
+            self.preview_interaction_status.setText(
+                "Corner selection unavailable: start camera preview and wait for a frame.")
             return
+        self._verification_capture_active = False
+        self.verify_reference_button.setText("Select independent point in preview")
         self._calibration_points.clear()
         self.preview.set_markers(())
         self._calibration_draft = None
         self._calibration_source_size = self.preview.source_size
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(True)
+        self.cancel_preview_selection_button.setEnabled(True)
         self.calibration_status.setText("Click four playfield corners in order: top-left, top-right, bottom-right, bottom-left.")
         self.preview.setToolTip("Calibration selection active: click top-left, top-right, bottom-right, then bottom-left.")
+        self.preview_interaction_status.setText(
+            "Playfield corner selection active: click top-left, top-right, bottom-right, then bottom-left.")
         self.statusBar().showMessage("Playfield calibration active: select four ordered corners in the camera preview.")
         self.navigation.setCurrentRow(0)
 
     def _calibration_point_clicked(self, x: float, y: float) -> None:
+        if self._verification_capture_active:
+            previous_count = len(self._verification_results)
+            self._record_reference_verification(x, y)
+            if len(self._verification_results) == previous_count:
+                return
+            result = self._verification_results[-1]
+            observed_x, observed_y, _known_x, _known_y, _mapped_x, _mapped_y, error = result
+            status = (f"Recorded independent point at pixel ({observed_x:.1f}, {observed_y:.1f}); "
+                      f"mapping error {error:.4f} profile units. Verification results are ready.")
+            self._verification_capture_active = False
+            self.verify_reference_button.setText("Select independent point in preview")
+            self.cancel_preview_selection_button.setEnabled(False)
+            self.preview.setToolTip("")
+            self.preview_interaction_status.setText(status)
+            self.calibration_status.setText(status)
+            self.statusBar().clearMessage()
+            self.navigation.setCurrentRow(1)
+            return
         if not self.cancel_calibration_button.isEnabled():
             return
         self._calibration_points.append((float(x), float(y)))
@@ -1128,8 +1672,11 @@ class MainWindow(QMainWindow):
             self.preview.clear_feedback()
             return
         self.confirm_calibration_button.setEnabled(True)
+        self.cancel_preview_selection_button.setEnabled(False)
         self.calibration_status.setText("Four corners selected. Review mapped coordinates, then confirm or cancel.")
+        self.preview_interaction_status.setText("Four corners selected; review the calibration in Device settings.")
         self.statusBar().showMessage("Four playfield corners selected; review mapping on Device settings.")
+        self.navigation.setCurrentRow(1)
 
     def _build_calibration_draft(self) -> None:
         if len(self._calibration_points) != 4 or self._calibration_source_size is None:
@@ -1169,6 +1716,9 @@ class MainWindow(QMainWindow):
             return
         self._loaded_calibration = TargetFrame.from_dict(draft.to_dict())
         self._loaded_calibration_profile = profile
+        self._verification_results.clear()
+        self.verification_results.clear()
+        self._update_calibration_compatibility()
         self._calibration_draft = None
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(False)
@@ -1176,15 +1726,21 @@ class MainWindow(QMainWindow):
         self.preview.setToolTip("")
         self.statusBar().clearMessage()
         self.calibration_status.setText("Calibration confirmed in memory. Save to persist this profile.")
+        self.preview_interaction_status.setText("No preview selection active.")
+        self.cancel_preview_selection_button.setEnabled(False)
 
     def cancel_calibration(self) -> None:
         self._calibration_points.clear()
         self._calibration_draft = None
         self._calibration_source_size = None
+        self._verification_capture_active = False
         self.preview.clear_feedback()
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(False)
+        self.cancel_preview_selection_button.setEnabled(False)
+        self.verify_reference_button.setText("Select independent point in preview")
         self.preview.setToolTip("")
+        self.preview_interaction_status.setText("Playfield corner selection cancelled; saved profile is unchanged.")
         self.statusBar().clearMessage()
         self.calibration_status.setText("Calibration draft cancelled; saved profile is unchanged.")
 
@@ -1363,7 +1919,8 @@ class MainWindow(QMainWindow):
         if optical is None:
             return
         target_point = (self._loaded_calibration.to_target(optical.x, optical.y)
-                        if self._loaded_calibration is not None else None)
+                        if self._loaded_calibration is not None
+                        and self._calibration_compatible else None)
         detail = f"pixel=({optical.x:.1f},{optical.y:.1f})"
         if target_point is not None:
             detail += f" playfield=({target_point[0]:.2f},{target_point[1]:.2f}) in"
@@ -1677,6 +2234,7 @@ class MainWindow(QMainWindow):
             self.preview.setText("Unsupported preview settings; choose a listed camera format.")
             return
         self._set_capture_state("Starting")
+        self._clear_delivered_frame_size()
         self._illumination.reset()
         self._illumination_failures_seen = 0
         self._illumination_session_active = True
@@ -1745,6 +2303,7 @@ class MainWindow(QMainWindow):
             self._worker = None
             self._refresh_diagnostics()
             _LOG.debug("stop cleared already finished worker=%#x", id(worker))
+        self._clear_delivered_frame_size()
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.backend_selector.setEnabled(True)
@@ -1785,6 +2344,10 @@ class MainWindow(QMainWindow):
                 _LOG.debug("Could not analyze preview brightness for delivered frame")
         _LOG.debug("Rendering latest preview frame")
         height, width = frame.shape[:2]
+        delivered_size = (width, height)
+        if self._delivered_frame_size != delivered_size:
+            self._delivered_frame_size = delivered_size
+            self._update_calibration_compatibility()
         self.preview.set_frame(
             frame, self._calibration_points,
             self._calibration_source_size if self._calibration_points else None,
@@ -1856,6 +2419,7 @@ class MainWindow(QMainWindow):
         self._set_capture_state("Closing" if self._closing else "Failed" if error else "Stopped")
         self._snapshot_capture_diagnostics()
         self._worker = None
+        self._clear_delivered_frame_size()
         if self._live_events_active or self._live_events_stopping:
             if error:
                 self.live_event_status.setText(f"Error: {error}")

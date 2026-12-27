@@ -1083,6 +1083,30 @@ Only one library `TargetSpec` is shown at a time; composing several independent
 shapes into one scene is not supported. The shape preview does not alter
 calibration profiles, detector behavior or scoring.
 
+The geometric shape selector also offers a local reference-image preview. The
+user chooses the image file, which is rendered responsively using its original
+pixel aspect ratio. The supplied source GIF measures 440 × 248 pixels
+(1.7742:1); that is a pixel dimension, not a physical measurement. The preview
+shows the selected file's original pixel dimensions. It separately displays
+the documented full-size USPSA/IPSC Metric target dimensions, 460 × 760 mm
+(18.11 × 29.92 inches), without assigning a scale or physical size to the
+user's selected image. The GIF is not bundled as an application asset. Internal
+marks and regions are not read as geometry or scoring data, and the image
+choice does not change the selected calibration profile.
+
+Calibration verification compares the saved `TargetFrame.image_size` with
+actual delivered camera frame dimensions through `frame_size_problem`. A
+requested format is shown as a hint until a frame arrives; the request and a
+Qt preview-widget resize are not treated as measured capture dimensions.
+Unknown or mismatched source dimensions leave the profile unverified and
+disable reference-point checks and optical pixel-to-playfield mapping. A
+matching delivered frame enables the reference-grid interface: the user enters
+an independently known target-space X/Y, clicks that point in the camera
+preview, and the GUI reports the mapped coordinate and per-point error in
+profile units, plus RMS and maximum errors. The grid view plots expected and
+mapped points. These points are separate from the four correspondences used to
+fit the homography; this is a verification aid, not a new fit or scoring path.
+
 Combined synthetic GUI acceptance exercises calibration-profile load and
 cancel, one camera initialization and matching release, asynchronous synthetic
 event delivery, start/pause/resume/finish, event count, clipboard summary,
