@@ -45,6 +45,20 @@ def test_missing_gui_preferences_use_defaults(tmp_path):
     assert load_gui_preferences(gui_prefs_path(tmp_path)) == GuiPreferences()
 
 
+def test_legacy_gui_preferences_migrate_without_losing_preview_options(tmp_path):
+    path = gui_prefs_path(tmp_path)
+    legacy = GuiPreferences(4, "default", 640, 480, 30, (20, 30, 800, 600)).to_dict()
+    for field in ("target", "camera_label", "camera_stable_id", "setup_confirmed"):
+        legacy.pop(field)
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    loaded = load_gui_preferences(path)
+    assert loaded.camera_index == 4
+    assert loaded.setup_confirmed
+    assert loaded.target is None
+    save_gui_preferences(path, loaded)
+    assert load_gui_preferences(path) == loaded
+
+
 def test_backup_and_restore_validated_gui_preferences(tmp_path):
     active = gui_prefs_path(tmp_path)
     backup = tmp_path / "backup.json"

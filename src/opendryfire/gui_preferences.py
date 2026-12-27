@@ -25,13 +25,28 @@ class GuiPreferences:
     height: int = 720
     fps: int = 60
     window_geometry: tuple[int, int, int, int] | None = None
+    target: str | None = None
+    camera_label: str | None = None
+    camera_stable_id: str | None = None
+    setup_confirmed: bool = False
 
     @classmethod
     def from_dict(cls, data: object) -> "GuiPreferences":
-        if not isinstance(data, dict) or set(data) != {
+        required = {
             "camera_index", "backend", "width", "height", "fps", "window_geometry"
-        }:
+        }
+        optional = {"target", "camera_label", "camera_stable_id", "setup_confirmed"}
+        if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
             raise ValueError("gui.json must contain exactly the supported settings")
+        for field_name in optional:
+            if field_name == "setup_confirmed":
+                continue
+            value = data.get(field_name)
+            if value is not None and (not isinstance(value, str) or len(value) > 256):
+                raise ValueError(f"gui.json {field_name} is invalid")
+        confirmed = data.get("setup_confirmed", True)
+        if type(confirmed) is not bool:
+            raise ValueError("gui.json setup_confirmed is invalid")
         index, backend = data["camera_index"], data["backend"]
         width, height, fps = data["width"], data["height"], data["fps"]
         geometry = data["window_geometry"]
@@ -52,7 +67,9 @@ class GuiPreferences:
                     and 400 <= w <= 4096 and 300 <= h <= 4096):
                 raise ValueError("gui.json window_geometry is out of range")
             geometry = tuple(geometry)
-        return cls(index, backend, width, height, fps, geometry)
+        return cls(index, backend, width, height, fps, geometry,
+                   data.get("target"), data.get("camera_label"),
+                   data.get("camera_stable_id"), confirmed)
 
     def to_dict(self) -> dict:
         return {
@@ -62,6 +79,10 @@ class GuiPreferences:
             "height": self.height,
             "fps": self.fps,
             "window_geometry": list(self.window_geometry) if self.window_geometry else None,
+            "target": self.target,
+            "camera_label": self.camera_label,
+            "camera_stable_id": self.camera_stable_id,
+            "setup_confirmed": self.setup_confirmed,
         }
 
 

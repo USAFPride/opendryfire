@@ -936,7 +936,7 @@ do not modify shared capture defaults, calibration or scoring state.
 
 ## 25. Read-only GUI diagnostics
 
-The Diagnostics page reads capture measurements published by the webcam worker.
+Settings diagnostics read capture measurements published by the webcam worker.
 It shows package, Python, OpenCV, Qt and NumPy versions; the opened backend;
 actual frame dimensions; requested and measured FPS; elapsed time to the first
 captured frame; and cumulative read failures. Lifecycle status distinguishes
@@ -945,7 +945,7 @@ session's measurements remain visible after camera release. A bounded in-memory
 handler retains the latest 80 GUI INFO or higher log messages. Only allowlisted
 backend labels and numeric capture metadata are logged; arbitrary driver
 exception text and camera names are excluded. The Qt timer refreshes only while
-the Diagnostics page is selected. Completion snapshots final statistics even
+Settings is selected. Completion snapshots final statistics even
 if the page is hidden. No frame contents or log files are stored by the page.
 
 An isolated C922 diagnostic compared the existing MSMF preview format with
@@ -961,7 +961,7 @@ delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
 driver or exposure behavior is plausible, but an application defect has not
 been established.
 
-The Diagnostics page also provides a general illumination view from frames
+Settings diagnostics also provide a general illumination view from frames
 already delivered to the GUI preview. It reports mean grayscale brightness on
 a 0–255 scale, session peak, absolute change from the previous delivered frame,
 and a bounded 120-sample monotonic-time history. Frames larger than 320 pixels
@@ -985,8 +985,8 @@ optional fields; it does not introduce a new persistence format or edit saved
 sessions. Tests redirect the session directory to temporary storage and use
 synthetic records.
 
-The Live Events page uses the same asynchronous webcam worker and latest-frame
-queue as Camera preview. It displays a scaled live image and accepts generic
+Home uses the same asynchronous webcam worker and latest-frame queue for
+preview and recording. It displays the persistent live image and accepts generic
 `InputEvent` records from an injectable source. `InputEventWorker` initializes,
 owns and closes that source on a dedicated thread; producers implement
 `initialize`, bounded `read_events(timeout)` and `close`. Events cross to the
@@ -1008,7 +1008,7 @@ index. The user confirms setup only after an actual frame reached Qt and the
 capture worker has released the camera. Before opening a worker, preview
 settings pass through the existing strict GUI preference schema. A failed
 capture clears the setup verification state, so a failed session cannot satisfy
-the guide. Existing saved GUI preferences continue to load as before.
+the guide. Legacy saved GUI preferences continue to load.
 
 Device settings can load an existing named calibration profile using the
 shared `calibration_path` and `TargetFrame.load` services. Profile names are
@@ -1030,12 +1030,12 @@ confirmed drafts use the existing `TargetFrame` schema and atomic profile
 writer. Calibration selection never opens another camera, so the preview worker
 retains sole camera ownership.
 
-The Sessions page uses the saved `Session` model for lifecycle viewing and
+Results uses the saved `Session` model for lifecycle viewing and
 summary reporting. Opening a record displays its persisted details and existing
 `Session.summary`; Cancel selection clears the current view without altering
 the file. These controls do not launch drills or write session data.
 
-Live Events now feeds delivered preview frames to the existing `LaserDetector`
+Play recording feeds delivered preview frames to the existing `LaserDetector`
 and displays completed optical flashes as generic input events. If a validated
 `TargetFrame` profile is loaded, pixel coordinates are mapped to printed
 playfield inches through its existing homography. The same `WebcamCaptureWorker`
@@ -1046,7 +1046,7 @@ does not yet provide an arcade timer, game rules, neutral result model or
 arcade report; existing `Session`/`ShotRecord` persistence contains training
 semantics and is not silently repurposed for game results.
 
-The Live Events page includes a general in-memory session clock with explicit
+Home includes a general in-memory session clock with explicit
 idle, running, paused, finished and cancelled states. Start resets elapsed time
 and event count; pause/resume excludes paused duration; finish and cancel freeze
 the monotonic elapsed value. A 100 ms Qt timer refreshes presentation without
@@ -1167,34 +1167,101 @@ image. Missing or changed sources require locating the image and reconfirming
 measurements before saving. These presets are independent of camera calibration,
 target scoring and GUI preferences. No OCR, SVG or PDF interpretation is used.
 
-### Consolidated Home workflow
+### Home setup and Play workflow
 
-Home combines a grouped selector for built-in reference definitions and saved
-artwork presets, the existing live camera preview, delivered-format and
-calibration status, and direct actions for artwork management, Diagnostics and
-Live Events. Built-in definitions remain distinct from imported artwork;
-selecting artwork displays its local image and reviewed drawing scale but does
-not create scoring geometry or a camera calibration. The last Home reference is
-stored in versioned `reference-choice.json` beside `gui.json` and restored when
-available. Missing artwork remains selectable with an actionable source warning.
+Home owns setup: one active Target selection, one camera selection, camera
+Start/Stop and Refresh, calibration readiness, and display zoom, pan and reset.
+Play owns recording Start/Stop, general session controls, event count, clock,
+result summary and history. One camera worker and latest-frame queue serve both
+pages. One `CalibrationPreview` widget moves between page hosts on navigation;
+its frame, view state, markers and source-coordinate click mapping survive the
+move. Navigation does not restart capture, change selections, stop recording or
+reset the session. Recording starts after a delivered frame has been checked on
+Home and reuses the running worker. Built-in target definitions and imported
+artwork remain distinct: Target Library displays artwork's local image and
+reviewed scale without creating scoring geometry or camera calibration.
 
-Home's camera selector lists only verified names as selectable named devices;
-numeric index remains explicit fallback. Device refresh updates names without
-restarting and does not touch an active camera worker. A named selection is
-retained only while its index, display name and available stable ID still match;
-otherwise the numeric index remains and the user is told to confirm the preview.
-The last chosen camera index and identity are stored in versioned
-`camera-choice.json`, separately from confirmed GUI preview preferences.
-Advanced backend and format controls, calibration profiles and artwork editing
-reside in Settings; independent geometric checks remain in Diagnostics. Home's
-record action requires a delivered frame from the current running preview and
-reuses that same worker through the existing Live Events path. The scrollable
-Home layout supports reduced window sizes.
+Six named destinations—Home, Play, Target Library, Game Library, Results and
+Settings—use a horizontal top navigation bar. The selected page is highlighted;
+the bar scrolls horizontally at reduced widths. Home keeps its active Target
+selector, short camera and calibration readiness messages, camera selector,
+Refresh and camera Start/Stop immediately above the live preview. Play places
+recording and general session controls around the same preview widget. A
+separate large Target preview is not shown on Home.
+Numeric camera index remains under advanced Settings and discovery identity
+details appear with Settings diagnostics. Home uses one camera dropdown and
+shows its selected name beside camera status. The live preview
+receives spare vertical space on either page. Home has no nested details scroll;
+session history scrolls on Play at reduced sizes. Both pages fit normal window
+sizes without unnecessary outer scrolling.
+
+The compact preview toolbar provides Zoom +, Zoom -, Pan and Reset. Pan is an
+explicit mode: left-button dragging moves the displayed crop; outside Pan mode,
+left clicks retain their source-coordinate point-selection behavior. The mouse
+wheel also zooms. Dragging
+uses global pointer movement and the displayed crop size, so widget relayout
+and letterboxing do not skew the pan distance. The view
+clips a region of the already delivered frame and maps left clicks back through
+that region to original source-frame pixels. Live capture dimensions, saved
+calibration points, markers and scoring geometry retain their source coordinates.
+Reset restores the full frame; zoom and pan persist while new frames arrive in
+the same preview session and across Home/Play navigation. These view controls
+do not request a new camera format
+or change acquisition, calibration or detection behavior.
+
+Home shows separate camera readiness, library geometry and calibration status.
+Saved camera preferences confirm the chosen preview options, not geometric
+calibration. Capture and delivery measurements remain in Settings diagnostics.
+The point-selection entry buttons remain in Target Library for playfield corners
+and Settings for independent reference verification. Their handlers require an
+active camera frame; verification also requires a compatible loaded calibration.
+They then navigate to Home to receive source-frame clicks. Home has no entry
+control or handler that starts either selection workflow, so point selection
+cannot currently be initiated there. The inactive cancel control and selection
+instructions remain hidden during normal setup.
+
+Only names with a verified index mapping are selectable. Duplicate names receive
+numbered labels and retain separate stable IDs. Refresh does not interrupt
+capture. A saved named selection survives only while its index, display name
+and stable ID match; a missing or changed mapping blocks preview start until
+the operator chooses again. Home then shows the live image, and after stopping
+preview the operator can confirm the image and save camera preferences while
+preview remains active. Saving other settings does not confirm an unseen image.
+Numeric fallback preferences restore the chosen index and options, but require
+a fresh live-image check after each startup because the index cannot prove
+which device opened. The numeric index override remains under advanced Settings
+for cameras without verified mapping. Windows
+SetupAPI provides friendly names and stable interface paths, but its interface
+order does not reliably match OpenCV MSMF or DirectShow numeric indexes. Neither
+capture backend exposes the opened SetupAPI path through this pipeline, so a
+Windows name is diagnostic information, never a verified dropdown mapping.
+Automatic named-device identification is an outstanding architectural
+limitation: mapping Windows native identity to OpenCV index requires a capture
+interface that opens by stable device identifier. A changed device at the same
+index cannot be detected before capture with the current pipeline.
+Saved camera preferences do not establish geometric calibration. Target and camera
+selection now share `gui.json` with preview options and setup confirmation.
+Existing `reference-choice.json` and `camera-choice.json` values migrate when
+their unified fields are absent. Those legacy files, artwork, calibration and
+saved sessions remain untouched.
+
+Target Library owns artwork and calibration profiles. Game Library describes
+the currently available general session. Results browses saved sessions.
+Settings owns advanced camera options, preference backup and restore, capture
+diagnostics and independent geometry verification. The Home layout scrolls in
+reduced windows. The existing camera defaults and opt-in diagnostics remain.
+
+Future general-purpose arcade games require explicit game definitions and
+rules, timer and state transitions, a neutral event/result schema and reports
+separate from firearm training records. Each game must define how targets and
+generic input events map to actions, and how runs start, pause and end. The
+current general session remains an in-memory clock and event count; it does
+not imply game scoring or saved arcade results.
 
 ### Opt-in camera preview measurements
 
 Set `OPENDRYFIRE_PREVIEW_DIAGNOSTICS=1` before launching the GUI to collect
-bounded, in-memory aggregates for each preview session. The Diagnostics page
+bounded, in-memory aggregates for each preview session. Settings diagnostics
 separates idle preview from active optical event recording. It reports captured
 and displayed FPS, arrival and display intervals, time spent preparing Qt
 pixmaps, total GUI frame handling time, actual preview paint duration and
@@ -1207,7 +1274,7 @@ counting are disabled. This is an investigation aid, not a capture-rate target.
 Delivered dimensions come from frames. The initial format check is the camera
 service's startup verification when available. The GUI still opens the camera
 by numeric index, so a name verified during discovery does not prove hardware
-identity at open; Diagnostics explicitly labels runtime identity unverified.
+identity at open; Settings diagnostics explicitly labels runtime identity unverified.
 GUI preparation timing includes conversion and scaling but excludes the later
 Qt paint event. Queue replacements count frames overwritten before display;
 failed reads count calls that returned no frame. Neither number alone proves a

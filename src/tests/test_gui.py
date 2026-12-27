@@ -38,9 +38,9 @@ def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
     from opendryfire.gui_preferences import load_gui_preferences
 
     window = MainWindow()
-    assert "First run" in window.setup_guide.text()
+    assert "Camera preview" in window.setup_guide.text()
     assert not window.verify_preview_button.isEnabled()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     assert "select a verified camera" in window.setup_steps.text()
     window.open_preview_button.click()
     assert window.navigation.currentRow() == 0
@@ -49,20 +49,23 @@ def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
         error = None
         width, height, fps = 1280, 720, 60
         delivery_status = (1280, 720, 30.0)
+        def isRunning(self): return True
         def latest_frame(self): return np.zeros((20, 30, 3), dtype=np.uint8)
         def _elapsed(self, event): pass
 
     window._worker = FrameWorker()
     window._illumination_session_active = True
     window._consume_frame()
-    assert "Preview displayed" in window.setup_guide.text()
-    assert not window.verify_preview_button.isEnabled()
+    assert "Camera preview: seen" in window.setup_guide.text()
+    assert window.verify_preview_button.isEnabled()
     window._worker = None
     window._update_setup_guide()
-    assert window.verify_preview_button.isEnabled()
+    assert not window.verify_preview_button.isEnabled()
+    window._worker = FrameWorker()
     window.verify_preview_button.click()
     assert load_gui_preferences(tmp_path / "gui.json").camera_index == 0
-    assert not window._setup_needed
+    assert window._setup_needed  # index mapping is checked again on next startup
+    window._worker = None
     window.close()
 
 
@@ -72,7 +75,7 @@ def test_invalid_preview_configuration_fails_before_camera_open(app):
     window.resolution_selector.setCurrentIndex(window.resolution_selector.count() - 1)
     window.start_preview()
     assert window._worker is None
-    assert window.capture_status.text() == "Status: Failed"
+    assert window.capture_status.text().endswith("Needs attention")
     assert "Unsupported preview settings" in window.preview.text()
     assert window.start_button.isEnabled()
     window.close()
@@ -91,7 +94,7 @@ def test_capture_error_keeps_start_locked_until_worker_completes(app):
     window._worker = worker
     window.start_button.setEnabled(False)
     window._consume_frame()
-    assert window.capture_status.text() == "Status: Failed"
+    assert window.capture_status.text().endswith("Needs attention")
     assert not window.start_button.isEnabled()
     assert "check the camera" in window.preview.text()
     window._worker = None
@@ -125,7 +128,7 @@ def test_failed_worker_completion_allows_another_preview(app, monkeypatch):
     window = MainWindow()
     window.start_preview()
     assert _wait_for(lambda: window._worker is None)
-    assert window.capture_status.text() == "Status: Failed"
+    assert window.capture_status.text().endswith("Needs attention")
     assert window.start_button.isEnabled()
 
     class RetryWorker(gui.WebcamCaptureWorker):
@@ -143,12 +146,129 @@ def test_failed_worker_completion_allows_another_preview(app, monkeypatch):
 
 def test_navigation_and_capture_status_are_visible(app):
     window = MainWindow()
-    assert window.navigation.width() == 170
-    assert window.capture_status.text() == "Status: Idle"
+    window.show()
+    app.processEvents()
+    assert window.navigation.width() > 170
+    assert window.navigation.y() < window.pages.y()
+    assert window.capture_status.text().endswith("Off")
     window._set_capture_state("Starting")
-    assert window.capture_status.text() == "Status: Starting"
+    assert window.capture_status.text().endswith("Opening")
     assert "Starting" in window.statusBar().currentMessage()
     window.close()
+
+
+def test_top_navigation_stays_accessible_at_reduced_width(app):
+    from PySide6.QtWidgets import QListView
+
+    window = MainWindow()
+    window.resize(400, 400)
+    window.show()
+    app.processEvents()
+    assert window.navigation.flow() == QListView.Flow.LeftToRight
+    assert window.navigation.y() < window.pages.y()
+    assert window.navigation.horizontalScrollBar().maximum() > 0
+    window.navigate("settings")
+    app.processEvents()
+    assert window.navigation.selectionModel().isSelected(window.navigation.currentIndex())
+    window.navigation.scrollToItem(window.navigation.currentItem())
+    app.processEvents()
+    assert window.navigation.visualItemRect(window.navigation.currentItem()).intersects(
+        window.navigation.viewport().rect())
+    window.close()
+
+
+def test_home_primary_controls_and_preview_use_available_space(app):
+    from opendryfire.gui import ReferenceImagePreview
+
+    window = MainWindow()
+    window.resize(900, 600)
+    window.show()
+    app.processEvents()
+    assert not hasattr(window, "home_shape_preview")
+    assert not hasattr(window, "home_image_preview")
+    assert not hasattr(window, "home_details_scroll")
+    assert not hasattr(window, "open_configuration_button")
+    assert not hasattr(window, "open_diagnostics_button")
+    assert not hasattr(window, "home_artwork_button")
+    assert not window.page_scroll_areas["Home"].isAncestorOf(window.camera_index)
+    assert window.page_scroll_areas["Settings"].isAncestorOf(window.camera_index)
+    assert window.page_scroll_areas["Settings"].isAncestorOf(window.discovered_devices)
+    assert window.page_scroll_areas["Settings"].isAncestorOf(window.delivered_format)
+    assert not window.cancel_preview_selection_button.isVisible()
+    assert not window.preview_interaction_status.isVisible()
+    assert "Camera" in window.capture_status.text()
+    assert window.home_reference_status.text().startswith("Library geometry:")
+    assert window.configuration_status.text().startswith("Calibration:")
+    window.camera_index.setValue(7)
+    assert "index" not in window.camera_choice.currentText().lower()
+    assert len(window.findChildren(ReferenceImagePreview)) == 1
+    assert window.page_scroll_areas["Home"].horizontalScrollBar().maximum() == 0
+    for control in (window.camera_choice, window.refresh_cameras_button,
+                    window.start_button, window.stop_button):
+        assert control.parentWidget() is window.home_preview_host.parentWidget()
+        assert control.geometry().bottom() < window.home_preview_host.geometry().top()
+    assert not window.page_scroll_areas["Home"].isAncestorOf(window.live_events_start_button)
+    assert window.page_scroll_areas["Play"].isAncestorOf(window.live_events_start_button)
+    assert window.page_scroll_areas["Home"].verticalScrollBar().value() == 0
+    assert window.preview.geometry().bottom() <= window.page_scroll_areas["Home"].viewport().height()
+    window.zoom_in_button.click()
+    assert window.preview.zoom > 1
+    window.zoom_reset_button.click()
+    assert window.preview.zoom == 1
+    window.pan_mode_button.click()
+    assert window.preview.pan_mode
+    window.pan_mode_button.click()
+    assert not window.preview.pan_mode
+    initial_height = window.preview.height()
+    window.resize(1200, 850)
+    app.processEvents()
+    assert window.preview.height() > initial_height
+    window.resize(900, 600)
+    app.processEvents()
+    assert window.preview.height() <= initial_height + 1
+    window.close()
+
+
+def test_preview_zoom_pan_reset_only_change_display_mapping(app):
+    import numpy as np
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from opendryfire.gui import CalibrationPreview
+
+    preview = CalibrationPreview()
+    preview.resize(640, 480)
+    preview.show()
+    frame = np.zeros((480, 640, 3), np.uint8)
+    markers = ((320.0, 240.0),)
+    preview.set_frame(frame, markers)
+    points = []
+    preview.point_selected.connect(lambda x, y: points.append((x, y)))
+    center = preview.rect().center()
+    QTest.mouseClick(preview, Qt.MouseButton.LeftButton, pos=center)
+    assert points[-1] == pytest.approx((320, 240), abs=1)
+    preview.zoom_by(2)
+    assert preview._viewport_bounds()[2:] == (320, 240)
+    preview.pan_by(0.1, 0)
+    QTest.mouseClick(preview, Qt.MouseButton.LeftButton, pos=center)
+    assert points[-1] == pytest.approx((384, 240), abs=2)
+    previous_center = preview.pan_center
+    preview.set_pan_mode(True)
+    QTest.mousePress(preview, Qt.MouseButton.LeftButton, pos=center)
+    QTest.mouseMove(preview, center + QPoint(64, 0))
+    QTest.mouseRelease(preview, Qt.MouseButton.LeftButton, pos=center + QPoint(64, 0))
+    assert preview.pan_center != previous_center
+    assert preview.source_size == (640, 480)
+    assert np.array_equal(preview._source_frame, frame)
+    assert preview._markers == markers
+    preview.set_frame(frame, markers)
+    assert preview.zoom == 2
+    assert preview.pan_center != (0.5, 0.5)
+    preview.reset_view()
+    assert preview._viewport_bounds() == (0, 0, 640, 480)
+    preview.set_pan_mode(False)
+    QTest.mouseClick(preview, Qt.MouseButton.LeftButton, pos=center)
+    assert points[-1] == pytest.approx((320, 240), abs=1)
+    preview.close()
 
 
 def test_gui_backup_restore_rejects_invalid_file_without_changing_settings(
@@ -194,10 +314,156 @@ def test_main_window_has_placeholder_navigation_and_switches_pages(app):
     window = MainWindow()
     assert window.navigation.count() == len(PAGES) == 6
     assert [window.navigation.item(i).text() for i in range(6)] == [p[0] for p in PAGES]
-    window.navigation.setCurrentRow(2)
-    assert window.pages.currentIndex() == 2
+    window.navigation.setCurrentRow(3)
+    assert window.pages.currentIndex() == 3
     label = window.pages.currentWidget().findChild(QLabel, "pageDescription")
-    assert label.text() == PAGES[2][1]
+    assert label.text() == PAGES[3][1]
+    window.close()
+
+
+def test_named_destinations_share_one_preview_and_keep_recording_on_play(app):
+    from opendryfire.gui import PAGE_IDS, CalibrationPreview
+
+    window = MainWindow()
+    assert tuple(PAGE_IDS) == ("home", "play", "target_library", "game_library", "results", "settings")
+    assert window.live_preview is window.preview
+    assert len(window.findChildren(CalibrationPreview)) == 1
+    assert window.home_start_recording_button is window.live_events_start_button
+    window.navigate("settings")
+    assert window.pages.currentIndex() == PAGE_IDS["settings"]
+    window.navigate("play")
+    window._start_home_recording()
+    assert window.pages.currentIndex() == PAGE_IDS["play"]
+    assert not window._live_events_active
+    assert "confirm the live image" in window.live_event_status.text()
+    window.close()
+
+
+def test_home_play_navigation_keeps_selection_and_preview_state(app):
+    import numpy as np
+    from opendryfire.gui import PAGE_IDS
+
+    window = MainWindow()
+    window.resize(900, 600)
+    window.show()
+    app.processEvents()
+    window.home_reference.setCurrentIndex(window.home_reference.findData("builtin:b8"))
+    window.camera_index.setValue(7)
+    preview = window.preview
+    preview.set_frame(np.zeros((240, 320, 3), np.uint8))
+    preview.zoom_by(2)
+    preview.pan_by(0.1, 0.05)
+    view = preview._viewport_bounds()
+    assert window.page_scroll_areas["Home"].verticalScrollBar().maximum() == 0
+    window.navigate("play")
+    app.processEvents()
+    assert window.pages.currentIndex() == PAGE_IDS["play"]
+    assert preview.parentWidget() is window.play_preview_host
+    for control in (window.live_events_start_button, window.live_events_stop_button,
+                    window.session_start_button, window.session_clock_status,
+                    window.live_event_count, window.live_event_history):
+        assert window.page_scroll_areas["Play"].isAncestorOf(control)
+        assert not window.page_scroll_areas["Home"].isAncestorOf(control)
+    assert window.page_scroll_areas["Play"].verticalScrollBar().maximum() == 0
+    assert preview._viewport_bounds() == view
+    window.navigate("target_library")
+    window.navigate("home")
+    app.processEvents()
+    assert window.preview is preview
+    assert preview.parentWidget() is window.home_preview_host
+    assert preview._viewport_bounds() == view
+    assert window.home_reference.currentData() == "builtin:b8"
+    assert window.camera_index.value() == 7
+    window.close()
+
+
+def test_home_and_play_remain_usable_at_reduced_window_size(app):
+    window = MainWindow()
+    window.resize(400, 400)
+    window.show()
+    app.processEvents()
+    assert window.size().width() == 400
+    assert window.size().height() == 400
+    for page_id, control in (("home", window.start_button),
+                             ("play", window.live_events_start_button)):
+        window.navigate(page_id)
+        app.processEvents()
+        scroll = window.page_scroll_areas[window.navigation.currentItem().text()]
+        assert scroll.horizontalScrollBar().maximum() == 0
+        scroll.ensureWidgetVisible(control)
+        app.processEvents()
+        assert control.isVisible()
+        assert window.preview.isVisible()
+    assert window.navigation.horizontalScrollBar().maximum() > 0
+    window.close()
+
+
+def test_left_pan_mode_drags_by_displayed_crop_width(app):
+    import numpy as np
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from opendryfire.gui import CalibrationPreview
+
+    preview = CalibrationPreview()
+    preview.resize(640, 480)
+    preview.show()
+    preview.set_frame(np.zeros((240, 640, 3), np.uint8))
+    preview.zoom_by(2)
+    preview.set_pan_mode(True)
+    initial_left = preview._viewport_bounds()[0]
+    shown_width = preview.pixmap().width()
+    start = preview.rect().center()
+    QTest.mousePress(preview, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(preview, start + QPoint(64, 0))
+    QTest.mouseMove(preview, start + QPoint(128, 0))
+    QTest.mouseRelease(preview, Qt.MouseButton.LeftButton, pos=start + QPoint(128, 0))
+    expected_shift = round(128 * 320 / shown_width)
+    assert preview._viewport_bounds()[0] == pytest.approx(initial_left - expected_shift, abs=2)
+    assert preview.source_size == (640, 240)
+    preview.close()
+
+
+def test_legacy_target_and_camera_choices_migrate_to_one_gui_file(app, monkeypatch, tmp_path):
+    import json
+    from opendryfire import devices
+    from opendryfire.gui_preferences import load_gui_preferences
+
+    monkeypatch.setattr(devices, "list_devices", lambda: [
+        devices.VideoDevice(3, "Named camera", stable_id="device-a")])
+    (tmp_path / "reference-choice.json").write_text(
+        json.dumps({"version": 1, "reference": "builtin:b8"}), encoding="utf-8")
+    (tmp_path / "camera-choice.json").write_text(json.dumps({
+        "version": 1, "index": 3,
+        "verified_label": "Named camera (verified index 3)", "stable_id": "device-a"
+    }), encoding="utf-8")
+    window = MainWindow()
+    assert window.home_reference.currentData() == "builtin:b8"
+    assert window.camera_choice.currentData() == 3
+    prefs = load_gui_preferences(tmp_path / "gui.json")
+    assert (prefs.target, prefs.camera_index, prefs.camera_stable_id) == (
+        "builtin:b8", 3, "device-a")
+    assert not prefs.setup_confirmed
+    window.close()
+    second = MainWindow()
+    assert second.home_reference.currentData() == "builtin:b8"
+    assert second.camera_choice.currentData() == 3
+    second.close()
+
+
+def test_unified_gui_selections_override_stale_legacy_files(app, tmp_path):
+    import json
+    from opendryfire.gui_preferences import GuiPreferences, save_gui_preferences
+
+    save_gui_preferences(tmp_path / "gui.json", GuiPreferences(
+        camera_index=7, target="builtin:uspsa", setup_confirmed=True))
+    (tmp_path / "reference-choice.json").write_text(
+        json.dumps({"version": 1, "reference": "builtin:b8"}), encoding="utf-8")
+    (tmp_path / "camera-choice.json").write_text(
+        json.dumps({"version": 1, "index": 3}), encoding="utf-8")
+    window = MainWindow()
+    assert window.home_reference.currentData() == "builtin:uspsa"
+    assert window.camera_index.value() == 7
+    assert window._setup_needed is True  # numeric mapping needs a fresh image check
     window.close()
 
 
@@ -227,7 +493,7 @@ def test_diagnostics_page_shows_versions_capture_metrics_and_recent_logs(app, ca
     window._worker = worker
     window._illumination_session_active = True
     gui._LOG.info("Preview worker opening camera index %s", 3)
-    window.navigation.setCurrentRow(3)
+    window.navigation.setCurrentRow(5)
     text = window.diagnostic_capture.text()
     assert "Camera index: 3" in text
     assert "Status: Idle" in text
@@ -264,7 +530,7 @@ def test_diagnostics_refresh_only_on_selected_page_and_retains_final_stats(app):
     window._worker = worker
     window._refresh_diagnostics()
     assert "No preview session" in window.diagnostic_capture.text()
-    window.navigation.setCurrentRow(3)
+    window.navigation.setCurrentRow(5)
     assert window._diagnostics_timer.isActive()
     assert "24.0 FPS" in window.diagnostic_capture.text()
     window.navigation.setCurrentRow(0)
@@ -273,7 +539,7 @@ def test_diagnostics_refresh_only_on_selected_page_and_retains_final_stats(app):
     window._refresh_diagnostics()
     assert "Read failures: 0" in window.diagnostic_capture.text()
     window._worker_finished(worker)
-    window.navigation.setCurrentRow(3)
+    window.navigation.setCurrentRow(5)
     assert "Status: Stopped" in window.diagnostic_capture.text()
     assert "Read failures: 3" in window.diagnostic_capture.text()
     window.close()
@@ -319,7 +585,7 @@ def test_illumination_view_tracks_delivered_frames_and_read_failures(app):
     worker = Worker()
     window._worker = worker
     window._illumination_session_active = True
-    window.navigation.setCurrentRow(3)
+    window.navigation.setCurrentRow(5)
     window._consume_frame()
     window._consume_frame()
     window._refresh_diagnostics()
@@ -500,7 +766,7 @@ def test_shape_selector_renders_library_regions_without_changing_profile(app):
 
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     profile = window.calibration_profile.currentText()
     b8_index = window.shape_selector.findData("b8")
     assert b8_index >= 0
@@ -574,7 +840,7 @@ def test_reference_image_shape_selector_loads_local_file_separately_from_profile
 
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     shape_key = window.shape_selector.currentData()
     profile = window.calibration_profile.currentText()
     image_index = window.shape_selector.findData("reference:local")
@@ -621,7 +887,7 @@ def test_artwork_preset_review_save_load_edit_duplicate_and_source_recovery(
     assert QImage(200, 100, QImage.Format.Format_RGB32).save(str(replacement))
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window.shape_selector.setCurrentIndex(window.shape_selector.findData("reference:local"))
     profile = window.calibration_profile.currentText()
     window._set_artwork_source(source)
@@ -681,7 +947,7 @@ def test_artwork_span_picker_maps_responsive_preview_to_source_pixels(app, tmp_p
     assert QImage(200, 100, QImage.Format.Format_RGB32).save(str(source))
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window.shape_selector.setCurrentIndex(window.shape_selector.findData("reference:local"))
     window._set_artwork_source(source)
     app.processEvents()
@@ -757,26 +1023,25 @@ def test_home_reference_selection_restores_and_links_to_workflow(app, monkeypatc
     first = MainWindow()
     first.show()
     assert first.navigation.item(0).text() == "Home"
-    assert first.navigation.item(1).text() == "Settings"
-    assert first.home_reference.itemText(0) == "Built-in definitions"
-    assert first.home_reference.itemText(3) == "Imported artwork presets"
+    assert first.navigation.item(2).text() == "Target Library"
+    assert first.home_reference.itemText(0) == "Built-in targets"
+    assert first.home_reference.itemText(3) == "Imported targets"
     assert first.home_reference.model().item(0).isEnabled() is False
     assert first.home_reference.model().item(3).isEnabled() is False
     first.home_reference.setCurrentIndex(first.home_reference.findData("preset:Plan view"))
-    assert first.home_image_preview.image_path == image_path
-    assert first.home_image_preview.isVisible()
-    assert not first.home_shape_preview.isVisible()
-    first.home_artwork_button.click()
-    assert first.navigation.currentRow() == 1
+    assert "artwork 'Plan view'" in first.home_reference_status.text()
+    assert not hasattr(first, "home_image_preview")
+    assert not hasattr(first, "home_shape_preview")
+    first.navigate("target_library")
+    assert first.navigation.currentRow() == 2
     first.open_preview_button.click()
-    first.home_live_events_button.click()
-    assert first.navigation.currentRow() == 5
+    assert first.navigation.currentRow() == 0
     first.close()
     second = MainWindow()
     assert second.home_reference.currentData() == "preset:Plan view"
-    assert second.home_image_preview.image_path == image_path
+    assert "artwork 'Plan view'" in second.home_reference_status.text()
     second.home_reference.setCurrentIndex(second.home_reference.findData("builtin:b8"))
-    assert second.home_shape_preview.target_spec.key == "b8"
+    assert "Library geometry:" in second.home_reference_status.text()
     second.close()
 
 
@@ -801,15 +1066,17 @@ def test_camera_refresh_preserves_explicit_selection_and_numeric_fallback(
     first._worker = None
     found[:] = [devices.VideoDevice(2, "Camera A"), devices.VideoDevice(4, "Different camera")]
     first.refresh_cameras_button.click()
-    assert first.camera_choice.currentData() is None
+    assert first.camera_choice.currentData() == "missing"
+    assert not first.start_button.isEnabled()
     assert first.camera_index.value() == 4
     assert "no longer verified" in first.discovered_devices.text()
     assert first._selected_preferences().camera_index == 4
     first.close()
     second = MainWindow()
-    assert second.camera_choice.currentData() is None
+    assert second.camera_choice.currentData() == "missing"
     assert second.camera_index.value() == 4
     second.camera_index.setValue(7)
+    assert second.camera_choice.currentData() is None
     assert second._selected_preferences().camera_index == 7
     second.close()
     third = MainWindow()
@@ -830,12 +1097,104 @@ def test_verified_camera_identity_restores_only_when_stable_id_matches(app, monk
     assert "Named camera" in second.camera_choice.currentText()
     found[:] = [devices.VideoDevice(3, "Named camera", stable_id="device-b")]
     second.refresh_camera_devices()
-    assert second.camera_choice.currentData() is None
+    assert second.camera_choice.currentData() == "missing"
+    assert not second.start_button.isEnabled()
     second.close()
     third = MainWindow()
-    assert third.camera_choice.currentData() is None
+    assert third.camera_choice.currentData() == "missing"
     assert third.camera_index.value() == 3
     assert "no longer verified" in third.discovered_devices.text()
+    third.close()
+
+
+def test_duplicate_camera_names_keep_distinct_identity_and_block_reordered_mapping(
+        app, monkeypatch):
+    from opendryfire import devices
+
+    found = [devices.VideoDevice(0, "Twin camera", stable_id="first"),
+             devices.VideoDevice(1, "Twin camera", stable_id="second")]
+    monkeypatch.setattr(devices, "list_devices", lambda: found)
+    first = MainWindow()
+    assert [first.camera_choice.itemText(i) for i in (1, 2)] == [
+        "Twin camera (1)", "Twin camera (2)"]
+    first.camera_choice.setCurrentIndex(first.camera_choice.findData(1))
+    assert first.capture_status.text().startswith("Twin camera (2)")
+    first.close()
+
+    second = MainWindow()
+    assert second.camera_choice.currentData() == 1
+    found[:] = [devices.VideoDevice(0, "Twin camera", stable_id="second"),
+                devices.VideoDevice(1, "Twin camera", stable_id="first")]
+    second.refresh_camera_devices()
+    assert second.camera_choice.currentData() == "missing"
+    assert not second.start_button.isEnabled()
+    second.close()
+
+
+def test_unverified_windows_names_remain_diagnostics_only(app, monkeypatch):
+    from opendryfire import devices
+
+    monkeypatch.setattr(devices, "list_devices", lambda: [devices.VideoDevice(
+        0, "USB webcam", stable_id="hardware-path",
+        identity_status=devices.IdentityStatus.UNVERIFIED)])
+    window = MainWindow()
+    assert window.camera_choice.count() == 2
+    assert "USB webcam" not in window.camera_choice.currentText()
+    assert window.camera_choice.itemText(1) == "Unverified — USB webcam"
+    assert "USB webcam" in window.discovered_devices.text()
+    assert window.discovered_devices.parentWidget() is not None
+    window.close()
+
+
+def test_multiple_unverified_cameras_have_distinct_labels(app, monkeypatch):
+    from opendryfire import devices
+
+    monkeypatch.setattr(devices, "list_devices", lambda: [
+        devices.VideoDevice(0, "USB Camera", stable_id="path-a",
+                            identity_status=devices.IdentityStatus.UNVERIFIED),
+        devices.VideoDevice(1, "USB Camera", stable_id="path-b",
+                            identity_status=devices.IdentityStatus.UNVERIFIED),
+        devices.VideoDevice(2, "Integrated camera", stable_id="path-c",
+                            identity_status=devices.IdentityStatus.UNVERIFIED),
+    ])
+    window = MainWindow()
+    assert [window.camera_choice.itemText(i) for i in range(window.camera_choice.count())] == [
+        "Camera — check live image", "Unverified — USB Camera (1)",
+        "Unverified — USB Camera (2)", "Unverified — Integrated camera"]
+    assert all(window.camera_choice.itemData(i) is None
+               for i in range(1, window.camera_choice.count()))
+    window.close()
+
+
+def test_missing_camera_identity_survives_other_preference_saves(app, monkeypatch, tmp_path):
+    from opendryfire import devices
+    from opendryfire.gui_preferences import load_gui_preferences
+
+    found = [devices.VideoDevice(2, "Setup camera", stable_id="device-a")]
+    monkeypatch.setattr(devices, "list_devices", lambda: found)
+    first = MainWindow()
+    first.camera_choice.setCurrentIndex(first.camera_choice.findData(2))
+    class ActiveWorker:
+        def isRunning(self): return True
+    first._worker = ActiveWorker()
+    first._setup_frame_seen = True
+    first.confirm_setup()
+    assert load_gui_preferences(tmp_path / "gui.json").setup_confirmed
+    first._worker = None
+    first.close()
+
+    found.clear()
+    second = MainWindow()
+    assert second.camera_choice.currentData() == "missing"
+    second.save_preferences_button.click()
+    saved = load_gui_preferences(tmp_path / "gui.json")
+    assert saved.camera_label == "Setup camera"
+    assert saved.camera_stable_id == "device-a"
+    assert not saved.setup_confirmed
+    second.close()
+    third = MainWindow()
+    assert third.camera_choice.currentData() == "missing"
+    assert not third.start_button.isEnabled()
     third.close()
 
 
@@ -882,7 +1241,7 @@ def test_loading_and_switching_calibration_profiles_restores_reference_markers(
 
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window.preview.set_frame(np.zeros((480, 640, 3), np.uint8))
     window.calibration_profile.setCurrentText("alpha")
     window.load_calibration_button.click()
@@ -968,7 +1327,7 @@ def test_gui_grid_verification_reports_independent_point_errors_and_resolution_s
                         lambda root=None, name="default": profile_path)
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window.calibration_profile.setCurrentText("grid")
     window.load_calibration_button.click()
     assert not window._calibration_compatible
@@ -1017,7 +1376,7 @@ def test_gui_grid_verification_reports_independent_point_errors_and_resolution_s
     assert window.calibration_grid_preview.references
     assert window._verification_results[0][6] < 0.01
     assert window.calibration_grid_preview.grab().toImage().isNull() is False
-    assert window.navigation.currentRow() == 3
+    assert window.navigation.currentRow() == 5
     assert not window._verification_capture_active
     assert "Recorded independent point" in window.preview_interaction_status.text()
     window._worker = None
@@ -1028,21 +1387,21 @@ def test_configuration_links_and_verification_live_on_diagnostics(app):
     window = MainWindow()
     window.show()
     assert window.verification_group.parentWidget() is not window.device_settings_content
-    assert window.page_scroll_areas["Diagnostics"].widget().isAncestorOf(
+    assert window.page_scroll_areas["Settings"].widget().isAncestorOf(
         window.verification_group)
-    assert "Calibration profile: none" in window.configuration_status.text()
-    window.open_configuration_button.click()
-    assert window.navigation.currentRow() == 1
+    assert "Calibration: none" in window.configuration_status.text()
+    window.navigate("target_library")
+    assert window.navigation.currentRow() == 2
     assert window.shape_selector.isVisible()
     assert window.calibration_profile.isVisible()
     window.open_preview_button.click()
     assert window.navigation.currentRow() == 0
-    window.open_diagnostics_button.click()
-    assert window.navigation.currentRow() == 3
+    window.navigate("settings")
+    assert window.navigation.currentRow() == 5
     assert window.verification_group.isVisible()
     assert "no calibration profile loaded" in window.diagnostics_setup_status.text().lower()
     window.diagnostics_open_profiles_button.click()
-    assert window.navigation.currentRow() == 1
+    assert window.navigation.currentRow() == 2
     window.close()
 
 
@@ -1060,7 +1419,7 @@ def test_reference_selection_cancel_restores_verification_page(app, monkeypatch,
                         lambda root=None, name="default": profile_path)
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window._delivered_frame_size = (640, 480)
     window.load_calibration()
     window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
@@ -1075,7 +1434,7 @@ def test_reference_selection_cancel_restores_verification_page(app, monkeypatch,
     assert window._verification_capture_active
     assert "Independent reference selection active" in window.preview_interaction_status.text()
     QTest.mouseClick(window.cancel_preview_selection_button, Qt.MouseButton.LeftButton)
-    assert window.navigation.currentRow() == 3
+    assert window.navigation.currentRow() == 5
     assert not window._verification_capture_active
     assert window._verification_results == []
     assert "cancelled; no point was added" in window.calibration_status.text()
@@ -1096,12 +1455,12 @@ def test_reference_selection_reports_inactive_camera_without_navigation(app, mon
     monkeypatch.setattr(gui, "calibration_path",
                         lambda root=None, name="default": profile_path)
     window = MainWindow()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window._delivered_frame_size = (640, 480)
     window.load_calibration()
     assert window.verify_reference_button.isEnabled()
     QTest.mouseClick(window.verify_reference_button, Qt.MouseButton.LeftButton)
-    assert window.navigation.currentRow() == 1
+    assert window.navigation.currentRow() == 2
     assert not window._verification_capture_active
     assert "active camera preview is required" in window.calibration_compatibility.text()
     assert "Start camera preview" in window.calibration_status.text()
@@ -1118,32 +1477,38 @@ def test_device_settings_controls_are_scroll_accessible_in_constrained_window(ap
     assert window.width() == 620
     assert window.height() == 400
     page_controls = (
-        (0, (window.cancel_preview_selection_button, window.preview,
-             window.start_button, window.verify_preview_button)),
-        (1, (window.shape_selector, window.calibration_profile,
+        (0, (window.preview, window.camera_choice, window.refresh_cameras_button,
+             window.start_button, window.stop_button)),
+        (1, (window.preview, window.live_events_start_button,
+             window.live_events_stop_button, window.session_start_button,
+             window.live_event_history)),
+        (2, (window.shape_selector, window.calibration_profile,
              window.load_calibration_button, window.save_calibration_button,
              window.begin_calibration_button, window.cancel_calibration_button,
              window.calibration_compatibility)),
-        (3, (window.verification_x, window.verification_y,
+        (5, (window.verification_x, window.verification_y,
              window.verify_reference_button, window.calibration_grid_preview,
              window.verification_results)),
-        (5, (window.live_preview, window.live_events_start_button,
-             window.session_start_button, window.session_copy_button,
-             window.live_event_history)),
     )
     for page_index, controls in page_controls:
         window.navigation.setCurrentRow(page_index)
         app.processEvents()
         scroll = window.page_scroll_areas[window.navigation.item(page_index).text()]
         assert scroll.isVisible() and scroll.widgetResizable()
-        assert scroll.verticalScrollBar().maximum() > 0
+        if page_index in (2, 5):
+            assert scroll.verticalScrollBar().maximum() > 0
         for control in controls:
             scroll.ensureWidgetVisible(control)
             app.processEvents()
             top_left = control.mapTo(scroll.viewport(), QPoint(0, 0))
             visible = QRect(top_left, control.size()).intersected(scroll.viewport().rect())
             assert control.isVisible() and not visible.isEmpty(), control.objectName()
-    diagnostics_content = window.page_scroll_areas["Diagnostics"].widget()
+    window.navigate("home")
+    assert not hasattr(window, "home_details_scroll")
+    for control in (window.verify_preview_button, window.home_reference_status,
+                    window.setup_guide):
+        assert control.isVisible()
+    diagnostics_content = window.page_scroll_areas["Settings"].widget()
     grid_top = window.calibration_grid_preview.mapTo(
         diagnostics_content, QPoint(0, 0))
     result_top = window.verification_results.mapTo(
@@ -1196,13 +1561,13 @@ def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
                         lambda root=None, name="default": profile_path)
     window = MainWindow()
     window.show()
-    window.navigation.setCurrentRow(1)
+    window.navigation.setCurrentRow(2)
     window._delivered_frame_size = (640, 480)
     window.calibration_profile.setCurrentText("grid")
     window.load_calibration_button.click()
     window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
-    window.navigation.setCurrentRow(3)
-    window.page_scroll_areas["Diagnostics"].ensureWidgetVisible(
+    window.navigation.setCurrentRow(5)
+    window.page_scroll_areas["Settings"].ensureWidgetVisible(
         window.calibration_grid_preview)
     app.processEvents()
 
@@ -1233,7 +1598,7 @@ def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
                    round(top + 144 * pixmap.height() * scale / 480))
     QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
     assert len(window._verification_results) == 1
-    assert window.navigation.currentRow() == 3
+    assert window.navigation.currentRow() == 5
 
     window._verification_results[0] = (192., 144., 0.5, 0.5, 1.25, -0.2, 1.0)
     window.calibration_grid_preview.set_verification(frame, window._verification_results)
@@ -1383,7 +1748,9 @@ def test_calibration_button_activates_visible_selection_on_live_preview(app):
     window._worker = ActiveWorker()
     window.preview.source_size = (640, 480)
     window.preview.setPixmap(gui.QPixmap(640, 480))
-    window.navigation.setCurrentRow(1)
+    window.pan_mode_button.click()
+    assert window.preview.pan_mode
+    window.navigation.setCurrentRow(2)
     assert window.begin_calibration_button.isEnabled()
 
     # Exercise the connected widget signal while a mocked camera worker owns capture.
@@ -1391,6 +1758,9 @@ def test_calibration_button_activates_visible_selection_on_live_preview(app):
     app.processEvents()
     assert window.navigation.currentRow() == 0
     assert window.cancel_calibration_button.isEnabled()
+    assert window.cancel_preview_selection_button.isVisible()
+    assert window.preview_interaction_status.isVisible()
+    assert not window.preview.pan_mode
     assert "Playfield calibration active" in window.statusBar().currentMessage()
     assert "Calibration selection active" in window.preview.toolTip()
 
@@ -1427,8 +1797,8 @@ def test_live_events_actual_start_control_opens_one_camera_and_renders_shared_fr
 
     monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
     window = MainWindow()
-    window.navigation.setCurrentRow(5)
-    window.live_events_start_button.click()
+    window.navigate("home")
+    window.start_live_events()
     assert len(opens) == 1 and window._worker is not None
     assert window._live_events_active
     assert "Starting:" in window.live_event_status.text()
@@ -1461,6 +1831,7 @@ def test_live_events_actual_start_reuses_existing_camera_worker(app, monkeypatch
 
     monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
     window = MainWindow()
+    window.navigate("play")
     active_camera = FakeWorker()
     window._worker = active_camera
     window._capture_state = "Capturing"
@@ -1470,9 +1841,11 @@ def test_live_events_actual_start_reuses_existing_camera_worker(app, monkeypatch
     window.home_start_recording_button.click()
     assert len(constructions) == 1
     assert window._worker is active_camera and window._live_events_active
+    assert window.navigation.currentRow() == 1
     assert "reusing the active camera" in window.live_event_status.text()
     window.stop_live_events()
     assert window._worker is active_camera
+    assert window.navigation.currentRow() == 1
     assert window._preview_timer.isActive()
     if window._input_event_worker is not None:
         window._input_event_worker.stop()
@@ -1617,7 +1990,7 @@ def test_session_clock_summaries_are_frozen_and_distinguish_cancel_from_finish()
 
 def test_gui_session_controls_present_events_cancel_restart_and_shutdown(app):
     window = MainWindow()
-    window.navigation.setCurrentRow(5)
+    window.navigation.setCurrentRow(0)
     window.session_start_button.click()
     assert window._session_clock.state == "running"
     window.record_input_event(InputEvent("synthetic", 1.0))
@@ -1698,6 +2071,8 @@ def test_integrated_live_workflow_camera_events_configuration_and_results(app, m
         def close(self): pass
 
     window = MainWindow()
+    window.navigate("home")
+    preview = window.preview
     window._input_event_source = Producer()
     window.load_calibration()
     assert "Loaded calibration" in window.calibration_status.text()
@@ -1708,9 +2083,19 @@ def test_integrated_live_workflow_camera_events_configuration_and_results(app, m
     window._session_clock = clock
     window.start_general_session()
     window.start_live_events()
+    assert window.navigation.currentRow() == 0
+    assert window.preview is preview
     assert ready.wait(1)
     assert _wait_for(lambda: window._live_event_count >= 3)
     assert camera_state["opens"] == 1
+    active_worker = window._worker
+    window.navigate("play")
+    assert preview.parentWidget() is window.play_preview_host
+    assert window._worker is active_worker and window._live_events_active
+    window.navigate("home")
+    assert preview.parentWidget() is window.home_preview_host
+    assert window._worker is active_worker and window._live_events_active
+    assert camera_state == {"opens": 1, "releases": 0}
     window.pause_general_session(); window.resume_general_session()
     window.finish_general_session()
     summary = window.session_result.text()
@@ -1721,6 +2106,8 @@ def test_integrated_live_workflow_camera_events_configuration_and_results(app, m
     assert QApplication.clipboard().text() == summary
     window.stop_live_events()
     assert _wait_for(lambda: window._worker is None and window._input_event_worker is None)
+    assert window.navigation.currentRow() == 0
+    assert window.preview is preview
     assert camera_state == {"opens": 1, "releases": 1}
 
     window.start_general_session(); window.start_live_events()
@@ -1896,7 +2283,7 @@ def test_diagnostics_rejects_path_like_worker_metadata(app):
         read_failures_total = private_path
 
     window._worker = Worker()
-    window.navigation.setCurrentRow(3)
+    window.navigation.setCurrentRow(5)
     text = window.diagnostic_capture.text()
     assert private_path not in text
     assert "Backend: unknown" in text
@@ -2276,8 +2663,9 @@ def test_camera_choices_separate_verified_names_from_unverified_discovery(app, m
                             stable_id=r"\\?\usb#private#secret123"),
     ])
     window = MainWindow()
-    assert window.camera_choice.count() == 2
+    assert window.camera_choice.count() == 4
     assert window.camera_choice.itemData(1) == 2
+    assert window.camera_choice.itemText(2) == "Unverified — C922 native"
     assert "C922 native" in window.discovered_devices.text()
     assert "private-device-path" not in window.discovered_devices.text()
     assert "secret123" not in window.discovered_devices.text()

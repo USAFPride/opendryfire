@@ -32,7 +32,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QLayout,
     QListWidget,
+    QListView,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -410,7 +412,8 @@ class _MeasuredPreviewLabel(QLabel):
         started = time.perf_counter() if self.metrics is not None else 0.0
         super().paintEvent(event)
         if self.metrics is not None:
-            self.metrics.repaint(self.surface, time.perf_counter() - started)
+            surface = "live" if self.metrics.phase == "recording" else self.surface
+            self.metrics.repaint(surface, time.perf_counter() - started)
 
     def resizeEvent(self, event) -> None:  # noqa: ANN001
         if self.metrics is not None:
@@ -429,7 +432,46 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self._source_frame: np.ndarray | None = None
         self._markers: tuple[tuple[float, float], ...] = ()
         self._marker_source_size: tuple[int, int] | None = None
+        self.zoom = 1.0
+        self.pan_center = (0.5, 0.5)
+        self._pan_drag_at: QPointF | None = None
+        self.pan_mode = False
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def zoom_by(self, factor: float) -> None:
+        if not math.isfinite(factor) or factor <= 0:
+            return
+        self.zoom = max(1.0, min(8.0, self.zoom * factor))
+        self._redraw()
+
+    def pan_by(self, dx: float, dy: float) -> None:
+        if not math.isfinite(dx) or not math.isfinite(dy):
+            return
+        self.pan_center = (max(0.0, min(1.0, self.pan_center[0] + dx)),
+                           max(0.0, min(1.0, self.pan_center[1] + dy)))
+        self._redraw()
+
+    def reset_view(self) -> None:
+        self.zoom = 1.0
+        self.pan_center = (0.5, 0.5)
+        self._redraw()
+
+    def set_pan_mode(self, enabled: bool) -> None:
+        self.pan_mode = enabled
+        self._pan_drag_at = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor if enabled else Qt.CursorShape.ArrowCursor)
+
+    def _viewport_bounds(self) -> tuple[int, int, int, int]:
+        if self.source_size is None:
+            return 0, 0, 0, 0
+        width, height = self.source_size
+        view_width = max(1, round(width / self.zoom))
+        view_height = max(1, round(height / self.zoom))
+        left = max(0, min(width - view_width,
+                          round(self.pan_center[0] * width - view_width / 2)))
+        top = max(0, min(height - view_height,
+                         round(self.pan_center[1] * height - view_height / 2)))
+        return left, top, view_width, view_height
 
     def set_frame(self, frame: np.ndarray,
                   markers: tuple[tuple[float, float], ...] | list[tuple[float, float]] = (),
@@ -457,7 +499,10 @@ class CalibrationPreview(_MeasuredPreviewLabel):
     def _redraw(self) -> None:
         if self._source_frame is None or self.width() <= 0 or self.height() <= 0:
             return
-        rgb = cv2.cvtColor(self._source_frame, cv2.COLOR_BGR2RGB)
+        left, top, view_width, view_height = self._viewport_bounds()
+        rgb = cv2.cvtColor(
+            self._source_frame[top:top + view_height, left:left + view_width],
+            cv2.COLOR_BGR2RGB)
         height, width = rgb.shape[:2]
         image = QImage(rgb.data, width, height, rgb.strides[0],
                        QImage.Format.Format_RGB888).copy()
@@ -470,14 +515,19 @@ class CalibrationPreview(_MeasuredPreviewLabel):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(QColor(255, 220, 0), 3))
             radius = max(7, round(min(pixmap.width(), pixmap.height()) * 0.018))
-            marker_width, marker_height = self._marker_source_size or (width, height)
+            marker_width, marker_height = self._marker_source_size or self.source_size
             if marker_width <= 0 or marker_height <= 0:
                 painter.end()
                 self.setPixmap(pixmap)
                 return
             for number, (source_x, source_y) in enumerate(self._markers, 1):
-                cx = round(source_x * pixmap.width() / marker_width)
-                cy = round(source_y * pixmap.height() / marker_height)
+                frame_x = source_x * self.source_size[0] / marker_width
+                frame_y = source_y * self.source_size[1] / marker_height
+                if not (left <= frame_x < left + view_width and
+                        top <= frame_y < top + view_height):
+                    continue
+                cx = round((frame_x - left) * pixmap.width() / view_width)
+                cy = round((frame_y - top) * pixmap.height() / view_height)
                 painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
                 painter.drawText(cx + radius, cy - radius, str(number))
             painter.end()
@@ -488,6 +538,12 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self._redraw()
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001
+        if self.pan_mode and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_drag_at = event.globalPosition()
+            event.accept()
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
         pixmap = self.pixmap()
         if self.source_size is not None and pixmap is not None and pixmap.width() and pixmap.height():
             scale = min(self.width() / pixmap.width(), self.height() / pixmap.height())
@@ -496,9 +552,37 @@ class CalibrationPreview(_MeasuredPreviewLabel):
             px = (event.position().x() - left) / scale
             py = (event.position().y() - top) / scale
             if 0 <= px < pixmap.width() and 0 <= py < pixmap.height():
-                sw, sh = self.source_size
-                self.point_selected.emit(px * sw / pixmap.width(), py * sh / pixmap.height())
+                left_source, top_source, view_width, view_height = self._viewport_bounds()
+                self.point_selected.emit(
+                    left_source + px * view_width / pixmap.width(),
+                    top_source + py * view_height / pixmap.height())
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: ANN001
+        if self.pan_mode and self._pan_drag_at is not None and self.source_size is not None:
+            dx = event.globalPosition().x() - self._pan_drag_at.x()
+            dy = event.globalPosition().y() - self._pan_drag_at.y()
+            self._pan_drag_at = event.globalPosition()
+            _, _, view_width, view_height = self._viewport_bounds()
+            shown = self.pixmap()
+            shown_width = shown.width() if shown is not None else self.width()
+            shown_height = shown.height() if shown is not None else self.height()
+            self.pan_by(-dx * view_width / (max(1, shown_width) * self.source_size[0]),
+                        -dy * view_height / (max(1, shown_height) * self.source_size[1]))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: ANN001
+        if event.button() == Qt.MouseButton.LeftButton and self.pan_mode:
+            self._pan_drag_at = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event) -> None:  # noqa: ANN001
+        self.zoom_by(1.25 if event.angleDelta().y() > 0 else 0.8)
+        event.accept()
 
 
 class GeometryShapePreview(QWidget):
@@ -956,13 +1040,14 @@ def _thread_identity() -> str:
 
 
 PAGES = (
-    ("Home", "Choose a reference, confirm the camera preview, then record optical events."),
-    ("Settings", "Artwork presets, camera format and calibration profiles."),
-    ("Preferences", "Save, back up or restore preview preferences."),
-    ("Diagnostics", "Independent geometry verification and capture diagnostics."),
-    ("Sessions", "Browse saved session records."),
-    ("Live Events", "View camera preview and generic input events."),
+    ("Home", "Select a target and camera, then confirm the live preview."),
+    ("Play", "Record events and manage the general session."),
+    ("Target Library", "Built-in targets, artwork and calibration profiles."),
+    ("Game Library", "Available sessions use the current target and camera."),
+    ("Results", "Browse saved session records."),
+    ("Settings", "Camera options, preferences and diagnostics."),
 )
+PAGE_IDS = {name.lower().replace(" ", "_"): index for index, (name, _) in enumerate(PAGES)}
 
 
 class WebcamCaptureWorker(QThread):
@@ -1132,17 +1217,27 @@ class MainWindow(QMainWindow):
         self._measure_preview = os.environ.get("OPENDRYFIRE_PREVIEW_DIAGNOSTICS") == "1"
         self._closing = False
         root = QWidget(self)
-        layout = QHBoxLayout(root)
+        layout = QVBoxLayout(root)
         self.navigation = QListWidget(root)
-        self.navigation.setFixedWidth(170)
+        self.navigation.setObjectName("topNavigation")
+        self.navigation.setAccessibleName("Pages")
+        self.navigation.setFlow(QListView.Flow.LeftToRight)
+        self.navigation.setWrapping(False)
+        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.navigation.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.navigation.setFixedHeight(52)
+        self.navigation.setStyleSheet(
+            "QListWidget::item:selected { background: palette(highlight); "
+            "color: palette(highlighted-text); border-radius: 4px; }")
         self.pages = QStackedWidget(root)
-        self.pages.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.page_scroll_areas: dict[str, QScrollArea] = {}
         for title, description in PAGES:
             self.navigation.addItem(title)
+            self.navigation.item(self.navigation.count() - 1).setSizeHint(QSize(118, 32))
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
-            if title in {"Home", "Settings", "Diagnostics", "Live Events"}:
+            if title in {"Home", "Play", "Target Library", "Settings"}:
                 scroll = QScrollArea(page)
                 scroll.setWidgetResizable(True)
                 scroll.setHorizontalScrollBarPolicy(
@@ -1153,77 +1248,67 @@ class MainWindow(QMainWindow):
                 content.setSizePolicy(
                     QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
                 content_layout = QVBoxLayout(content)
+                if title in {"Home", "Play"}:
+                    content_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
                 scroll.setWidget(content)
                 page_layout.addWidget(scroll)
                 self.page_scroll_areas[title] = scroll
-                if title == "Settings":
+                if title == "Target Library":
                     self.device_settings_scroll = scroll
                     self.device_settings_content = content
                     self.device_settings_content_layout = content_layout
                 page_layout = content_layout
             if title == "Home":
-                self.home_steps = QLabel(
-                    "1. Select a built-in definition or saved artwork. 2. Select a camera and "
-                    "confirm its live preview. 3. Review calibration status. "
-                    "4. Start optical event recording.", page)
-                self.home_steps.setWordWrap(True)
                 self.home_reference = QComboBox(page)
                 self.home_reference.setObjectName("homeReference")
-                self.home_reference.setAccessibleName("Reference selection")
+                self.home_reference.setAccessibleName("Target selection")
                 self.home_reference.currentIndexChanged.connect(self._home_reference_changed)
-                self.home_shape_preview = GeometryShapePreview(page)
-                self.home_image_preview = ReferenceImagePreview(page)
-                self.home_reference_status = QLabel("Select a reference.", page)
+                self.home_reference_status = QLabel("Select a target.", page)
                 self.home_reference_status.setWordWrap(True)
-                self.home_artwork_button = QPushButton("Import or manage artwork", page)
-                self.home_artwork_button.clicked.connect(lambda: self.navigation.setCurrentRow(1))
-                page_layout.addWidget(self.home_steps)
-                page_layout.addWidget(self.home_reference)
-                page_layout.addWidget(self.home_shape_preview)
-                page_layout.addWidget(self.home_image_preview)
-                page_layout.addWidget(self.home_reference_status)
-                page_layout.addWidget(self.home_artwork_button)
+                target_controls = QHBoxLayout()
+                target_controls.addWidget(self.home_reference, 1)
+                page_layout.addLayout(target_controls)
                 self.camera_choice = QComboBox(page)
                 self.camera_choice.setObjectName("previewCamera")
-                self.camera_choice.addItem("Numeric camera index", None)
+                self.camera_choice.setAccessibleName("Camera selection")
+                self.camera_choice.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                self.camera_choice.setMinimumContentsLength(12)
+                self.camera_choice.addItem("Camera — check live image", None)
                 self.camera_index = QSpinBox(page)
                 self.camera_index.setObjectName("previewCameraIndex")
                 self.camera_index.setRange(0, 99)
                 self.discovered_devices = QLabel(page)
                 self.discovered_devices.setWordWrap(True)
-                self.refresh_cameras_button = QPushButton("Refresh camera devices", page)
+                self.refresh_cameras_button = QPushButton("Refresh", page)
+                self.refresh_cameras_button.setAccessibleName("Refresh camera devices")
                 self.refresh_cameras_button.clicked.connect(self.refresh_camera_devices)
                 self.camera_choice.currentIndexChanged.connect(
                     lambda: self.camera_index.setEnabled(
-                        self._worker is None and self.camera_choice.currentData() is None))
-                device_controls = QHBoxLayout()
-                device_controls.addWidget(self.camera_choice)
-                device_controls.addWidget(self.camera_index)
-                page_layout.addLayout(device_controls)
-                page_layout.addWidget(self.discovered_devices)
-                page_layout.addWidget(self.refresh_cameras_button)
+                        self._worker is None and self.camera_choice.currentData() in (None, "missing")))
+                device_controls = QVBoxLayout()
+                device_select = QHBoxLayout()
+                device_select.addWidget(self.camera_choice, 1)
+                device_select.addWidget(self.refresh_cameras_button)
+                device_actions = QHBoxLayout()
+                device_actions.setSpacing(0)
+                device_controls.addLayout(device_select)
+                device_controls.addLayout(device_actions)
+                self.capture_status = QLabel("Camera: Idle", page)
+                self.capture_status.setObjectName("captureStatus")
+                self.capture_status.setWordWrap(True)
+                self.capture_status.setSizePolicy(
+                    QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                page_layout.addWidget(self.capture_status)
                 self.setup_guide = QLabel(page)
                 self.setup_guide.setObjectName("setupGuide")
                 self.setup_guide.setWordWrap(True)
-                page_layout.addWidget(self.setup_guide)
                 self.configuration_status = QLabel("Configuration: no calibration profile loaded.", page)
                 self.configuration_status.setObjectName("configurationStatus")
                 self.configuration_status.setWordWrap(True)
                 page_layout.addWidget(self.configuration_status)
-                setup_links = QHBoxLayout()
-                self.open_configuration_button = QPushButton("Shapes, reference image and profiles", page)
-                self.open_diagnostics_button = QPushButton("Verify geometry in Diagnostics", page)
-                self.open_configuration_button.clicked.connect(lambda: self.navigation.setCurrentRow(1))
-                self.open_diagnostics_button.clicked.connect(lambda: self.navigation.setCurrentRow(3))
-                setup_links.addWidget(self.open_configuration_button)
-                setup_links.addWidget(self.open_diagnostics_button)
-                page_layout.addLayout(setup_links)
-                self.home_live_events_button = QPushButton("Open Live Events", page)
-                self.home_live_events_button.clicked.connect(lambda: self.navigation.setCurrentRow(5))
-                self.home_start_recording_button = QPushButton("Start optical event recording", page)
-                self.home_start_recording_button.clicked.connect(self._start_home_recording)
-                page_layout.addWidget(self.home_start_recording_button)
-                page_layout.addWidget(self.home_live_events_button)
+                camera_controls_position = page_layout.count()
+                page_layout.addLayout(device_controls)
                 format_controls = QHBoxLayout()
                 self.resolution_selector = QComboBox(page)
                 self.resolution_selector.setObjectName("previewResolution")
@@ -1237,31 +1322,33 @@ class MainWindow(QMainWindow):
                 self.fps_selector.setCurrentIndex(1)
                 format_controls.addWidget(self.resolution_selector)
                 format_controls.addWidget(self.fps_selector)
-                page_layout.addLayout(format_controls)
                 self.delivered_format = QLabel("Delivered: waiting for frames", page)
                 self.delivered_format.setObjectName("deliveredFormat")
                 self.delivered_format.setWordWrap(True)
-                page_layout.addWidget(self.delivered_format)
-                self.capture_status = QLabel("Status: Idle", page)
-                self.capture_status.setObjectName("captureStatus")
-                page_layout.addWidget(self.capture_status)
+                page_layout.addWidget(self.home_reference_status)
+                page_layout.addWidget(self.setup_guide)
                 self.preview_interaction_status = QLabel("No preview selection active.", page)
                 self.preview_interaction_status.setObjectName("previewInteractionStatus")
                 self.preview_interaction_status.setWordWrap(True)
                 self.cancel_preview_selection_button = QPushButton(
                     "Cancel point selection", page)
                 self.cancel_preview_selection_button.setEnabled(False)
+                self.cancel_preview_selection_button.hide()
+                self.preview_interaction_status.hide()
                 self.cancel_preview_selection_button.clicked.connect(
                     self.cancel_preview_selection)
                 page_layout.addWidget(self.preview_interaction_status)
                 page_layout.addWidget(self.cancel_preview_selection_button)
+                self.preview_interaction_status.hide()
+                self.cancel_preview_selection_button.hide()
                 self.preview = CalibrationPreview(page)
+                self.live_preview = self.preview  # compatibility alias; one persistent widget
                 self.preview.setText(description)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.preview.setMinimumSize(320, 200)
+                self.preview.setMinimumSize(240, 160)
+                self.preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
                 self.preview.point_selected.connect(self._calibration_point_clicked)
-                controls = QGridLayout()
                 self.backend_selector = QComboBox(page)
                 self.backend_selector.setObjectName("previewBackend")
                 self.backend_selector.setSizeAdjustPolicy(
@@ -1274,13 +1361,38 @@ class MainWindow(QMainWindow):
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
                 self.stop_button.setEnabled(False)
-                self.verify_preview_button = QPushButton("Confirm preview and save setup", page)
+                self.verify_preview_button = QPushButton("Confirm image and save", page)
                 self.verify_preview_button.setEnabled(False)
-                controls.addWidget(self.backend_selector, 0, 0, 1, 2)
-                controls.addWidget(self.start_button, 1, 0)
-                controls.addWidget(self.stop_button, 1, 1)
-                page_layout.addWidget(self.preview, 1)
-                page_layout.addLayout(controls)
+                device_actions.addWidget(self.start_button)
+                device_actions.addWidget(self.stop_button)
+                self.home_preview_host = QWidget(page)
+                self.home_preview_host.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+                home_preview_layout = QVBoxLayout(self.home_preview_host)
+                home_preview_layout.setContentsMargins(0, 0, 0, 0)
+                home_preview_layout.addWidget(self.preview)
+                page_layout.insertWidget(camera_controls_position + 1,
+                                         self.home_preview_host, 3)
+                zoom_controls = QHBoxLayout()
+                zoom_controls.setSpacing(0)
+                self.zoom_in_button = QPushButton("Zoom +", page)
+                self.zoom_out_button = QPushButton("Zoom -", page)
+                self.zoom_reset_button = QPushButton("Reset", page)
+                self.pan_mode_button = QPushButton("Pan", page)
+                self.pan_mode_button.setCheckable(True)
+                self.pan_mode_button.setAccessibleName("Pan preview with left drag")
+                self.zoom_in_button.setAccessibleName("Zoom in")
+                self.zoom_out_button.setAccessibleName("Zoom out")
+                self.zoom_reset_button.setAccessibleName("Reset preview view")
+                for control in (self.zoom_in_button, self.zoom_out_button,
+                                self.pan_mode_button, self.zoom_reset_button):
+                    zoom_controls.addWidget(control)
+                zoom_controls.addStretch(1)
+                self.zoom_in_button.clicked.connect(lambda: self.preview.zoom_by(1.25))
+                self.zoom_out_button.clicked.connect(lambda: self.preview.zoom_by(0.8))
+                self.zoom_reset_button.clicked.connect(self.preview.reset_view)
+                self.pan_mode_button.toggled.connect(self.preview.set_pan_mode)
+                page_layout.insertLayout(camera_controls_position + 2, zoom_controls)
                 page_layout.addWidget(self.verify_preview_button)
                 self.start_button.clicked.connect(self.start_preview)
                 self.stop_button.clicked.connect(self.stop_preview)
@@ -1288,42 +1400,91 @@ class MainWindow(QMainWindow):
                 self._preview_timer = QTimer(self)
                 self._preview_timer.setInterval(33)
                 self._preview_timer.timeout.connect(self._consume_frame)
+            elif title == "Play":
+                self.play_preview_host = QWidget(page)
+                self.play_preview_host.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+                play_preview_layout = QVBoxLayout(self.play_preview_host)
+                play_preview_layout.setContentsMargins(0, 0, 0, 0)
+                record_controls = QHBoxLayout()
+                page_layout.addLayout(record_controls)
+                self.live_event_status = QLabel("Events stopped.", page)
+                self.live_event_status.setWordWrap(True)
+                self.live_event_count = QLabel("Event count: 0", page)
+                self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
+                self.session_clock_status.setWordWrap(True)
+                self.session_result = QLabel("No completed session.", page)
+                self.session_result.setObjectName("sessionResult")
+                self.session_result.setWordWrap(True)
+                self.live_event_history = QPlainTextEdit(page)
+                self.live_event_history.setObjectName("liveEventHistory")
+                self.live_event_history.setReadOnly(True)
+                event_controls = QGridLayout()
+                self.live_events_start_button = QPushButton("Record", page)
+                self.live_events_start_button.setAccessibleName("Start recording events")
+                self.home_start_recording_button = self.live_events_start_button
+                self.live_events_start_button.clicked.connect(self._start_home_recording)
+                self.live_events_stop_button = QPushButton("Stop recording", page)
+                self.live_events_stop_button.setEnabled(False)
+                self.live_events_clear_button = QPushButton("Clear", page)
+                self.live_events_clear_button.setAccessibleName("Clear event history")
+                self.session_start_button = QPushButton("Start session", page)
+                self.session_pause_button = QPushButton("Pause", page)
+                self.session_resume_button = QPushButton("Resume", page)
+                self.session_finish_button = QPushButton("Finish", page)
+                self.session_cancel_button = QPushButton("Cancel", page)
+                self.session_reset_button = QPushButton("Reset", page)
+                self.session_copy_button = QPushButton("Copy result", page)
+                self.session_copy_button.setAccessibleName("Copy session summary")
+                self.session_copy_button.setEnabled(False)
+                self.session_pause_button.setEnabled(False)
+                self.session_resume_button.setEnabled(False)
+                self.session_finish_button.setEnabled(False)
+                self.session_cancel_button.setEnabled(False)
+                self.session_reset_button.setEnabled(False)
+                event_buttons = (
+                    self.live_events_clear_button, self.session_start_button,
+                    self.session_pause_button, self.session_resume_button,
+                    self.session_finish_button, self.session_cancel_button,
+                    self.session_reset_button, self.session_copy_button,
+                )
+                for index, button in enumerate(event_buttons):
+                    event_controls.addWidget(button, index // 2, index % 2)
+                record_controls.addWidget(self.live_events_start_button)
+                record_controls.addWidget(self.live_events_stop_button)
+                page_layout.addWidget(self.live_event_status)
+                page_layout.addWidget(self.live_event_count)
+                page_layout.addWidget(self.session_clock_status)
+                page_layout.addWidget(self.session_result)
+                page_layout.addWidget(self.play_preview_host, 3)
+                page_layout.addLayout(event_controls)
+                page_layout.addWidget(self.live_event_history, 1)
+                self.live_events_stop_button.clicked.connect(self.stop_live_events)
+                self.live_events_clear_button.clicked.connect(self.clear_live_events)
+                self.session_start_button.clicked.connect(self.start_general_session)
+                self.session_pause_button.clicked.connect(self.pause_general_session)
+                self.session_resume_button.clicked.connect(self.resume_general_session)
+                self.session_finish_button.clicked.connect(self.finish_general_session)
+                self.session_cancel_button.clicked.connect(self.cancel_general_session)
+                self.session_reset_button.clicked.connect(self.reset_general_session)
+                self.session_copy_button.clicked.connect(self.copy_session_summary)
             else:
                 label = QLabel(description, page)
                 label.setObjectName("pageDescription")
                 label.setWordWrap(True)
                 page_layout.addWidget(label)
-                if title == "Preferences":
-                    self.save_preferences_button = QPushButton("Save", page)
-                    self.restore_defaults_button = QPushButton("Restore Defaults", page)
-                    self.backup_preferences_button = QPushButton("Back up saved preferences", page)
-                    self.import_preferences_button = QPushButton("Restore from backup", page)
-                    self.preferences_status = QLabel("GUI preferences are saved separately.", page)
-                    self.preferences_status.setWordWrap(True)
-                    page_layout.addWidget(self.save_preferences_button)
-                    page_layout.addWidget(self.restore_defaults_button)
-                    page_layout.addWidget(self.backup_preferences_button)
-                    page_layout.addWidget(self.import_preferences_button)
-                    page_layout.addWidget(self.preferences_status)
-                    self.save_preferences_button.clicked.connect(self.save_preferences)
-                    self.restore_defaults_button.clicked.connect(self.restore_defaults)
-                    self.backup_preferences_button.clicked.connect(self._choose_backup_path)
-                    self.import_preferences_button.clicked.connect(self._choose_import_path)
-                elif title == "Settings":
+                if title == "Game Library":
+                    page_layout.addWidget(QLabel("General session controls are available on Play.", page))
+                elif title == "Target Library":
                     self.setup_steps = QLabel(
-                        "1. On Home, select a reference, then select a verified camera or numeric index.\n"
-                        "2. Choose an advanced backend or format here if needed, then start preview on Home.\n"
+                        "1. On Home, select a target, then select a verified camera or numeric index.\n"
+                        "2. Choose an advanced backend or format in Settings if needed, then start preview on Home.\n"
                         "3. Check the image and delivered format, then Stop preview.\n"
                         "4. Confirm preview to save the GUI setup.\n"
-                        "5. Load or save a calibration profile here; use Diagnostics to check independent points.", page)
+                        "5. Load or save a calibration profile here; use Settings to check independent points.", page)
                     self.setup_steps.setWordWrap(True)
-                    self.advanced_camera_group = QGroupBox("Advanced camera format", page)
-                    advanced_camera_layout = QVBoxLayout(self.advanced_camera_group)
-                    advanced_camera_layout.addWidget(self.backend_selector)
-                    advanced_camera_layout.addWidget(self.resolution_selector)
-                    advanced_camera_layout.addWidget(self.fps_selector)
                     self.open_preview_button = QPushButton("Open Home preview", page)
-                    self.open_preview_button.clicked.connect(lambda: self.navigation.setCurrentRow(0))
+                    self.open_preview_button.clicked.connect(lambda: self.navigate("home"))
                     self.calibration_profile = QComboBox(page)
                     self.calibration_profile.setEditable(True)
                     self.calibration_profile.setObjectName("calibrationProfile")
@@ -1336,14 +1497,14 @@ class MainWindow(QMainWindow):
                     for key, spec in TARGETS.items():
                         self.shape_selector.addItem(spec.name, key)
                     self.shape_selector.addItem(
-                        "Reference image — choose local file", "reference:local")
+                        "Target image — choose local file", "reference:local")
                     self.shape_preview = GeometryShapePreview(self.shape_group)
                     self.shape_selector.currentIndexChanged.connect(self._shape_selection_changed)
                     shape_layout.addWidget(self.shape_selector)
                     shape_layout.addWidget(self.shape_preview)
                     self.shape_selector.setCurrentIndex(0)
                     self.reference_image_group = QGroupBox(
-                        "Dimensioned reference image (visual only)", page)
+                        "Dimensioned target image (visual only)", page)
                     reference_image_layout = QVBoxLayout(self.reference_image_group)
                     self.reference_image_preview = ReferenceImagePreview(self.reference_image_group)
                     self.reference_image_preview.setObjectName("referenceImagePreview")
@@ -1352,7 +1513,7 @@ class MainWindow(QMainWindow):
                         self.reference_image_group)
                     self.reference_image_dimensions.setWordWrap(True)
                     self.choose_reference_image_button = QPushButton(
-                        "Choose local reference image…", self.reference_image_group)
+                        "Choose local target image…", self.reference_image_group)
                     self.choose_reference_image_button.clicked.connect(
                         self._choose_reference_image)
                     self.reference_image_note = QLabel(
@@ -1512,7 +1673,6 @@ class MainWindow(QMainWindow):
                     self.confirm_calibration_button.clicked.connect(self.confirm_calibration)
                     self.cancel_calibration_button.clicked.connect(self.cancel_calibration)
                     page_layout.addWidget(self.setup_steps)
-                    page_layout.addWidget(self.advanced_camera_group)
                     page_layout.addWidget(self.open_preview_button)
                     page_layout.addWidget(self.shape_group)
                     page_layout.addWidget(self.reference_image_group)
@@ -1525,17 +1685,39 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.calibration_status)
                     page_layout.addWidget(self.calibration_detail)
                     page_layout.addWidget(self.calibration_compatibility)
-                elif title == "Diagnostics":
+                elif title == "Settings":
+                    self.advanced_camera_group = QGroupBox("Advanced camera options", page)
+                    advanced_camera_layout = QVBoxLayout(self.advanced_camera_group)
+                    advanced_camera_layout.addWidget(self.backend_selector)
+                    advanced_camera_layout.addWidget(self.resolution_selector)
+                    advanced_camera_layout.addWidget(self.fps_selector)
+                    advanced_camera_layout.addWidget(QLabel("Numeric camera index", page))
+                    advanced_camera_layout.addWidget(self.camera_index)
+                    page_layout.addWidget(self.advanced_camera_group)
+                    self.save_preferences_button = QPushButton("Save GUI preferences", page)
+                    self.restore_defaults_button = QPushButton("Restore Defaults", page)
+                    self.backup_preferences_button = QPushButton("Back up saved preferences", page)
+                    self.import_preferences_button = QPushButton("Restore from backup", page)
+                    self.preferences_status = QLabel("GUI preferences are saved separately from CLI configuration.", page)
+                    self.preferences_status.setWordWrap(True)
+                    for control in (self.save_preferences_button, self.restore_defaults_button,
+                                    self.backup_preferences_button, self.import_preferences_button,
+                                    self.preferences_status):
+                        page_layout.addWidget(control)
+                    self.save_preferences_button.clicked.connect(self.save_preferences)
+                    self.restore_defaults_button.clicked.connect(self.restore_defaults)
+                    self.backup_preferences_button.clicked.connect(self._choose_backup_path)
+                    self.import_preferences_button.clicked.connect(self._choose_import_path)
                     self.diagnostics_setup_status = QLabel(
-                        "Load a calibration profile in Settings and start the Home preview. "
+                        "Load a calibration profile in Target Library and start the Home preview. "
                         "A delivered frame must match the saved resolution before verification.", page)
                     self.diagnostics_setup_status.setWordWrap(True)
                     self.diagnostics_open_preview_button = QPushButton("Open Home preview", page)
-                    self.diagnostics_open_profiles_button = QPushButton("Open profiles and reference images", page)
+                    self.diagnostics_open_profiles_button = QPushButton("Open Target Library profiles and artwork", page)
                     self.diagnostics_open_preview_button.clicked.connect(
-                        lambda: self.navigation.setCurrentRow(0))
+                        lambda: self.navigate("home"))
                     self.diagnostics_open_profiles_button.clicked.connect(
-                        lambda: self.navigation.setCurrentRow(1))
+                        lambda: self.navigate("target_library"))
                     page_layout.addWidget(self.diagnostics_setup_status)
                     page_layout.addWidget(self.diagnostics_open_preview_button)
                     page_layout.addWidget(self.diagnostics_open_profiles_button)
@@ -1560,14 +1742,16 @@ class MainWindow(QMainWindow):
                     self.illumination_timestamps = QLabel("Capture timestamps: —", page)
                     self.illumination_timestamps.setWordWrap(True)
                     page_layout.addWidget(self.diagnostic_versions)
+                    page_layout.addWidget(self.delivered_format)
                     page_layout.addWidget(self.diagnostic_capture)
+                    page_layout.addWidget(self.discovered_devices)
                     page_layout.addWidget(self.illumination_current)
                     page_layout.addWidget(self.illumination_peak)
                     page_layout.addWidget(self.illumination_variation)
                     page_layout.addWidget(self.illumination_history)
                     page_layout.addWidget(self.illumination_timestamps)
                     page_layout.addWidget(self.diagnostic_logs, 1)
-                elif title == "Sessions":
+                elif title == "Results":
                     self.session_list = QListWidget(page)
                     self.session_list.setObjectName("sessionList")
                     self.session_detail = QPlainTextEdit(page)
@@ -1592,70 +1776,10 @@ class MainWindow(QMainWindow):
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
-                elif title == "Live Events":
-                    self.live_preview = _MeasuredPreviewLabel(
-                        "Live event preview stopped", page, surface="live")
-                    self.live_preview.setObjectName("liveEventPreview")
-                    self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                    self.live_preview.setMinimumSize(320, 200)
-                    self.live_event_status = QLabel("Events stopped.", page)
-                    self.live_event_status.setWordWrap(True)
-                    self.live_event_count = QLabel("Event count: 0", page)
-                    self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
-                    self.session_clock_status.setWordWrap(True)
-                    self.session_result = QLabel("No completed session.", page)
-                    self.session_result.setObjectName("sessionResult")
-                    self.session_result.setWordWrap(True)
-                    self.live_event_history = QPlainTextEdit(page)
-                    self.live_event_history.setObjectName("liveEventHistory")
-                    self.live_event_history.setReadOnly(True)
-                    event_controls = QGridLayout()
-                    self.live_events_start_button = QPushButton("Start live events", page)
-                    self.live_events_stop_button = QPushButton("Stop live events", page)
-                    self.live_events_stop_button.setEnabled(False)
-                    self.live_events_clear_button = QPushButton("Clear history", page)
-                    self.session_start_button = QPushButton("Start session", page)
-                    self.session_pause_button = QPushButton("Pause", page)
-                    self.session_resume_button = QPushButton("Resume", page)
-                    self.session_finish_button = QPushButton("Finish", page)
-                    self.session_cancel_button = QPushButton("Cancel", page)
-                    self.session_reset_button = QPushButton("Reset", page)
-                    self.session_copy_button = QPushButton("Copy summary", page)
-                    self.session_copy_button.setEnabled(False)
-                    self.session_pause_button.setEnabled(False)
-                    self.session_resume_button.setEnabled(False)
-                    self.session_finish_button.setEnabled(False)
-                    self.session_cancel_button.setEnabled(False)
-                    self.session_reset_button.setEnabled(False)
-                    event_buttons = (
-                        self.live_events_start_button, self.live_events_stop_button,
-                        self.live_events_clear_button, self.session_start_button,
-                        self.session_pause_button, self.session_resume_button,
-                        self.session_finish_button, self.session_cancel_button,
-                        self.session_reset_button, self.session_copy_button,
-                    )
-                    for index, button in enumerate(event_buttons):
-                        event_controls.addWidget(button, index // 2, index % 2)
-                    page_layout.addWidget(self.live_preview, 2)
-                    page_layout.addWidget(self.live_event_status)
-                    page_layout.addWidget(self.live_event_count)
-                    page_layout.addWidget(self.session_clock_status)
-                    page_layout.addWidget(self.session_result)
-                    page_layout.addLayout(event_controls)
-                    page_layout.addWidget(self.live_event_history, 1)
-                    self.live_events_start_button.clicked.connect(self.start_live_events)
-                    self.live_events_stop_button.clicked.connect(self.stop_live_events)
-                    self.live_events_clear_button.clicked.connect(self.clear_live_events)
-                    self.session_start_button.clicked.connect(self.start_general_session)
-                    self.session_pause_button.clicked.connect(self.pause_general_session)
-                    self.session_resume_button.clicked.connect(self.resume_general_session)
-                    self.session_finish_button.clicked.connect(self.finish_general_session)
-                    self.session_cancel_button.clicked.connect(self.cancel_general_session)
-                    self.session_reset_button.clicked.connect(self.reset_general_session)
-                    self.session_copy_button.clicked.connect(self.copy_session_summary)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.navigation.setCurrentRow(0)
+        self.navigation.currentRowChanged.connect(self._preview_page_changed)
+        self.navigate("home")
         layout.addWidget(self.navigation)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
@@ -1693,11 +1817,13 @@ class MainWindow(QMainWindow):
         self._set_capture_state("Idle")
         self._setup_frame_seen = False
         self._setup_needed = True
+        self._camera_selection_blocked = False
         self._diagnostics_timer = QTimer(self)
         self._diagnostics_timer.setInterval(500)
         self._diagnostics_timer.timeout.connect(self._refresh_diagnostics)
         self.navigation.currentRowChanged.connect(self._diagnostics_page_changed)
         self._diagnostics_page_changed(self.navigation.currentRow())
+        self._initializing_interface = True
         self._load_preferences()
         self._load_camera_selection()
         self.refresh_sessions()
@@ -1707,27 +1833,61 @@ class MainWindow(QMainWindow):
             self.load_artwork_preset()
         self.refresh_home_references(restore=True)
         self.refresh_camera_devices()
+        self._initializing_interface = False
+        if getattr(self, "_migration_needed", False):
+            try:
+                self._persist_gui_selections()
+            except (OSError, ValueError):
+                self.preferences_status.setText("Could not migrate legacy GUI selections.")
         self.camera_choice.currentIndexChanged.connect(self._save_camera_selection)
+        self.camera_index.valueChanged.connect(self._numeric_camera_changed)
         self.camera_index.valueChanged.connect(self._save_camera_selection)
         self.navigation.currentRowChanged.connect(self._home_page_changed)
 
-    def _save_camera_selection(self, *_args) -> None:
-        if self._worker is not None:
+    def navigate(self, page_id: str) -> None:
+        self.navigation.setCurrentRow(PAGE_IDS[page_id])
+
+    def _preview_page_changed(self, row: int) -> None:
+        """Move the one preview widget without touching capture or session state."""
+        if row == PAGE_IDS["home"]:
+            host = self.home_preview_host
+        elif row == PAGE_IDS["play"]:
+            host = self.play_preview_host
+        else:
             return
+        if self.preview.parentWidget() is not host:
+            host.layout().addWidget(self.preview)
+
+    def _save_camera_selection(self, *_args) -> None:
+        if self._worker is not None or getattr(self, "_applying_preferences", False):
+            return
+        if self.camera_choice.currentData() == "missing":
+            return
+        self._camera_selection_blocked = False
+        self.start_button.setEnabled(True)
+        self._setup_needed = True
+        self._setup_frame_seen = False
+        self._update_setup_guide()
+        self._set_capture_state(self._capture_state)
         try:
-            selected = self._selected_preferences()
-            atomic_write_json(gui_prefs_path().with_name("camera-choice.json"),
-                              {"version": 1, "index": selected.camera_index,
-                               "verified_label": (self.camera_choice.currentText()
-                                                  if self.camera_choice.currentData() is not None
-                                                  else None),
-                               "stable_id": self.camera_choice.currentData(
-                                   Qt.ItemDataRole.UserRole.value + 1)})
+            self._persist_gui_selections()
         except (OSError, ValueError, TypeError):
             self.discovered_devices.setText(
                 self.discovered_devices.text() + " Could not save camera selection.")
 
+    def _update_numeric_camera_label(self, *_args) -> None:
+        self.camera_choice.setItemText(
+            self.camera_choice.findData(None), "Camera — check live image")
+
+    def _numeric_camera_changed(self, *_args) -> None:
+        self._update_numeric_camera_label()
+        if self.camera_choice.currentData() == "missing" and not getattr(
+                self, "_applying_preferences", False):
+            self.camera_choice.setCurrentIndex(self.camera_choice.findData(None))
+
     def _load_camera_selection(self) -> None:
+        if self._new_selection_schema:
+            return
         try:
             data = json.loads(gui_prefs_path().with_name("camera-choice.json").read_text(encoding="utf-8"))
             if (not isinstance(data, dict) or
@@ -1744,19 +1904,26 @@ class MainWindow(QMainWindow):
                     stable_id is None or isinstance(stable_id, str)) else None
             self.camera_choice.setCurrentIndex(0)
             self.camera_index.setValue(data["index"])
+            self._migration_needed = True
         except (OSError, ValueError, TypeError):
             pass
 
+    def _persist_gui_selections(self) -> None:
+        prefs = self._selected_preferences()
+        save_gui_preferences(gui_prefs_path(), prefs)
+        self._gui_preferences = prefs
+
     def _home_page_changed(self, row: int) -> None:
-        if row == 0:
+        if row == PAGE_IDS["home"]:
             self.refresh_home_references()
 
     def _start_home_recording(self) -> None:
         if (not self._setup_frame_seen or self._worker is None or
                 not self._worker.isRunning() or self._capture_state != "Capturing"):
-            self.preview_interaction_status.setText(
-                "Start Home preview and confirm the delivered camera image before recording. "
-                "Keep preview running while recording.")
+            message = ("Start the camera preview on Home and confirm the live image "
+                       "before recording. Keep the preview running during Play.")
+            self.preview_interaction_status.setText(message)
+            self.live_event_status.setText(message)
             return
         self.start_live_events()
 
@@ -1767,18 +1934,21 @@ class MainWindow(QMainWindow):
                                 selected: str | None = None) -> None:
         choice = selected or self.home_reference.currentData()
         if restore:
+            choice = self._gui_preferences.target
             try:
-                data = json.loads(self._reference_choice_path().read_text(encoding="utf-8"))
-                choice = data["reference"] if set(data) == {"version", "reference"} and data["version"] == 1 and isinstance(data["reference"], str) else None
+                if choice is None and not self._new_selection_schema:
+                    data = json.loads(self._reference_choice_path().read_text(encoding="utf-8"))
+                    choice = data["reference"] if set(data) == {"version", "reference"} and data["version"] == 1 and isinstance(data["reference"], str) else None
+                    self._migration_needed = choice is not None or self._migration_needed
             except (OSError, ValueError, TypeError, KeyError):
-                choice = None
+                pass
         self.home_reference.blockSignals(True)
         self.home_reference.clear()
-        self.home_reference.addItem("Built-in definitions", None)
+        self.home_reference.addItem("Built-in targets", None)
         self.home_reference.model().item(self.home_reference.count() - 1).setEnabled(False)
         for key, spec in TARGETS.items():
             self.home_reference.addItem(spec.name, f"builtin:{key}")
-        self.home_reference.addItem("Imported artwork presets", None)
+        self.home_reference.addItem("Imported targets", None)
         self.home_reference.model().item(self.home_reference.count() - 1).setEnabled(False)
         for name in artwork.list_presets():
             self.home_reference.addItem(name, f"preset:{name}")
@@ -1795,11 +1965,8 @@ class MainWindow(QMainWindow):
             return
         if choice.startswith("builtin:"):
             spec = TARGETS.get(choice.removeprefix("builtin:"))
-            self.home_shape_preview.set_target_spec(spec)
-            self.home_shape_preview.show()
-            self.home_image_preview.hide()
             self.home_reference_status.setText(
-                f"Built-in definition: {spec.name}. Calibration status is shown below." if spec else "Unknown definition.")
+                f"Library geometry: {spec.name}" if spec else "Library geometry: unavailable")
         elif choice.startswith("preset:"):
             name = choice.removeprefix("preset:")
             try:
@@ -1807,22 +1974,17 @@ class MainWindow(QMainWindow):
                 problem = preset.source_problem()
                 if problem:
                     raise ValueError(problem)
-                self.home_image_preview.load_image(Path(preset.source_path))
             except (OSError, ValueError) as exc:
-                self.home_image_preview.clear_image()
                 self.home_reference_status.setText(
-                    f"Artwork preset '{name}' needs attention: {exc}. Open Settings to locate or edit it.")
+                    f"Library geometry: artwork needs review ({exc})")
             else:
                 scale = preset.millimetres_per_pixel
                 self.home_reference_status.setText(
-                    f"Imported artwork preset: {name}. " +
-                    ("Drawing not to scale." if scale is None else f"Drawing scale: {scale:.5g} mm per pixel."))
-            self.home_shape_preview.hide()
-            self.home_image_preview.show()
+                    f"Library geometry: artwork '{name}' (visual only)" +
+                    ("" if scale is None else f"; {scale:.5g} mm/pixel"))
         if persist:
             try:
-                atomic_write_json(self._reference_choice_path(),
-                                  {"version": 1, "reference": choice})
+                self._persist_gui_selections()
             except OSError:
                 self.home_reference_status.setText(
                     self.home_reference_status.text() + " Could not save the last-used reference.")
@@ -1837,15 +1999,26 @@ class MainWindow(QMainWindow):
             Qt.ItemDataRole.UserRole.value + 1)
         numeric = self.camera_index.value()
         self.camera_choice.blockSignals(True)
+        self.camera_index.blockSignals(True)
         self.camera_choice.clear()
-        self.camera_choice.addItem("Numeric camera index", None)
+        self.camera_choice.addItem("Camera — check live image", None)
         try:
             from .devices import IdentityStatus, list_devices
             unverified = []
-            for device in list_devices():
+            devices_found = list_devices()
+            counts: dict[str, int] = {}
+            totals: dict[str, int] = {}
+            for device in devices_found:
                 if device.identity_status == IdentityStatus.VERIFIED:
+                    totals[device.name] = totals.get(device.name, 0) + 1
+            for device in devices_found:
+                if device.identity_status == IdentityStatus.VERIFIED:
+                    counts[device.name] = counts.get(device.name, 0) + 1
+                    label = device.name
+                    if totals[device.name] > 1:
+                        label = f"{device.name} ({counts[device.name]})"
                     self.camera_choice.addItem(
-                        f"{device.name} (verified index {device.index})", device.index)
+                        label, device.index)
                     self.camera_choice.setItemData(
                         self.camera_choice.count() - 1, device.stable_id,
                         Qt.ItemDataRole.UserRole.value + 1)
@@ -1854,38 +2027,65 @@ class MainWindow(QMainWindow):
                     if device.stable_id and name.lower() in device.stable_id.lower():
                         name = "Camera (name unavailable)"
                     unverified.append(name)
+            if unverified:
+                counts: dict[str, int] = {}
+                totals: dict[str, int] = {}
+                for name in unverified:
+                    totals[name] = totals.get(name, 0) + 1
+                for name in unverified:
+                    counts[name] = counts.get(name, 0) + 1
+                    label = (f"{name} ({counts[name]})" if totals[name] > 1 else name)
+                    self.camera_choice.addItem(f"Unverified — {label}", None)
             self.discovered_devices.setText(
                 "Discovered, index unverified: " + ", ".join(unverified)
                 if unverified else "Select a verified camera or use an explicit numeric index.")
         except Exception:
             _LOG.warning("Camera discovery unavailable; use a numeric index")
             self.discovered_devices.setText("Camera discovery unavailable; use a numeric index.")
-        index = self.camera_choice.findData(previous) if previous is not None else 0
+        index = self.camera_choice.findData(previous) if type(previous) is int else 0
+        missing = previous == "missing"
         pending = getattr(self, "_pending_camera_identity", None)
         if pending is not None:
             pending_index = self.camera_choice.findData(pending[0])
-            if (pending_index >= 0 and self.camera_choice.itemText(pending_index) == pending[1]
+            if (pending_index >= 0 and pending[1] in (
+                    self.camera_choice.itemText(pending_index),
+                    f"{self.camera_choice.itemText(pending_index)} (verified index {pending[0]})")
                     and self.camera_choice.itemData(
                         pending_index, Qt.ItemDataRole.UserRole.value + 1) == pending[2]):
                 index = pending_index
             else:
+                missing = True
                 self.discovered_devices.setText(
                     f"Previously selected camera index {pending[0]} is no longer verified. "
-                    "Numeric fallback selected; confirm the preview before recording.")
+                    "Choose a camera and confirm its live image.")
             self._pending_camera_identity = None
-        if previous is not None and (
+        if type(previous) is int and (
                 index < 0 or self.camera_choice.itemText(index) != previous_label or
                 self.camera_choice.itemData(index, Qt.ItemDataRole.UserRole.value + 1)
                 != previous_stable_id):
             self.camera_index.setValue(previous)
             self.discovered_devices.setText(
                 f"Previously selected camera index {previous} is no longer verified. "
-                "Numeric fallback selected; confirm the preview before recording.")
+                "Choose a camera and confirm its live image.")
             index = 0
+            missing = True
+        if missing:
+            self.camera_choice.insertItem(0, "Saved camera unavailable — choose camera", "missing")
+            index = 0
+            self._camera_selection_blocked = True
+            self._setup_needed = True
+            self._setup_frame_seen = False
+            self.setup_guide.setText("Camera selection changed. Choose a camera and check its image.")
+        else:
+            self._camera_selection_blocked = False
         self.camera_choice.setCurrentIndex(index)
         self.camera_index.setValue(numeric if previous is None else self.camera_index.value())
         self.camera_choice.blockSignals(False)
-        self.camera_index.setEnabled(self.camera_choice.currentData() is None)
+        self.camera_index.blockSignals(False)
+        self._update_numeric_camera_label()
+        self.camera_index.setEnabled(self.camera_choice.currentData() in (None, "missing"))
+        self.start_button.setEnabled(not missing)
+        self._set_capture_state(self._capture_state)
 
     def refresh_calibration_profiles(self, selected: str | None = None) -> None:
         """Refresh profile names from the existing calibration storage directory."""
@@ -2146,8 +2346,11 @@ class MainWindow(QMainWindow):
         if self.calibration_compatibility.text() != message:
             self.calibration_compatibility.setText(message)
         profile_name = self._loaded_calibration_profile or "none"
+        readiness = ("No profile" if frame is None else "Ready" if compatible else
+                     "Waiting for camera frame" if self._delivered_frame_size is None else
+                     "Needs review")
         self.configuration_status.setText(
-            f"Camera: {self._capture_state}. Calibration profile: {profile_name}. {message}")
+            f"Calibration: {profile_name} — {readiness}")
         self.diagnostics_setup_status.setText(
             f"Profile: {profile_name}. {message} "
             "Enter a known target coordinate below, then select its image point in the Home preview.")
@@ -2157,11 +2360,13 @@ class MainWindow(QMainWindow):
             self._verification_capture_active = False
             self.verify_reference_button.setText("Select independent point in preview")
             self.cancel_preview_selection_button.setEnabled(False)
+            self.cancel_preview_selection_button.hide()
+            self.preview_interaction_status.hide()
             self.preview.setToolTip("")
             self.preview_interaction_status.setText(
-                "Reference selection cancelled because the delivered camera resolution changed.")
+                "Target selection cancelled because the delivered camera resolution changed.")
             self.statusBar().clearMessage()
-            self.navigation.setCurrentRow(3)
+            self.navigate("settings")
         self.calibration_grid_preview.set_verification(frame, self._verification_results)
 
     def _grid_expected_selected(self, x: float, y: float) -> None:
@@ -2192,16 +2397,19 @@ class MainWindow(QMainWindow):
             self.calibration_status.setText(
                 "Start camera preview and wait for its first frame before selecting a reference point.")
             self.calibration_compatibility.setText(
-                "Reference selection unavailable: an active camera preview is required.")
+                "Target selection unavailable: an active camera preview is required.")
             self.statusBar().showMessage("Start camera preview before selecting a reference point.")
             return
         if not self._calibration_compatible or self._loaded_calibration is None:
             self.calibration_status.setText(
-                "Reference selection unavailable: the loaded calibration must match delivered camera frames.")
+                "Target selection unavailable: the loaded calibration must match delivered camera frames.")
             return
         self._verification_capture_active = True
+        self.pan_mode_button.setChecked(False)
         self.verify_reference_button.setText("Stop point selection")
         self.cancel_preview_selection_button.setEnabled(True)
+        self.cancel_preview_selection_button.show()
+        self.preview_interaction_status.show()
         self.preview.setToolTip(
             "Independent reference selection active: click the entered known grid coordinate.")
         self.preview_interaction_status.setText(
@@ -2209,7 +2417,7 @@ class MainWindow(QMainWindow):
             f"Y={self.verification_y.value():.4f}; click that point in the camera preview.")
         self.statusBar().showMessage(
             "Enter known grid X/Y, then click that independent reference location in the preview.")
-        self.navigation.setCurrentRow(0)
+        self.navigate("home")
 
     def cancel_preview_selection(self) -> None:
         corner_selection = self.cancel_calibration_button.isEnabled()
@@ -2217,6 +2425,8 @@ class MainWindow(QMainWindow):
         self._verification_capture_active = False
         self.verify_reference_button.setText("Select independent point in preview")
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
         self.preview.setToolTip("")
         if corner_selection:
             self.cancel_calibration()
@@ -2229,7 +2439,7 @@ class MainWindow(QMainWindow):
             status = "No preview selection is active."
             self.preview_interaction_status.setText(status)
         self.statusBar().clearMessage()
-        self.navigation.setCurrentRow(3 if verification_selection else 1)
+        self.navigate("settings" if verification_selection else "target_library")
 
     def _record_reference_verification(self, pixel_x: float, pixel_y: float) -> None:
         frame = self._loaded_calibration
@@ -2284,6 +2494,8 @@ class MainWindow(QMainWindow):
         self._verification_capture_active = False
         self.verify_reference_button.setText("Select independent point in preview")
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
         self._loaded_calibration = None
         self._loaded_calibration_profile = None
         self.save_calibration_button.setEnabled(False)
@@ -2322,6 +2534,8 @@ class MainWindow(QMainWindow):
         self.preview.setToolTip("")
         self.statusBar().clearMessage()
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
         self.preview_interaction_status.setText("No preview selection active.")
         self.save_calibration_button.setEnabled(True)
         self._update_calibration_compatibility()
@@ -2363,6 +2577,7 @@ class MainWindow(QMainWindow):
         return True
 
     def begin_calibration(self) -> None:
+        self.pan_mode_button.setChecked(False)
         if self._worker is None or not self.preview.pixmap():
             self.calibration_status.setText("Start camera preview and wait for a frame first.")
             self.preview_interaction_status.setText(
@@ -2377,12 +2592,14 @@ class MainWindow(QMainWindow):
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(True)
         self.cancel_preview_selection_button.setEnabled(True)
+        self.cancel_preview_selection_button.show()
+        self.preview_interaction_status.show()
         self.calibration_status.setText("Click four playfield corners in order: top-left, top-right, bottom-right, bottom-left.")
         self.preview.setToolTip("Calibration selection active: click top-left, top-right, bottom-right, then bottom-left.")
         self.preview_interaction_status.setText(
             "Playfield corner selection active: click top-left, top-right, bottom-right, then bottom-left.")
         self.statusBar().showMessage("Playfield calibration active: select four ordered corners in the camera preview.")
-        self.navigation.setCurrentRow(0)
+        self.navigate("home")
 
     def _calibration_point_clicked(self, x: float, y: float) -> None:
         if self._verification_capture_active:
@@ -2397,11 +2614,13 @@ class MainWindow(QMainWindow):
             self._verification_capture_active = False
             self.verify_reference_button.setText("Select independent point in preview")
             self.cancel_preview_selection_button.setEnabled(False)
+            self.cancel_preview_selection_button.hide()
+            self.preview_interaction_status.hide()
             self.preview.setToolTip("")
             self.preview_interaction_status.setText(status)
             self.calibration_status.setText(status)
             self.statusBar().clearMessage()
-            self.navigation.setCurrentRow(3)
+            self.navigate("settings")
             return
         if not self.cancel_calibration_button.isEnabled():
             return
@@ -2421,10 +2640,12 @@ class MainWindow(QMainWindow):
             return
         self.confirm_calibration_button.setEnabled(True)
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
         self.calibration_status.setText("Four corners selected. Review mapped coordinates, then confirm or cancel.")
         self.preview_interaction_status.setText("Four corners selected; review the calibration in Settings.")
         self.statusBar().showMessage("Four playfield corners selected; review mapping on Settings.")
-        self.navigation.setCurrentRow(1)
+        self.navigate("target_library")
 
     def _build_calibration_draft(self) -> None:
         if len(self._calibration_points) != 4 or self._calibration_source_size is None:
@@ -2476,6 +2697,8 @@ class MainWindow(QMainWindow):
         self.calibration_status.setText("Calibration confirmed in memory. Save to persist this profile.")
         self.preview_interaction_status.setText("No preview selection active.")
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
 
     def cancel_calibration(self) -> None:
         self._calibration_points.clear()
@@ -2486,6 +2709,8 @@ class MainWindow(QMainWindow):
         self.confirm_calibration_button.setEnabled(False)
         self.cancel_calibration_button.setEnabled(False)
         self.cancel_preview_selection_button.setEnabled(False)
+        self.cancel_preview_selection_button.hide()
+        self.preview_interaction_status.hide()
         self.verify_reference_button.setText("Select independent point in preview")
         self.preview.setToolTip("")
         self.preview_interaction_status.setText("Playfield corner selection cancelled; saved profile is unchanged.")
@@ -2504,7 +2729,6 @@ class MainWindow(QMainWindow):
         self._optical_detector = LaserDetector()
         self.live_events_start_button.setEnabled(False)
         self.live_events_stop_button.setEnabled(True)
-        self.live_preview.setText("Starting live camera preview…")
         self.live_event_status.setText("Starting: waiting for camera and event source.")
         self._live_event_timer.start()
         event_worker = InputEventWorker(self._input_event_source, self)
@@ -2518,7 +2742,6 @@ class MainWindow(QMainWindow):
                 self._preview_timer.start()
             state = "Running" if self._capture_state == "Capturing" else "Starting"
             self.live_event_status.setText(f"{state}: reusing the active camera preview.")
-        self.navigation.setCurrentRow(5)
         if self._worker is None:
             self._live_events_active = False
             self._live_event_timer.stop()
@@ -2764,25 +2987,33 @@ class MainWindow(QMainWindow):
         metrics = getattr(self, "_preview_metrics", None)
         if metrics is not None:
             metrics.transition(f"GUI {state.lower()}")
-        self.capture_status.setText(f"Status: {state}")
+        camera_label = {
+            "Idle": "Off", "Starting": "Opening", "Capturing": "Ready",
+            "Stopping": "Stopping", "Closing": "Closing", "Stopped": "Off",
+            "Failed": "Needs attention",
+        }.get(state, "Needs attention")
+        self.capture_status.setText(
+            f"{self.camera_choice.currentText()} · {camera_label}")
         if hasattr(self, "configuration_status"):
             self._update_calibration_compatibility()
         self.statusBar().showMessage(f"Camera: {state}")
 
     def _update_setup_guide(self) -> None:
-        if not self._setup_needed:
-            self.setup_guide.setText("GUI setup saved. You can change the preview settings anytime.")
+        if getattr(self, "_camera_selection_blocked", False):
+            self.setup_guide.setText("Saved camera unavailable. Choose a camera and check its image.")
+        elif not self._setup_needed:
+            self.setup_guide.setText("Camera preferences: saved; calibration is separate.")
         elif self._setup_frame_seen:
-            self.setup_guide.setText("Preview displayed. Stop the camera, then confirm to save setup.")
+            self.setup_guide.setText("Camera preview: seen. Stop preview to save preferences.")
         else:
-            self.setup_guide.setText(
-                "First run: select a verified camera or numeric index, start preview, "
-                "and check the image and delivered format. See Settings for advanced options.")
+            self.setup_guide.setText("Camera preview: check the live image.")
         self.verify_preview_button.setEnabled(
-            self._setup_needed and self._setup_frame_seen and self._worker is None)
+            self._setup_needed and self._setup_frame_seen and self._worker is not None
+            and (not hasattr(self._worker, "isRunning") or self._worker.isRunning())
+            and not self._camera_selection_blocked)
 
     def _diagnostics_page_changed(self, row: int) -> None:
-        if row == 3:
+        if row == PAGE_IDS["settings"]:
             self._refresh_diagnostics()
             self._diagnostics_timer.start()
         else:
@@ -2834,10 +3065,9 @@ class MainWindow(QMainWindow):
             if self._live_events_active:
                 self._preview_metrics.set_phase("recording")
         self.preview.metrics = self._preview_metrics
-        self.live_preview.metrics = self._preview_metrics
 
     def _refresh_diagnostics(self) -> None:
-        if self.pages.currentIndex() != 3:
+        if self.pages.currentIndex() != PAGE_IDS["settings"]:
             return
         self._snapshot_capture_diagnostics()
         self.diagnostic_capture.setText(self._last_capture_diagnostics)
@@ -2874,12 +3104,18 @@ class MainWindow(QMainWindow):
 
     def _load_preferences(self) -> None:
         path = gui_prefs_path()
+        self._gui_preferences = GuiPreferences()
+        self._migration_needed = False
+        self._new_selection_schema = False
         try:
             prefs = load_gui_preferences(path)
+            if path.exists():
+                self._new_selection_schema = "target" in json.loads(
+                    path.read_text(encoding="utf-8"))
             if prefs.backend == _DSHOW_MJPG and platform.system() != "Windows":
                 raise ValueError("DirectShow preference is unavailable on this platform")
             self._apply_preferences(prefs)
-            self._setup_needed = not path.exists()
+            self._setup_needed = not prefs.setup_confirmed or prefs.camera_label is None
         except ValueError:
             _LOG.warning("GUI preferences ignored; inspect gui.json")
             self.preferences_status.setText("GUI preferences ignored; inspect gui.json.")
@@ -2887,14 +3123,24 @@ class MainWindow(QMainWindow):
         self._update_setup_guide()
 
     def _apply_preferences(self, prefs: GuiPreferences) -> None:
+        self._gui_preferences = prefs
+        self._applying_preferences = True
         self.camera_choice.setCurrentIndex(0)
         self.camera_index.setValue(prefs.camera_index)
+        self._pending_camera_identity = (
+            prefs.camera_index, prefs.camera_label, prefs.camera_stable_id
+        ) if prefs.camera_label is not None else None
         self.backend_selector.setCurrentIndex(self.backend_selector.findData(prefs.backend))
         for row in range(self.resolution_selector.count()):
             if tuple(self.resolution_selector.itemData(row)) == (prefs.width, prefs.height):
                 self.resolution_selector.setCurrentIndex(row)
                 break
         self.fps_selector.setCurrentIndex(self.fps_selector.findData(prefs.fps))
+        if not getattr(self, "_initializing_interface", False):
+            self.refresh_home_references(
+                selected=prefs.target or f"builtin:{next(iter(TARGETS))}")
+            self.refresh_camera_devices()
+        self._applying_preferences = False
         if prefs.window_geometry is not None:
             rect = QRect(*prefs.window_geometry)
             if any(screen.availableGeometry().intersects(rect)
@@ -2903,12 +3149,14 @@ class MainWindow(QMainWindow):
             else:
                 self.preferences_status.setText("Saved window position is off screen; using default.")
 
-    def save_preferences(self) -> bool:
+    def save_preferences(self, *, confirm_setup: bool = False) -> bool:
         if self._worker is not None:
             return False
         try:
-            prefs = self._selected_preferences(include_geometry=True)
+            prefs = self._selected_preferences(include_geometry=True,
+                                               confirm_setup=confirm_setup)
             save_gui_preferences(gui_prefs_path(), prefs)
+            self._gui_preferences = prefs
         except (OSError, ValueError):
             _LOG.warning("Could not save GUI preferences; check file permissions")
             self.preferences_status.setText("Could not save GUI preferences; check file permissions.")
@@ -2916,24 +3164,50 @@ class MainWindow(QMainWindow):
         self.preferences_status.setText("GUI preferences saved.")
         return True
 
-    def _selected_preferences(self, *, include_geometry: bool = False) -> GuiPreferences:
+    def _selected_preferences(self, *, include_geometry: bool = False,
+                              confirm_setup: bool = False) -> GuiPreferences:
         width, height = self.resolution_selector.currentData()
         prefs = GuiPreferences(
-            camera_index=(self.camera_index.value() if self.camera_choice.currentData() is None
+            camera_index=(self.camera_index.value() if self.camera_choice.currentData() in (None, "missing")
                           else self.camera_choice.currentData()),
             backend=self.backend_selector.currentData(), width=width, height=height,
             fps=self.fps_selector.currentData(),
             window_geometry=(self.x(), self.y(), self.width(), self.height())
-            if include_geometry else None,
+            if include_geometry else self._gui_preferences.window_geometry,
+            target=self.home_reference.currentData() or self._gui_preferences.target,
+            camera_label=(self._gui_preferences.camera_label
+                          if self.camera_choice.currentData() == "missing" else
+                          self.camera_choice.currentText()
+                          if type(self.camera_choice.currentData()) is int else None),
+            camera_stable_id=(self._gui_preferences.camera_stable_id
+                              if self.camera_choice.currentData() == "missing" else
+                              self.camera_choice.currentData(
+                                  Qt.ItemDataRole.UserRole.value + 1)),
+            setup_confirmed=confirm_setup or (
+                self._gui_preferences.setup_confirmed and not self._setup_needed),
         )
         return GuiPreferences.from_dict(prefs.to_dict())
 
     def confirm_setup(self) -> None:
-        if not self._setup_needed or not self._setup_frame_seen or self._worker is not None:
+        if (not self._setup_needed or not self._setup_frame_seen or self._worker is None
+                or (hasattr(self._worker, "isRunning") and not self._worker.isRunning())
+                or self._camera_selection_blocked):
             return
-        if self.save_preferences():
+        try:
+            preferences = self._selected_preferences(include_geometry=True, confirm_setup=True)
+            save_gui_preferences(gui_prefs_path(), preferences)
+        except (OSError, ValueError):
+            self.preferences_status.setText("Could not save GUI preferences; check file permissions.")
+            return
+        self._gui_preferences = preferences
+        self.preferences_status.setText("GUI preferences saved.")
+        if preferences.camera_label is None:
+            # Numeric fallback requires a live image check each time it is opened.
+            self._setup_needed = True
+            self._setup_frame_seen = False
+        else:
             self._setup_needed = False
-            self._update_setup_guide()
+        self._update_setup_guide()
 
     def _choose_backup_path(self) -> None:
         if self._worker is not None:
@@ -2976,7 +3250,8 @@ class MainWindow(QMainWindow):
             self.preferences_status.setText("Restore failed; current GUI preferences were kept.")
             return False
         self._apply_preferences(prefs)
-        self._setup_needed = False
+        self._setup_needed = (not prefs.setup_confirmed or prefs.camera_label is None
+                              or self._camera_selection_blocked)
         self._update_setup_guide()
         self.preferences_status.setText("GUI preferences restored from backup.")
         return True
@@ -2998,6 +3273,9 @@ class MainWindow(QMainWindow):
 
     def start_preview(self) -> None:
         if self._worker is not None:
+            return
+        if getattr(self, "_camera_selection_blocked", False):
+            self.setup_guide.setText("Choose a camera before starting preview.")
             return
         try:
             selection = self._selected_preferences()
@@ -3132,12 +3410,7 @@ class MainWindow(QMainWindow):
             frame, self._calibration_points,
             self._calibration_source_size if self._calibration_points else None,
         )
-        pixmap = self.preview.pixmap()
         if self._live_events_active:
-            if pixmap is not None:
-                self.live_preview.setPixmap(pixmap.scaled(
-                    self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation))
             if metrics is not None:
                 gui_prepared = time.perf_counter()
             self.live_event_status.setText("Running: camera and event source active.")
