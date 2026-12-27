@@ -13,7 +13,7 @@ import json
 import os
 import platform
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -241,13 +241,190 @@ class IlluminationAnalyzer:
         self.variation = None
 
 
-class CalibrationPreview(QLabel):
+@dataclass
+class _TimingSummary:
+    count: int = 0
+    total_s: float = 0.0
+    maximum_s: float = 0.0
+    over_50ms: int = 0
+
+    def add(self, seconds: float) -> None:
+        self.count += 1
+        self.total_s += seconds
+        self.maximum_s = max(self.maximum_s, seconds)
+        self.over_50ms += seconds > 0.05
+
+    def brief(self) -> str:
+        if not self.count:
+            return "pending"
+        return f"{1000 * self.total_s / self.count:.1f}/{1000 * self.maximum_s:.1f} ms"
+
+
+@dataclass
+class _PreviewPhase:
+    captured: int = 0
+    displayed: int = 0
+    replaced: int = 0
+    first_capture_at: float | None = None
+    last_capture_at: float | None = None
+    first_display_at: float | None = None
+    last_display_at: float | None = None
+    arrival: _TimingSummary = field(default_factory=_TimingSummary)
+    display_interval: _TimingSummary = field(default_factory=_TimingSummary)
+    gui_prepare: _TimingSummary = field(default_factory=_TimingSummary)
+    gui_total: _TimingSummary = field(default_factory=_TimingSummary)
+    home_paint: _TimingSummary = field(default_factory=_TimingSummary)
+    live_paint: _TimingSummary = field(default_factory=_TimingSummary)
+    home_repaints: int = 0
+    home_resizes: int = 0
+    live_repaints: int = 0
+    live_resizes: int = 0
+    seconds: float = 0.0
+
+    @staticmethod
+    def rate(count: int, first: float | None, last: float | None) -> str:
+        if count < 2 or first is None or last is None or last <= first:
+            return "pending"
+        return f"{(count - 1) / (last - first):.1f}"
+
+
+class PreviewMetrics:
+    """Opt-in, bounded aggregates; no per-frame logs or retained frame data."""
+
+    def __init__(self, identity: str, started_at: float | None = None) -> None:
+        self.identity = identity
+        self.started_at = time.monotonic() if started_at is None else started_at
+        self.phase_started_at = self.started_at
+        self.phase = "idle"
+        self.phases = {name: _PreviewPhase() for name in ("idle", "recording")}
+        self.transitions: deque[str] = deque(maxlen=16)
+        self._transition_lock = threading.Lock()
+        self.open_attempts = 0
+        self.open_successes = 0
+        self.close_attempts = 0
+        self.close_successes = 0
+        self.failed_reads = 0
+        self.delivered_size: tuple[int, int] | None = None
+        self.format_verified_at_open: bool | None = None
+        self.backend = "pending"
+
+    def set_phase(self, phase: str, at: float | None = None) -> None:
+        if phase == self.phase:
+            return
+        now = time.monotonic() if at is None else at
+        self.phases[self.phase].seconds += max(0.0, now - self.phase_started_at)
+        # A later visit must not include time spent in another phase.
+        self.phases[phase].last_capture_at = None
+        self.phases[phase].last_display_at = None
+        self.phase = phase
+        self.phase_started_at = now
+        self.transition(f"GUI {phase}")
+
+    def transition(self, state: str) -> None:
+        with self._transition_lock:
+            if not self.transitions or self.transitions[-1] != state:
+                self.transitions.append(state)
+
+    def capture(self, at: float, size: tuple[int, int]) -> None:
+        phase = self.phases[self.phase]
+        if phase.last_capture_at is not None:
+            phase.arrival.add(max(0.0, at - phase.last_capture_at))
+        phase.first_capture_at = phase.first_capture_at if phase.first_capture_at is not None else at
+        phase.last_capture_at = at
+        phase.captured += 1
+        self.delivered_size = size
+
+    def replace_frame(self) -> None:
+        self.phases[self.phase].replaced += 1
+
+    def display(self, at: float, prepare_s: float, total_s: float) -> None:
+        phase = self.phases[self.phase]
+        if phase.last_display_at is not None:
+            phase.display_interval.add(max(0.0, at - phase.last_display_at))
+        phase.first_display_at = phase.first_display_at if phase.first_display_at is not None else at
+        phase.last_display_at = at
+        phase.displayed += 1
+        phase.gui_prepare.add(prepare_s)
+        phase.gui_total.add(total_s)
+
+    def repaint(self, surface: str, seconds: float = 0.0) -> None:
+        phase = self.phases[self.phase]
+        if surface == "home":
+            phase.home_repaints += 1
+            phase.home_paint.add(seconds)
+        else:
+            phase.live_repaints += 1
+            phase.live_paint.add(seconds)
+
+    def resize(self, surface: str) -> None:
+        phase = self.phases[self.phase]
+        if surface == "home":
+            phase.home_resizes += 1
+        else:
+            phase.live_resizes += 1
+
+    def report(self, at: float | None = None) -> str:
+        now = time.monotonic() if at is None else at
+        size = (f"{self.delivered_size[0]}x{self.delivered_size[1]}"
+                if self.delivered_size is not None else "pending")
+        lines = [
+            "Opt-in preview measurements (GUI prepare excludes the Qt paint event):",
+            f"Identity: {self.identity} | Delivered: {size} from frames | "
+            f"Initial format check: "
+            f"{'verified' if self.format_verified_at_open is True else 'unverified' if self.format_verified_at_open is False else 'unavailable'} "
+            f"| Backend: {self.backend}",
+            f"Camera opens {self.open_successes}/{self.open_attempts}, "
+            f"closes {self.close_successes}/{self.close_attempts}; failed reads {self.failed_reads}",
+        ]
+        for name, label in (("idle", "Idle Home"), ("recording", "Recording")):
+            p = self.phases[name]
+            duration = p.seconds + (max(0.0, now - self.phase_started_at)
+                                    if self.phase == name else 0.0)
+            paint_rate = p.home_repaints / duration if duration > 0 else 0.0
+            live_paint_rate = p.live_repaints / duration if duration > 0 else 0.0
+            lines.append(
+                f"{label}: captured {p.captured} ({p.rate(p.captured, p.first_capture_at, p.last_capture_at)} FPS), "
+                f"displayed {p.displayed} ({p.rate(p.displayed, p.first_display_at, p.last_display_at)} FPS), "
+                f"replaced {p.replaced}; arrival avg/max {p.arrival.brief()} "
+                f"(>50 ms {p.arrival.over_50ms}); display interval avg/max {p.display_interval.brief()}; "
+                f"GUI prepare avg/max {p.gui_prepare.brief()}, total avg/max {p.gui_total.brief()}; "
+                f"home repaint/resize {p.home_repaints}/{p.home_resizes} "
+                f"({paint_rate:.1f} paints/s, paint avg/max {p.home_paint.brief()}), "
+                f"live repaint/resize {p.live_repaints}/{p.live_resizes} "
+                f"({live_paint_rate:.1f} paints/s, paint avg/max {p.live_paint.brief()})")
+        with self._transition_lock:
+            transitions = tuple(self.transitions)
+        lines.append("States: " + (" > ".join(transitions) if transitions else "pending"))
+        return "\n".join(lines)
+
+
+class _MeasuredPreviewLabel(QLabel):
+    """Count actual Qt paint and resize events only when measurement is enabled."""
+
+    def __init__(self, text: str = "", parent=None, *, surface: str) -> None:
+        super().__init__(text, parent)
+        self.metrics: PreviewMetrics | None = None
+        self.surface = surface
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001
+        started = time.perf_counter() if self.metrics is not None else 0.0
+        super().paintEvent(event)
+        if self.metrics is not None:
+            self.metrics.repaint(self.surface, time.perf_counter() - started)
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001
+        if self.metrics is not None:
+            self.metrics.resize(self.surface)
+        super().resizeEvent(event)
+
+
+class CalibrationPreview(_MeasuredPreviewLabel):
     """Aspect-preserving preview that maps clicks back to source pixels."""
 
     point_selected = Signal(float, float)
 
     def __init__(self, parent=None) -> None:
-        super().__init__(parent)
+        super().__init__(parent=parent, surface="home")
         self.source_size: tuple[int, int] | None = None
         self._source_frame: np.ndarray | None = None
         self._markers: tuple[tuple[float, float], ...] = ()
@@ -807,6 +984,7 @@ class WebcamCaptureWorker(QThread):
         self.startup_duration: float | None = None
         self.actual_backend: str | None = None
         self.read_failures_total = 0
+        self.metrics: PreviewMetrics | None = None
         # Observe the actual Qt signal in the emitting thread. This slot only
         # logs; the window's separate receiver handles GUI state.
         self.finished.connect(self._log_finished_emission, Qt.ConnectionType.DirectConnection)
@@ -828,6 +1006,8 @@ class WebcamCaptureWorker(QThread):
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self.metrics is not None:
+            self.metrics.transition("worker stop requested")
 
     def latest_frame(self):
         try:
@@ -839,16 +1019,23 @@ class WebcamCaptureWorker(QThread):
         from .camera import Camera
 
         camera = None
+        metrics = self.metrics
         try:
             self._elapsed("worker_run_enter")
             init_started = time.monotonic()
             _LOG.info("Preview worker opening camera index %s", self.index)
+            if metrics is not None:
+                metrics.open_attempts += 1
+                metrics.transition("worker opening")
             if self.backend == _DSHOW_MJPG:
                 camera = DirectShowPreviewCamera(self.index, self.width, self.height, self.fps)
             elif (self.width, self.height, self.fps) == (1280, 720, 60):
                 camera = Camera(self.index)
             else:
                 camera = Camera(self.index, width=self.width, height=self.height, fps=self.fps)
+            if metrics is not None:
+                metrics.open_successes += 1
+                metrics.transition("worker opened")
             self._elapsed(f"camera_constructed duration={time.monotonic()-init_started:.3f}s")
             try:
                 for stage, duration in camera.stage_timings:
@@ -856,6 +1043,10 @@ class WebcamCaptureWorker(QThread):
                     self._elapsed(f"{label} duration={duration:.3f}s")
                 info = camera.info
                 self.actual_backend = _safe_backend(info.backend)
+                if metrics is not None:
+                    metrics.backend = self.actual_backend
+                    verified = getattr(info, "verified", None)
+                    metrics.format_verified_at_open = verified if type(verified) is bool else None
                 width = int(info.width)
                 height = int(info.height)
                 self._elapsed(f"backend_initialized backend={self.actual_backend!r} "
@@ -866,12 +1057,16 @@ class WebcamCaptureWorker(QThread):
                 _LOG.debug("Optional camera metadata unavailable (%s)", type(exc).__name__)
             if self.backend == _DSHOW_MJPG:
                 self.actual_backend = "DSHOW"
+                if metrics is not None:
+                    metrics.backend = "DSHOW"
             failed_reads = 0
             while not self._stop_event.is_set():
                 result = camera.read()
                 if result is None:
                     failed_reads += 1
                     self.read_failures_total += 1
+                    if metrics is not None:
+                        metrics.failed_reads += 1
                     if failed_reads >= 30:
                         self.error = "camera returned no frames for 30 consecutive reads"
                         _LOG.error("Preview camera index %s: %s", self.index, self.error)
@@ -881,6 +1076,8 @@ class WebcamCaptureWorker(QThread):
                 failed_reads = 0
                 frame = result[0]
                 now = time.monotonic()
+                if metrics is not None:
+                    metrics.capture(now, (frame.shape[1], frame.shape[0]))
                 self._delivery_times.append(now)
                 times = self._delivery_times
                 measured = ((len(times) - 1) / (times[-1] - times[0])
@@ -895,16 +1092,20 @@ class WebcamCaptureWorker(QThread):
                 except queue.Full:
                     try:
                         self.frames.get_nowait()
+                        if metrics is not None:
+                            metrics.replace_frame()
                     except queue.Empty:
                         pass
                     self.frames.put_nowait(frame)
-                _LOG.debug("Preview frame queued for camera index %s", self.index)
         except Exception as exc:  # surfaced for caller diagnostics
             self.error = _safe_capture_error(exc)
             _LOG.error("Preview worker failed for camera index %s: %s",
                        self.index, self.error)
         finally:
             if camera is not None:
+                if metrics is not None:
+                    metrics.close_attempts += 1
+                    metrics.transition("worker releasing")
                 try:
                     camera.release()
                 except Exception as exc:
@@ -913,7 +1114,11 @@ class WebcamCaptureWorker(QThread):
                     _LOG.error("Preview camera index %s: %s", self.index, self.error)
                     _LOG.debug("Camera release exception type: %s", type(exc).__name__)
                 else:
+                    if metrics is not None:
+                        metrics.close_successes += 1
                     _LOG.info("Preview camera index %s released", self.index)
+            if metrics is not None:
+                metrics.transition("worker failed" if self.error else "worker closed")
             _LOG.debug("Preview run exiting worker=%#x %s", id(self), _thread_identity())
 
 
@@ -923,6 +1128,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("OpenDryFire")
         self.resize(900, 600)
         self._worker: WebcamCaptureWorker | None = None
+        self._preview_metrics: PreviewMetrics | None = None
+        self._measure_preview = os.environ.get("OPENDRYFIRE_PREVIEW_DIAGNOSTICS") == "1"
         self._closing = False
         root = QWidget(self)
         layout = QHBoxLayout(root)
@@ -1386,7 +1593,8 @@ class MainWindow(QMainWindow):
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
                 elif title == "Live Events":
-                    self.live_preview = QLabel("Live event preview stopped", page)
+                    self.live_preview = _MeasuredPreviewLabel(
+                        "Live event preview stopped", page, surface="live")
                     self.live_preview.setObjectName("liveEventPreview")
                     self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     self.live_preview.setMinimumSize(320, 200)
@@ -2289,6 +2497,8 @@ class MainWindow(QMainWindow):
         if self._live_events_active:
             return
         self._live_events_active = True
+        if self._preview_metrics is not None:
+            self._preview_metrics.set_phase("recording")
         self._live_events_stopping = False
         self._live_events_owns_preview = self._worker is None
         self._optical_detector = LaserDetector()
@@ -2327,6 +2537,8 @@ class MainWindow(QMainWindow):
             self.live_events_stop_button.setEnabled(False)
             return
         self._live_events_active = False
+        if self._preview_metrics is not None:
+            self._preview_metrics.set_phase("idle")
         self._live_events_stopping = True
         self._live_event_timer.stop()
         try:
@@ -2549,6 +2761,9 @@ class MainWindow(QMainWindow):
 
     def _set_capture_state(self, state: str) -> None:
         self._capture_state = state
+        metrics = getattr(self, "_preview_metrics", None)
+        if metrics is not None:
+            metrics.transition(f"GUI {state.lower()}")
         self.capture_status.setText(f"Status: {state}")
         if hasattr(self, "configuration_status"):
             self._update_calibration_compatibility()
@@ -2603,6 +2818,23 @@ class MainWindow(QMainWindow):
             f"Delivered resolution: {size} | Measured capture FPS: {rate}\n"
             f"Startup to first captured frame: {startup_text} | Read failures: {failures}"
         )
+        if self._preview_metrics is not None:
+            self._last_capture_diagnostics += "\n" + self._preview_metrics.report()
+
+    def _begin_preview_metrics(self, index: int) -> None:
+        """Start a new opt-in measurement period without altering capture settings."""
+        if not self._measure_preview:
+            self._preview_metrics = None
+        else:
+            selection = ("verified name/index mapping at selection"
+                         if self.camera_choice.currentData() is not None else
+                         "explicit numeric index")
+            self._preview_metrics = PreviewMetrics(
+                f"{selection}; runtime identity unverified (camera opened by index {index})")
+            if self._live_events_active:
+                self._preview_metrics.set_phase("recording")
+        self.preview.metrics = self._preview_metrics
+        self.live_preview.metrics = self._preview_metrics
 
     def _refresh_diagnostics(self) -> None:
         if self.pages.currentIndex() != 3:
@@ -2775,6 +3007,7 @@ class MainWindow(QMainWindow):
             self._set_capture_state("Failed")
             self.preview.setText("Unsupported preview settings; choose a listed camera format.")
             return
+        self._begin_preview_metrics(selection.camera_index)
         self._set_capture_state("Starting")
         self._clear_delivered_frame_size()
         self._illumination.reset()
@@ -2796,6 +3029,7 @@ class MainWindow(QMainWindow):
         self._render_timed = False
         self._worker._elapsed("start_requested")
         worker = self._worker
+        worker.metrics = self._preview_metrics
         worker.finished.connect(self._worker_finished_signal)
         _LOG.debug("completion receiver connected worker=%#x %s receiver_thread=%r",
                   id(worker), _thread_identity(), self.thread())
@@ -2881,17 +3115,19 @@ class MainWindow(QMainWindow):
             elif worker.isRunning() and self.preview.text().startswith("Starting camera"):
                 self.preview.setText("Initializing camera… first frame pending")
             return
+        metrics = self._preview_metrics
+        gui_started = time.perf_counter() if metrics is not None else 0.0
         if self._illumination_session_active:
             try:
                 self._illumination.add_frame(frame, time.monotonic())
             except (TypeError, ValueError, cv2.error):
                 _LOG.debug("Could not analyze preview brightness for delivered frame")
-        _LOG.debug("Rendering latest preview frame")
         height, width = frame.shape[:2]
         delivered_size = (width, height)
         if self._delivered_frame_size != delivered_size:
             self._delivered_frame_size = delivered_size
             self._update_calibration_compatibility()
+        render_started = time.perf_counter() if metrics is not None else 0.0
         self.preview.set_frame(
             frame, self._calibration_points,
             self._calibration_source_size if self._calibration_points else None,
@@ -2902,8 +3138,12 @@ class MainWindow(QMainWindow):
                 self.live_preview.setPixmap(pixmap.scaled(
                     self.live_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation))
+            if metrics is not None:
+                gui_prepared = time.perf_counter()
             self.live_event_status.setText("Running: camera and event source active.")
             self._process_optical_frame(frame, time.monotonic())
+        elif metrics is not None:
+            gui_prepared = time.perf_counter()
         if self._capture_state == "Starting":
             self._set_capture_state("Capturing")
         if not self._setup_frame_seen:
@@ -2922,6 +3162,10 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_render_timed", False):
             self._render_timed = True
             worker._elapsed("first_gui_render")
+        if metrics is not None:
+            ended = time.perf_counter()
+            metrics.display(time.monotonic(), gui_prepared - render_started,
+                            ended - gui_started)
 
     @Slot()
     def _worker_finished_signal(self) -> None:

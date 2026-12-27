@@ -853,6 +853,15 @@ because MSMF open and individual setters can still block for several seconds.
 
 #### Optional DirectShow/MJPEG GUI preview validation
 
+Follow-up P0 hardware validation reproduced the preview flicker in Windows
+Camera. Moving the webcam to a rear motherboard USB port resolved the flicker.
+Subsequent MSMF and DirectShow/MJPEG previews were stable; backend switching
+and shutdown completed successfully. The precise USB fault remains unknown.
+Previously measured Windows GUI cycles averaged 0.934 seconds from startup to
+first render and 0.351 seconds from asynchronous stop to camera release and
+control restoration (five cycles). These timings are prior measurements, not
+new measurements from the USB-port follow-up.
+
 Windows GUI hardware validation on the Logitech C922 succeeded with the
 optional DirectShow/MJPEG 1920×1080/30 preview. First GUI render took 1.032
 seconds on the initial start and 0.938 seconds after restart. Stop released the

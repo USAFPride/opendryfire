@@ -1735,6 +1735,7 @@ def test_integrated_live_workflow_camera_events_configuration_and_results(app, m
 
 def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):
     from opendryfire import gui
+    monkeypatch.setenv("OPENDRYFIRE_PREVIEW_DIAGNOSTICS", "1")
 
     class FakeWorker(QObject):
         finished = Signal()
@@ -1764,6 +1765,7 @@ def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, mon
     source = Source()
     window._input_event_source = source
     window.start_live_events()
+    assert window._preview_metrics.phase == "recording"
     assert source.ready.wait(1)
     assert window._live_events_active and source.started == 1
     assert _wait_for(lambda: source.polled >= 1)
@@ -1772,6 +1774,7 @@ def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, mon
     assert window._live_event_count == 2
     assert source.polled >= 1
     window.stop_live_events()
+    assert window._preview_metrics.phase == "idle"
     assert not window._live_event_timer.isActive()
     assert _wait_for(lambda: source.stopped == 1)
     assert window._worker is not None
@@ -2349,6 +2352,133 @@ def test_worker_measures_delivery_rate_and_gui_shows_frame_dimensions(app, monke
     window._consume_frame()
     assert "Delivered: 96×48" in window.delivered_format.text()
     assert "FPS measured" in window.delivered_format.text()
+    window.close()
+
+
+def test_preview_metrics_separate_idle_and_recording_and_summarize_intervals():
+    from opendryfire.gui import PreviewMetrics
+
+    metrics = PreviewMetrics("Numeric index; runtime identity unverified", started_at=0.0)
+    metrics.capture(0.1, (640, 480))
+    metrics.capture(0.14, (640, 480))
+    metrics.replace_frame()
+    metrics.display(0.15, 0.004, 0.006)
+    metrics.set_phase("recording", at=1.0)
+    metrics.capture(1.1, (640, 480))
+    metrics.capture(1.18, (640, 480))
+    metrics.display(1.2, 0.012, 0.018)
+    metrics.set_phase("idle", at=2.0)
+    metrics.capture(2.1, (640, 480))
+    metrics.display(2.2, 0.004, 0.006)
+    metrics.repaint("home")
+    metrics.resize("home")
+    metrics.repaint("live")
+    report = metrics.report(at=2.3)
+    assert "Recording: captured 2" in report
+    assert metrics.phases["idle"].captured == 3
+    assert metrics.phases["idle"].displayed == 2
+    assert metrics.phases["recording"].captured == 2
+    assert metrics.phases["recording"].displayed == 1
+    assert metrics.phases["idle"].seconds == 1.0
+    assert metrics.phases["recording"].seconds == 1.0
+    assert "Idle Home: captured 3" in report
+    assert "0.8 paints/s" in report  # one idle paint over 1.3 cumulative idle seconds
+    assert "replaced 1" in report
+    assert "arrival avg/max 40.0/40.0 ms" in report
+    assert "arrival avg/max 80.0/80.0 ms" in report
+    assert metrics.phases["idle"].display_interval.count == 0
+    assert metrics.phases["idle"].arrival.count == 1
+    assert metrics.phases["recording"].display_interval.count == 0
+    assert metrics.phases["recording"].arrival.count == 1
+    assert "GUI prepare avg/max 4.0/4.0 ms" in report
+    assert "home repaint/resize 1/1" in report
+    assert "live repaint/resize 1/0" in report
+    assert "Delivered: 640x480" in report
+
+
+def test_worker_preview_metrics_count_open_close_and_replaced_frames(monkeypatch):
+    import numpy as np
+    from opendryfire import camera as camera_module
+    from opendryfire.gui import PreviewMetrics
+
+    class Camera:
+        def __init__(self, index):
+            self.reads = 0
+        def read(self):
+            self.reads += 1
+            if self.reads == 4:
+                worker.stop()
+            return np.zeros((24, 32, 3), dtype=np.uint8), 0.0
+        def release(self): pass
+
+    monkeypatch.setattr(camera_module, "Camera", Camera)
+    metrics = PreviewMetrics("Numeric index; runtime identity unverified")
+    worker = WebcamCaptureWorker()
+    worker.metrics = metrics
+    worker.start()
+    assert worker.wait(2000)
+    assert metrics.open_attempts == metrics.open_successes == 1
+    assert metrics.close_attempts == metrics.close_successes == 1
+    assert metrics.phases["idle"].captured == 4
+    assert metrics.phases["idle"].replaced == 3
+    assert "worker opening" in metrics.report()
+
+
+def test_opt_in_preview_metrics_appear_in_existing_diagnostics(app, monkeypatch):
+    import numpy as np
+
+    monkeypatch.setenv("OPENDRYFIRE_PREVIEW_DIAGNOSTICS", "1")
+    window = MainWindow()
+    window._begin_preview_metrics(0)
+
+    class Worker:
+        index, width, height, fps = 0, 1280, 720, 60
+        delivery_status = (64, 48, 30.0)
+        actual_backend = "MSMF"
+        startup_duration = 0.1
+        read_failures_total = 0
+        error = None
+        def latest_frame(self): return np.zeros((48, 64, 3), dtype=np.uint8)
+        def _elapsed(self, event): pass
+        def isRunning(self): return True
+
+    window._worker = Worker()
+    window._consume_frame()
+    window._preview_metrics.set_phase("recording")
+    window._live_events_active = True
+    window._consume_frame()
+    window._snapshot_capture_diagnostics()
+    assert window._preview_metrics.phases["idle"].displayed == 1
+    assert window._preview_metrics.phases["recording"].displayed == 1
+    assert "Idle Home: captured 0" in window._last_capture_diagnostics
+    assert "Recording: captured 0" in window._last_capture_diagnostics
+    assert "runtime identity" in window._last_capture_diagnostics
+    window._worker = None
+    window._live_events_active = False
+    window.close()
+
+
+def test_preview_metrics_count_actual_qt_paint_and_resize_events(app):
+    from opendryfire.gui import CalibrationPreview, PreviewMetrics
+
+    metrics = PreviewMetrics("numeric index")
+    preview = CalibrationPreview()
+    preview.metrics = metrics
+    preview.resize(360, 240)
+    preview.show()
+    app.processEvents()
+    assert metrics.phases["idle"].home_repaints > 0
+    assert metrics.phases["idle"].home_resizes > 0
+    preview.close()
+
+
+def test_preview_measurements_are_opt_in(app, monkeypatch):
+    monkeypatch.delenv("OPENDRYFIRE_PREVIEW_DIAGNOSTICS", raising=False)
+    window = MainWindow()
+    window._begin_preview_metrics(0)
+    assert window._preview_metrics is None
+    assert window.preview.metrics is None
+    assert window.live_preview.metrics is None
     window.close()
 
 

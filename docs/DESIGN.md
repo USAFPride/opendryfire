@@ -1190,3 +1190,26 @@ reside in Settings; independent geometric checks remain in Diagnostics. Home's
 record action requires a delivered frame from the current running preview and
 reuses that same worker through the existing Live Events path. The scrollable
 Home layout supports reduced window sizes.
+
+### Opt-in camera preview measurements
+
+Set `OPENDRYFIRE_PREVIEW_DIAGNOSTICS=1` before launching the GUI to collect
+bounded, in-memory aggregates for each preview session. The Diagnostics page
+separates idle preview from active optical event recording. It reports captured
+and displayed FPS, arrival and display intervals, time spent preparing Qt
+pixmaps, total GUI frame handling time, actual preview paint duration and
+paint/resize event counts, queue replacements, failed reads, camera
+open/release counts, and
+state transitions. Only state changes are logged; no frame contents or per-frame
+measurements are written to disk. Without the setting, frame timing and paint
+counting are disabled. This is an investigation aid, not a capture-rate target.
+
+Delivered dimensions come from frames. The initial format check is the camera
+service's startup verification when available. The GUI still opens the camera
+by numeric index, so a name verified during discovery does not prove hardware
+identity at open; Diagnostics explicitly labels runtime identity unverified.
+GUI preparation timing includes conversion and scaling but excludes the later
+Qt paint event. Queue replacements count frames overwritten before display;
+failed reads count calls that returned no frame. Neither number alone proves a
+driver fault. Compare the two phases on the same camera and requested format
+before changing capture or repaint behavior.
