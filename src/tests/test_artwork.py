@@ -9,6 +9,7 @@ from opendryfire.artwork import (
     ArtworkPreset, Dimension, delete_preset, duplicate_preset, list_presets,
     load_preset, parse_measurement, preset_path, save_preset, validate_source,
 )
+from opendryfire.artwork_geometry import ArtworkElement
 
 
 @pytest.mark.parametrize(("text", "millimetres"), [
@@ -52,8 +53,8 @@ def test_scale_confirmation_consistency_and_not_to_scale(tmp_path):
 def test_versioned_preset_crud_and_source_fingerprint(tmp_path):
     preset = _preset(tmp_path)
     save_preset(preset, tmp_path)
-    assert json.loads(preset_path(preset.name, tmp_path).read_text())["version"] == 1
-    assert load_preset(preset.name, tmp_path) == preset
+    assert json.loads(preset_path(preset.name, tmp_path).read_text())["version"] == 2
+    assert replace(load_preset(preset.name, tmp_path), version=preset.version) == preset
     assert list_presets(tmp_path) == ["Drawing one"]
     assert duplicate_preset(preset.name, "Drawing copy", tmp_path).name == "Drawing copy"
     with pytest.raises(ValueError, match="already exists"):
@@ -61,7 +62,7 @@ def test_versioned_preset_crud_and_source_fingerprint(tmp_path):
     edited = replace(preset, horizontal=Dimension("2 in", 101.6, True),
                      vertical=Dimension("1 in", 50.8, True))
     save_preset(edited, tmp_path)
-    assert load_preset(preset.name, tmp_path) == edited
+    assert replace(load_preset(preset.name, tmp_path), version=edited.version) == edited
     with pytest.raises(ValueError):
         load_preset("../escape", tmp_path)
     delete_preset("Drawing copy", tmp_path)
@@ -71,7 +72,7 @@ def test_versioned_preset_crud_and_source_fingerprint(tmp_path):
 def test_invalid_schema_and_source_limits(tmp_path):
     preset = _preset(tmp_path)
     data = preset.to_dict()
-    data["version"] = 2
+    data["version"] = 3
     with pytest.raises(ValueError, match="version"):
         ArtworkPreset.from_dict(data)
     data = preset.to_dict()
@@ -92,3 +93,35 @@ def test_source_change_and_missing_source_are_reported(tmp_path):
     assert "changed" in preset.source_problem()
     source.unlink()
     assert "missing" in preset.source_problem()
+
+
+def test_schema_one_companion_endpoints_migrate_on_save(tmp_path):
+    preset = _preset(tmp_path)
+    legacy = preset.to_dict()
+    legacy["version"] = 1
+    for key in ("horizontal_points", "vertical_points", "geometry"):
+        legacy.pop(key)
+    path = preset_path(preset.name, tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    companion = path.with_suffix(".endpoints.json")
+    companion.write_text(json.dumps({"fingerprint": preset.fingerprint,
+                                     "image_size": [200, 100],
+                                     "endpoints": {"horizontal": [[10, 20], [110, 20]]}}), encoding="utf-8")
+    migrated = load_preset(preset.name, tmp_path)
+    assert migrated.horizontal_points == ((10, 20), (110, 20))
+    save_preset(migrated, tmp_path)
+    assert not companion.exists()
+    assert load_preset(preset.name, tmp_path).horizontal_points == migrated.horizontal_points
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 2
+
+
+def test_generic_geometry_survives_preset_round_trip(tmp_path):
+    shapes = (ArtworkElement("rectangle", "rect", ((10, 10), (80, 60))),
+              ArtworkElement("circle", "circle", ((100, 50), (120, 50))),
+              ArtworkElement("polygon", "poly", ((10, 10), (40, 10), (30, 30))))
+    preset = replace(_preset(tmp_path), geometry=shapes)
+    save_preset(preset, tmp_path)
+    assert load_preset(preset.name, tmp_path).geometry == shapes
+    with pytest.raises(ValueError, match="zero width"):
+        ArtworkElement("bad", "rect", ((10, 10), (10, 60))).validate()

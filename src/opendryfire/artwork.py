@@ -10,8 +10,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .storage import atomic_write_json
+from .artwork_geometry import ArtworkElement, validate_elements
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_PIXELS = 40_000_000
 MAX_SOURCE_BYTES = 100_000_000
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif"}
@@ -93,6 +94,9 @@ class ArtworkPreset:
     horizontal: Dimension | None = None
     vertical: Dimension | None = None
     version: int = SCHEMA_VERSION
+    horizontal_points: tuple[tuple[float, float], tuple[float, float]] | None = None
+    vertical_points: tuple[tuple[float, float], tuple[float, float]] | None = None
+    geometry: tuple[ArtworkElement, ...] = ()
 
     def validate(self) -> None:
         if type(self.name) is not str or not _NAME.fullmatch(self.name):
@@ -105,8 +109,16 @@ class ArtworkPreset:
         if type(w) is not int or type(h) is not int or not (0 < w and 0 < h and w * h <= MAX_PIXELS):
             raise ValueError("Preset image dimensions are invalid.")
         if (type(self.not_to_scale) is not bool or type(self.version) is not int or
-                self.version != SCHEMA_VERSION):
+                self.version not in (1, SCHEMA_VERSION)):
             raise ValueError("Unsupported preset version or scale mode.")
+        validate_elements(self.geometry)
+        for pair in (self.horizontal_points, self.vertical_points):
+            if pair is not None:
+                if (len(pair) != 2 or any(len(point) != 2 or
+                    not all(type(value) in (int, float) and math.isfinite(value) for value in point) or
+                    not (0 <= point[0] <= w and 0 <= point[1] <= h) for point in pair) or
+                    math.dist(*pair) <= 0):
+                    raise ValueError("Measurement endpoints must be distinct points on the source image.")
         for dimension in (self.horizontal, self.vertical):
             if dimension is not None:
                 dimension.validate()
@@ -144,14 +156,20 @@ class ArtworkPreset:
         def encode(value: Dimension | None) -> dict | None:
             return None if value is None else {"text": value.text, "span_px": value.span_px,
                                                 "confirmed": value.confirmed}
-        return {"version": self.version, "name": self.name, "source_path": self.source_path,
+        return {"version": SCHEMA_VERSION, "name": self.name, "source_path": self.source_path,
                 "fingerprint": self.fingerprint, "image_size": list(self.image_size),
                 "not_to_scale": self.not_to_scale, "horizontal": encode(self.horizontal),
-                "vertical": encode(self.vertical)}
+                "vertical": encode(self.vertical),
+                "horizontal_points": self.horizontal_points, "vertical_points": self.vertical_points,
+                "geometry": [item.to_dict() for item in self.geometry]}
 
     @classmethod
     def from_dict(cls, data: object) -> "ArtworkPreset":
-        if not isinstance(data, dict) or set(data) != {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}:
+        base = {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}
+        extra = {"horizontal_points", "vertical_points", "geometry"}
+        if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, SCHEMA_VERSION):
+            raise ValueError("Preset version is unsupported.")
+        if set(data) != base | (extra if data["version"] == SCHEMA_VERSION else set()):
             raise ValueError("Preset has an invalid schema.")
         def decode(value: object) -> Dimension | None:
             if value is None:
@@ -164,8 +182,19 @@ class ArtworkPreset:
             raise ValueError("Preset image dimensions are invalid.")
         if type(data["name"]) is not str or type(data["source_path"]) is not str or type(data["fingerprint"]) is not str or type(data["version"]) is not int:
             raise ValueError("Preset fields are invalid.")
+        def points(value):
+            if value is None:
+                return None
+            if not isinstance(value, list) or len(value) != 2 or any(not isinstance(p, list) or len(p) != 2 for p in value):
+                raise ValueError("Measurement endpoints are invalid.")
+            return tuple(tuple(p) for p in value)
+        raw_geometry = data.get("geometry", [])
+        if not isinstance(raw_geometry, list):
+            raise ValueError("Preset geometry is invalid.")
         preset = cls(data["name"], data["source_path"], data["fingerprint"], tuple(size),
-                     data["not_to_scale"], decode(data["horizontal"]), decode(data["vertical"]), data["version"])
+                     data["not_to_scale"], decode(data["horizontal"]), decode(data["vertical"]),
+                     data["version"], points(data.get("horizontal_points")), points(data.get("vertical_points")),
+                     tuple(ArtworkElement.from_dict(item) for item in raw_geometry))
         preset.validate()
         return preset
 
@@ -186,10 +215,30 @@ def list_presets(root: Path | None = None) -> list[str]:
 
 def save_preset(preset: ArtworkPreset, root: Path | None = None) -> None:
     atomic_write_json(preset_path(preset.name, root), preset.to_dict())
+    try:
+        preset_path(preset.name, root).with_suffix(".endpoints.json").unlink(missing_ok=True)
+    except OSError:
+        pass  # Schema 2 is authoritative; a leftover companion is ignored.
 
 
 def load_preset(name: str, root: Path | None = None) -> ArtworkPreset:
-    return ArtworkPreset.from_dict(json.loads(preset_path(name, root).read_text(encoding="utf-8")))
+    preset = ArtworkPreset.from_dict(json.loads(preset_path(name, root).read_text(encoding="utf-8")))
+    companion = preset_path(name, root).with_suffix(".endpoints.json")
+    if preset.version == 1 and companion.exists():
+        data = json.loads(companion.read_text(encoding="utf-8"))
+        if data.get("fingerprint") != preset.fingerprint or data.get("image_size") != list(preset.image_size):
+            raise ValueError("Companion endpoints do not match the preset source image.")
+        endpoints = data.get("endpoints")
+        if not isinstance(endpoints, dict) or set(endpoints) - {"horizontal", "vertical"}:
+            raise ValueError("Companion endpoints are invalid.")
+        values = {}
+        for axis, pair in endpoints.items():
+            if not isinstance(pair, list) or len(pair) != 2 or any(not isinstance(p, list) or len(p) != 2 for p in pair):
+                raise ValueError("Companion endpoints are invalid.")
+            values[f"{axis}_points"] = tuple(tuple(point) for point in pair)
+        preset = replace(preset, **values)
+        preset.validate()
+    return preset
 
 
 def duplicate_preset(name: str, new_name: str, root: Path | None = None) -> ArtworkPreset:
@@ -203,3 +252,7 @@ def duplicate_preset(name: str, new_name: str, root: Path | None = None) -> Artw
 
 def delete_preset(name: str, root: Path | None = None) -> None:
     preset_path(name, root).unlink()
+    try:
+        preset_path(name, root).with_suffix(".endpoints.json").unlink(missing_ok=True)
+    except OSError:
+        pass

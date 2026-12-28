@@ -1162,6 +1162,19 @@ without assigning a global image scale.
 Presets are versioned JSON under `~/.dryfire/artwork-presets`, written with the
 existing atomic JSON helper. They contain a name, absolute local source path,
 SHA-256 fingerprint, decoded image size, scale mode and reviewed measurements.
+Schema 2 also stores selected measurement endpoints and generic rectangle,
+circle and polygon vertices in source-image pixels. Schema-1 presets remain
+readable. When a schema-1 preset has the standalone prototype's companion
+endpoint JSON with a matching image fingerprint and dimensions, loading imports
+the endpoints; the next save writes them into schema 2 and removes the companion.
+Artwork geometry stays in pixels even for drawings marked not to scale, so it
+does not assign a physical size or enter the scoring pipeline.
+The standalone canvas maps mouse positions through the Graphics View transform
+before recording points. Polygon vertices and connecting lines appear during
+drawing; C or Enter closes a valid polygon and Escape cancels it. Shape and
+vertex drags use movable Graphics View items, then record the resulting source
+coordinates as undoable edits. Pan is an explicit mode. Reference opacity is
+restricted to 5% steps, including mouse and keyboard changes.
 Users can load, edit, duplicate and delete presets; deletion keeps the source
 image. Missing or changed sources require locating the image and reconfirming
 measurements before saving. These presets are independent of camera calibration,
