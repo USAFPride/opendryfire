@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QListWidget,
+    QListWidgetItem,
     QListView,
     QMainWindow,
     QMessageBox,
@@ -42,6 +43,11 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QSplitter,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -57,6 +63,8 @@ from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
 from . import artwork
 from .artwork_editor import ArtworkEditor
+from .game_editor import GameEditor
+from . import game_config, generic_session
 from .targets import TARGETS
 
 _LOG = logging.getLogger(__name__)
@@ -858,7 +866,7 @@ PAGES = (
     ("Home", "Select a target and camera, then confirm the live preview."),
     ("Play", "Record events and manage the general session."),
     ("Target Library", "Create and edit artwork presets. Calibration profiles are in Settings."),
-    ("Game Library", "Available sessions use the current target and camera."),
+    ("Game Library", "Configure neutral arcade objectives using existing artwork."),
     ("Results", "Browse saved session records."),
     ("Settings", "Camera options, preferences and diagnostics."),
 )
@@ -1023,6 +1031,43 @@ class WebcamCaptureWorker(QThread):
 
 
 class MainWindow(QMainWindow):
+    @staticmethod
+    def _available_screen(frame: QRect, available: list[QRect]) -> QRect | None:
+        if not available:
+            return None
+        def intersection_area(screen: QRect) -> int:
+            overlap = screen.intersected(frame)
+            return overlap.width() * overlap.height() if not overlap.isEmpty() else 0
+        if any(intersection_area(screen) for screen in available):
+            return max(available, key=intersection_area)
+        center = frame.center()
+        return min(available, key=lambda screen: (
+            max(screen.left() - center.x(), 0, center.x() - screen.right()) ** 2
+            + max(screen.top() - center.y(), 0, center.y() - screen.bottom()) ** 2))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # The native frame margins are only reliable after the window is shown.
+        QTimer.singleShot(0, self._keep_window_on_screen)
+
+    def _keep_window_on_screen(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            return
+        available = [screen.availableGeometry() for screen in QApplication.screens()]
+        bounds = self._available_screen(self.frameGeometry(), available)
+        if bounds is None:
+            return
+        frame = self.frameGeometry()
+        excess_width = max(0, frame.width() - bounds.width())
+        excess_height = max(0, frame.height() - bounds.height())
+        if excess_width or excess_height:
+            self.resize(max(1, self.width() - excess_width),
+                        max(1, self.height() - excess_height))
+            frame = self.frameGeometry()
+        x = max(bounds.left(), min(frame.left(), bounds.right() - frame.width() + 1))
+        y = max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1))
+        self.move(self.pos() + QPoint(x - frame.left(), y - frame.top()))
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("OpenDryFire")
@@ -1285,7 +1330,24 @@ class MainWindow(QMainWindow):
                 label.setWordWrap(True)
                 page_layout.addWidget(label)
                 if title == "Game Library":
-                    page_layout.addWidget(QLabel("General session controls are available on Play.", page))
+                    self.game_editor = GameEditor(page)
+                    self.game_editor.games_changed.connect(self.refresh_generic_games)
+                    page_layout.addWidget(self.game_editor, 1)
+                    self.generic_group = QGroupBox("Generic session lifecycle (event input pending)", page)
+                    generic_layout = QGridLayout(self.generic_group)
+                    self.generic_game = QComboBox(self.generic_group)
+                    self.generic_start = QPushButton("Start round", self.generic_group)
+                    self.generic_stop = QPushButton("Stop and save", self.generic_group)
+                    self.generic_reset = QPushButton("Reset", self.generic_group)
+                    self.generic_status = QLabel("No generic session active.", self.generic_group)
+                    for index, control in enumerate((self.generic_game, self.generic_start,
+                                                     self.generic_stop, self.generic_reset)):
+                        generic_layout.addWidget(control, index // 3, index % 3)
+                    generic_layout.addWidget(self.generic_status, 2, 0, 1, 3)
+                    page_layout.addWidget(self.generic_group)
+                    self.generic_start.clicked.connect(self.start_generic_session)
+                    self.generic_stop.clicked.connect(self.stop_generic_session)
+                    self.generic_reset.clicked.connect(self.reset_generic_session)
                 elif title == "Target Library":
                     self.artwork_editor = ArtworkEditor(parent=page)
                     self.artwork_editor.setObjectName("artworkEditor")
@@ -1458,26 +1520,73 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.illumination_timestamps)
                     page_layout.addWidget(self.diagnostic_logs, 1)
                 elif title == "Results":
-                    self.session_list = QListWidget(page)
+                    self.results_tabs = QTabWidget(page)
+                    page_layout.addWidget(self.results_tabs, 1)
+                    self.generic_results_group = QWidget(self.results_tabs)
+                    generic_results_layout = QVBoxLayout(self.generic_results_group)
+                    results_splitter = QSplitter(Qt.Orientation.Horizontal, self.generic_results_group)
+                    history_panel = QWidget(results_splitter)
+                    history_layout = QVBoxLayout(history_panel)
+                    history_layout.addWidget(QLabel("Session history", history_panel))
+                    self.generic_results = QListWidget(history_panel)
+                    self.generic_results.setObjectName("genericResults")
+                    history_layout.addWidget(self.generic_results, 1)
+                    results_splitter.addWidget(history_panel)
+                    detail_panel = QWidget(results_splitter)
+                    detail_layout = QVBoxLayout(detail_panel)
+                    detail_layout.addWidget(QLabel("Selected session", detail_panel))
+                    self.generic_result_detail = QLabel("Select a generic session.", detail_panel)
+                    self.generic_result_detail.setWordWrap(True)
+                    detail_layout.addWidget(self.generic_result_detail)
+                    detail_layout.addWidget(QLabel("Rounds", detail_panel))
+                    self.generic_rounds = QTableWidget(0, 3, detail_panel)
+                    self.generic_rounds.setObjectName("genericRoundDetails")
+                    self.generic_rounds.setHorizontalHeaderLabels(("Round", "Elapsed", "Events"))
+                    self.generic_rounds.verticalHeader().hide()
+                    self.generic_rounds.horizontalHeader().setSectionResizeMode(
+                        QHeaderView.ResizeMode.Stretch)
+                    self.generic_rounds.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+                    detail_layout.addWidget(self.generic_rounds, 1)
+                    results_splitter.addWidget(detail_panel)
+                    results_splitter.setStretchFactor(0, 2)
+                    results_splitter.setStretchFactor(1, 3)
+                    generic_results_layout.addWidget(results_splitter, 1)
+                    generic_actions = QHBoxLayout()
+                    self.generic_result_refresh = QPushButton("Refresh generic results", self.generic_results_group)
+                    self.generic_result_delete = QPushButton("Delete selected", self.generic_results_group)
+                    self.generic_result_export = QPushButton("Export CSV", self.generic_results_group)
+                    for control in (self.generic_result_refresh, self.generic_result_delete,
+                                    self.generic_result_export):
+                        generic_actions.addWidget(control)
+                    generic_results_layout.addLayout(generic_actions)
+                    self.results_tabs.addTab(self.generic_results_group, "Generic sessions")
+                    self.generic_results.currentItemChanged.connect(self.open_generic_result)
+                    self.generic_result_refresh.clicked.connect(self.refresh_generic_results)
+                    self.generic_result_delete.clicked.connect(self.delete_generic_result)
+                    self.generic_result_export.clicked.connect(self.export_generic_results)
+                    training_page = QWidget(self.results_tabs)
+                    training_layout = QVBoxLayout(training_page)
+                    self.session_list = QListWidget(training_page)
                     self.session_list.setObjectName("sessionList")
-                    self.session_detail = QPlainTextEdit(page)
+                    self.session_detail = QPlainTextEdit(training_page)
                     self.session_detail.setObjectName("sessionDetail")
                     self.session_detail.setReadOnly(True)
-                    self.session_status = QLabel("No sessions loaded.", page)
+                    self.session_status = QLabel("No sessions loaded.", training_page)
                     session_controls = QGridLayout()
-                    self.refresh_sessions_button = QPushButton("Refresh", page)
-                    self.open_session_button = QPushButton("Open selected session", page)
-                    self.cancel_session_view_button = QPushButton("Cancel selection", page)
-                    self.session_report = QPlainTextEdit(page)
+                    self.refresh_sessions_button = QPushButton("Refresh", training_page)
+                    self.open_session_button = QPushButton("Open selected session", training_page)
+                    self.cancel_session_view_button = QPushButton("Cancel selection", training_page)
+                    self.session_report = QPlainTextEdit(training_page)
                     self.session_report.setReadOnly(True)
                     session_controls.addWidget(self.refresh_sessions_button, 0, 0)
                     session_controls.addWidget(self.open_session_button, 0, 1)
                     session_controls.addWidget(self.cancel_session_view_button, 1, 0, 1, 2)
-                    page_layout.addWidget(self.session_status)
-                    page_layout.addWidget(self.session_list, 1)
-                    page_layout.addLayout(session_controls)
-                    page_layout.addWidget(self.session_detail, 2)
-                    page_layout.addWidget(self.session_report)
+                    training_layout.addWidget(self.session_status)
+                    training_layout.addWidget(self.session_list, 1)
+                    training_layout.addLayout(session_controls)
+                    training_layout.addWidget(self.session_detail, 2)
+                    training_layout.addWidget(self.session_report, 1)
+                    self.results_tabs.addTab(training_page, "Training sessions")
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
@@ -1516,6 +1625,10 @@ class MainWindow(QMainWindow):
         self._live_event_timer.setInterval(40)
         self._live_event_timer.timeout.connect(self._poll_live_events)
         self._session_clock = SessionClock()
+        self._generic_session: generic_session.GenericSession | None = None
+        self._generic_timer = QTimer(self)
+        self._generic_timer.setInterval(100)
+        self._generic_timer.timeout.connect(self._tick_generic_session)
         self._session_display_timer = QTimer(self)
         self._session_display_timer.setInterval(100)
         self._session_display_timer.timeout.connect(self._refresh_session_clock)
@@ -1533,6 +1646,8 @@ class MainWindow(QMainWindow):
         self._load_preferences()
         self._load_camera_selection()
         self.refresh_sessions()
+        self.refresh_generic_games()
+        self.refresh_generic_results()
         self.refresh_calibration_profiles()
         self.refresh_home_references(restore=True)
         self.refresh_camera_devices()
@@ -1816,6 +1931,9 @@ class MainWindow(QMainWindow):
         current = self.home_reference.currentData()
         if event == "deleted" and previous == f"preset:{name}" and current != previous:
             self._home_reference_changed(self.home_reference.currentIndex())
+        self.game_editor.refresh_artworks()
+        if self.game_editor.current is not None:
+            self.game_editor.load_selected(self.game_editor.current.name)
 
     def _update_calibration_compatibility(self) -> None:
         frame = self._loaded_calibration
@@ -1976,6 +2094,135 @@ class MainWindow(QMainWindow):
                      f"maximum error {max(errors):.4f} profile units | "
                      f"outside grid bounds: {outside_count}")
         self.verification_results.setPlainText("\n".join(lines))
+
+    def refresh_generic_games(self) -> None:
+        choice = self.generic_game.currentText()
+        self.generic_game.clear()
+        self.generic_game.addItems(game_config.list_games())
+        index = self.generic_game.findText(choice)
+        if index >= 0:
+            self.generic_game.setCurrentIndex(index)
+
+    def start_generic_session(self) -> None:
+        name = self.generic_game.currentText()
+        try:
+            config = game_config.load_game(name)
+            config.validate()
+            session = generic_session.GenericSession(
+                config.name, config.round_duration_s, config.repeat_delay_s)
+            session.start()
+        except (OSError, ValueError) as exc:
+            self.generic_status.setText(f"Cannot start generic session: {exc}")
+            return
+        self._generic_session = session
+        self._generic_timer.start()
+        self._tick_generic_session()
+
+    def add_generic_event(self) -> None:
+        if self._generic_session is not None:
+            self._generic_session.add_event()
+            self._tick_generic_session()
+
+    def _tick_generic_session(self) -> None:
+        session = self._generic_session
+        if session is None:
+            return
+        session.tick()
+        self.generic_status.setText(
+            f"{session.state} | {session.elapsed_s:.1f} s | "
+            f"Rounds: {len(session.rounds)} | Events: "
+            f"{sum(item.event_count for item in session.rounds) + session.round_events}")
+
+    def stop_generic_session(self) -> None:
+        if self._generic_session is None:
+            return
+        try:
+            record = self._generic_session.stop()
+            generic_session.save_record(record)
+        except (OSError, ValueError) as exc:
+            self.generic_status.setText(f"Could not save generic result: {exc}")
+            return
+        self._generic_timer.stop()
+        self._tick_generic_session()
+        self.refresh_generic_results(record.id)
+
+    def reset_generic_session(self) -> None:
+        self._generic_timer.stop()
+        self._generic_session = None
+        self.generic_status.setText("No generic session active.")
+
+    def refresh_generic_results(self, selected: str | None = None) -> None:
+        choice = selected or (self.generic_results.currentItem().data(Qt.ItemDataRole.UserRole)
+                              if self.generic_results.currentItem() else None)
+        self.generic_results.clear()
+        for identifier in generic_session.list_records():
+            try:
+                record = generic_session.load_record(identifier)
+                label = (f"{record.started[:16]}  |  {record.game_name}  |  "
+                         f"{len(record.rounds)} rounds  |  {record.event_count} events")
+            except (OSError, ValueError):
+                label = f"Unreadable record  |  {identifier}"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, identifier)
+            self.generic_results.addItem(item)
+            if identifier == choice:
+                self.generic_results.setCurrentItem(item)
+        if not self.generic_results.currentItem():
+            self.generic_result_detail.setText("Select a generic session.")
+            self.generic_rounds.setRowCount(0)
+
+    def open_generic_result(self, item, _previous=None) -> None:
+        if item is None:
+            return
+        try:
+            record = generic_session.load_record(item.data(Qt.ItemDataRole.UserRole))
+        except (OSError, ValueError) as exc:
+            self.generic_result_detail.setText(f"Could not open generic result: {exc}")
+            self.generic_rounds.setRowCount(0)
+            return
+        self.generic_result_detail.setText(
+            f"{record.game_name} | Started {record.started} | "
+            f"Elapsed {record.elapsed_s:.1f} s | "
+            f"{len(record.rounds)} rounds | {record.event_count} events")
+        self.generic_rounds.setRowCount(len(record.rounds))
+        for row, round_record in enumerate(record.rounds):
+            for column, value in enumerate((str(row + 1),
+                                             f"{round_record.elapsed_s:.1f} s",
+                                             str(round_record.event_count))):
+                self.generic_rounds.setItem(row, column, QTableWidgetItem(value))
+
+    def delete_generic_result(self) -> None:
+        item = self.generic_results.currentItem()
+        if item is None:
+            return
+        identifier = item.data(Qt.ItemDataRole.UserRole)
+        if QMessageBox.question(self, "Delete generic result", f"Delete result {identifier}?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            generic_session.delete_record(identifier)
+        except OSError as exc:
+            self.generic_result_detail.setText(f"Could not delete generic result: {exc}")
+            return
+        self.refresh_generic_results()
+
+    def export_generic_results(self) -> None:
+        filename, _ = QFileDialog.getSaveFileName(self, "Export generic results", "", "CSV (*.csv)")
+        if not filename:
+            return
+        records = []
+        for identifier in generic_session.list_records():
+            try:
+                records.append(generic_session.load_record(identifier))
+            except (OSError, ValueError) as exc:
+                self.generic_result_detail.setText(f"Skipped malformed result {identifier}: {exc}")
+        try:
+            generic_session.export_csv(records, Path(filename))
+        except (OSError, ValueError) as exc:
+            self.generic_result_detail.setText(f"Could not export generic results: {exc}")
+            return
+        self.generic_result_detail.setText(f"Exported {len(records)} generic results.")
 
     def refresh_sessions(self) -> None:
         """List saved JSON records without opening or rewriting them."""
@@ -2653,6 +2900,13 @@ class MainWindow(QMainWindow):
                 self.setGeometry(rect)
             else:
                 self.preferences_status.setText("Saved window position is off screen; using default.")
+        if prefs.window_maximized:
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
+        else:
+            if self.isMaximized():
+                self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMaximized)
+            if self.isVisible():
+                QTimer.singleShot(0, self._keep_window_on_screen)
 
     def save_preferences(self, *, confirm_setup: bool = False) -> bool:
         if self._worker is not None:
@@ -2672,13 +2926,17 @@ class MainWindow(QMainWindow):
     def _selected_preferences(self, *, include_geometry: bool = False,
                               confirm_setup: bool = False) -> GuiPreferences:
         width, height = self.resolution_selector.currentData()
+        window_rect = self.normalGeometry() if self.isMaximized() else QRect(
+            self.x(), self.y(), self.width(), self.height())
         prefs = GuiPreferences(
             camera_index=(self.camera_index.value() if self.camera_choice.currentData() in (None, "missing")
                           else self.camera_choice.currentData()),
             backend=self.backend_selector.currentData(), width=width, height=height,
             fps=self.fps_selector.currentData(),
-            window_geometry=(self.x(), self.y(), self.width(), self.height())
+            window_geometry=(window_rect.x(), window_rect.y(),
+                             window_rect.width(), window_rect.height())
             if include_geometry else self._gui_preferences.window_geometry,
+            window_maximized=self.isMaximized() if include_geometry else self._gui_preferences.window_maximized,
             target=self.home_reference.currentData() or self._gui_preferences.target,
             camera_label=(self._gui_preferences.camera_label
                           if self.camera_choice.currentData() == "missing" else
@@ -3041,6 +3299,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
         self._session_display_timer.stop()
+        self._generic_timer.stop()
         if self._session_clock.state in {"running", "paused"}:
             self._session_clock.cancel()
         if getattr(self, "_live_events_active", False):

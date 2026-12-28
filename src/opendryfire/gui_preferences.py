@@ -29,17 +29,19 @@ class GuiPreferences:
     camera_label: str | None = None
     camera_stable_id: str | None = None
     setup_confirmed: bool = False
+    window_maximized: bool = False
 
     @classmethod
     def from_dict(cls, data: object) -> "GuiPreferences":
         required = {
             "camera_index", "backend", "width", "height", "fps", "window_geometry"
         }
-        optional = {"target", "camera_label", "camera_stable_id", "setup_confirmed"}
+        optional = {"target", "camera_label", "camera_stable_id", "setup_confirmed",
+                    "window_maximized"}
         if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
             raise ValueError("gui.json must contain exactly the supported settings")
         for field_name in optional:
-            if field_name == "setup_confirmed":
+            if field_name in {"setup_confirmed", "window_maximized"}:
                 continue
             value = data.get(field_name)
             if value is not None and (not isinstance(value, str) or len(value) > 256):
@@ -47,6 +49,9 @@ class GuiPreferences:
         confirmed = data.get("setup_confirmed", True)
         if type(confirmed) is not bool:
             raise ValueError("gui.json setup_confirmed is invalid")
+        maximized = data.get("window_maximized", False)
+        if type(maximized) is not bool:
+            raise ValueError("gui.json window_maximized is invalid")
         index, backend = data["camera_index"], data["backend"]
         width, height, fps = data["width"], data["height"], data["fps"]
         geometry = data["window_geometry"]
@@ -69,7 +74,7 @@ class GuiPreferences:
             geometry = tuple(geometry)
         return cls(index, backend, width, height, fps, geometry,
                    data.get("target"), data.get("camera_label"),
-                   data.get("camera_stable_id"), confirmed)
+                   data.get("camera_stable_id"), confirmed, maximized)
 
     def to_dict(self) -> dict:
         return {
@@ -83,6 +88,7 @@ class GuiPreferences:
             "camera_label": self.camera_label,
             "camera_stable_id": self.camera_stable_id,
             "setup_confirmed": self.setup_confirmed,
+            "window_maximized": self.window_maximized,
         }
 
 

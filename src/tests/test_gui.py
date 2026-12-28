@@ -2202,6 +2202,49 @@ def test_saved_window_position_off_screen_is_ignored(app, monkeypatch, tmp_path)
     window.close()
 
 
+def test_window_frame_is_clamped_inside_available_screen(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+    from opendryfire.gui_preferences import GuiPreferences, save_gui_preferences
+    from PySide6.QtCore import QRect
+
+    available = app.primaryScreen().availableGeometry()
+    path = tmp_path / 'gui.json'
+    save_gui_preferences(path, GuiPreferences(window_geometry=(
+        available.right() - 80, available.top() - 10, 700, 500)))
+    monkeypatch.setattr(gui, 'gui_prefs_path', lambda: path)
+    window = MainWindow()
+    window.show(); app.processEvents()
+    frame = window.frameGeometry()
+    assert available.contains(frame), (available, frame)
+    assert window.width() == 700 and window.height() == 500
+    window.close()
+
+
+def test_window_screen_choice_and_saved_maximized_state(app, monkeypatch, tmp_path):
+    from opendryfire import gui
+    from opendryfire.gui_preferences import GuiPreferences, save_gui_preferences
+    from PySide6.QtCore import QRect
+
+    screens = [QRect(-1920, 0, 1920, 1040), QRect(0, 0, 1920, 1040)]
+    assert MainWindow._available_screen(QRect(-100, 50, 600, 500), screens) == screens[1]
+    assert MainWindow._available_screen(QRect(-1800, 50, 600, 500), screens) == screens[0]
+    path = tmp_path / 'gui.json'
+    save_gui_preferences(path, GuiPreferences(window_geometry=(80, 80, 700, 500),
+                                               window_maximized=True))
+    monkeypatch.setattr(gui, 'gui_prefs_path', lambda: path)
+    window = MainWindow()
+    window.show(); app.processEvents()
+    assert window.isMaximized()
+    window.save_preferences()
+    saved = gui.load_gui_preferences(path)
+    assert saved.window_maximized
+    window._apply_preferences(GuiPreferences(window_geometry=(80, 80, 700, 500)))
+    app.processEvents()
+    assert not window.isMaximized()
+    assert window.width() == 700 and window.height() == 500
+    window.close()
+
+
 def test_preference_controls_remain_disabled_until_worker_finishes(app, monkeypatch, tmp_path):
     from opendryfire import gui
 

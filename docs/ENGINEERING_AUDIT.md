@@ -1451,3 +1451,135 @@ requested camera or that a numeric index retains the same physical device
 between launches. The operator must inspect the live preview before Home
 recording. No dependency, geometry, scoring or optical pipeline changes were
 made.
+
+### P4 generic artwork game development checkpoint
+
+Reviewed `artwork.py` for units, source fingerprints, schema-3 IDs and image
+coordinates; `artwork_geometry.py` for shape identity; `geometry.py` for camera
+homography; `session.py` for firearm-specific records; `storage.py` for atomic
+JSON; and `gui.py` for camera and page ownership. The new work reuses artwork
+validation and atomic persistence. It avoids adding physical print fields to
+artwork presets or attaching generic records to training `Session` files.
+
+`game_config.py` stores versioned game definitions with proportional print
+metadata, persistent area references, staged objectives,
+point overrides and explicit overlap-resolution policy metadata. It validates
+units, finite durations, repeat delay, area IDs and deleted artwork references.
+`game_editor.py` exposes CRUD and configuration controls. `generic_session.py`
+provides a clock-injected round lifecycle and separate version-1 retained
+records, plus CSV export. The GUI mounts GameEditor and generic lifecycle
+controls in Game Library, leaving Play capture layout and camera worker alone.
+Results adds a separate generic history section with guarded opening, deletion
+and export; existing training history remains independent.
+
+Service and GUI checkpoints passed with neutral artwork and temporary storage.
+The full regression completed with 404 passed and 2 skipped using the existing
+virtual environment and faulthandler. The 1200x850 and 1920x1080 Game Library
+and Results captures were inspected. The captures showed Game Library and
+Results controls visible without overlap or page-wide scrolling. Hardware
+camera identification, physical print accuracy, geometric registration,
+actual overlap evaluation and game execution remain open. Qt Multimedia and
+Raspberry Pi investigations remain deferred.
+
+### Batch 1 manual acceptance corrections
+
+The objective tree previously stored point values only in `QSpinBox` cell
+widgets. Qt drag-and-drop could recreate a row without that widget and lose the
+configured value; reloading also restored artwork order instead of saved game
+order. Item data now associates the inherited default and optional explicit
+override with the persistent area ID. The spin box is rebuilt from item data
+after a drop. Load restores objective order, and duplicate/save retain the
+same values. A Qt drag-enter/move/drop GUI regression checks distinct defaults,
+an explicit override equal to a default, and save/reload.
+
+The production synthetic-event button was removed. Programmatic injection and
+the development-only generic session harness remain for lifecycle tests; live
+event integration is still pending. Results now uses resizable Generic and
+Training tabs with a readable history, selected summary and round table.
+Inspection, confirmed deletion and CSV export remain. Updated Game Library
+and Results captures at 1200x850 and 1920x1080 were inspected for use of page
+space and control overlap. The focused GUI/persistence run passed 106 tests; the full faulthandler-enabled
+regression passed 405 tests with 2 skips. Offscreen Qt drag-enter/move/drop
+events exercised the objective reorder path. Native pointer dragging remains a
+manual desktop acceptance check.
+
+### Stage-based Game Library configuration checkpoint
+
+The version-1 flat game format lacked stable objective-entry IDs and could not
+represent repeated area references or ordered stage rules. Version 2 adds
+persistent UUIDs for stages and entries and an ordered stage array. Schema-1
+files migrate in memory to a single stage with deterministic IDs, preserving
+original ordering and metadata; reading leaves the file unchanged. Explicit
+save writes version 2. Any N validation bounds the requested count by the
+available entries. Duplicates receive new IDs, while entries still reference
+the same artwork area ID rather than copying geometry.
+
+The Game Library now has a hierarchical Qt stage tree. It supports stage and
+entry CRUD, stage rules, point inheritance/overrides, drag/drop reordering,
+cross-stage moves and Move Up/Down controls. Qt drag-enter/move/drop regression
+tests exercised the widget event path after selection, duplication and reload.
+The 1200x850 and 1920x1080 staged Game Library captures were inspected for
+stage boundaries, visible rules and control overlap. Results, camera preview
+and the accepted artwork editor remain unchanged. Stage execution and scoring
+are not implemented in this batch.
+
+Focused stage, persistence, editor and MainWindow checks passed (109 tests).
+The full faulthandler-enabled regression passed 409 tests with 2 skips.
+Both subprocesses exited normally. Final Game Library captures at 1200x850
+and 1920x1080 show readable stage boundaries, rules and point inheritance
+without overlapping controls. Native physical pointer dragging is still a
+manual desktop acceptance check; the automated tests dispatch Qt drag-enter,
+drag-move and drop events through the widget viewport.
+
+### Remaining Game Library acceptance defect investigation
+
+The earlier offscreen regression dispatched drag-enter/move/drop but bypassed
+`QAbstractItemView.startDrag`. The widget's custom drop moved the source item,
+then Qt's default drag completion could remove that same source row again after
+a physical `MoveAction`. The accepted edit lived in the tree, while the saved
+configuration remained unchanged until Save; the disappearing item was a tree
+model mutation, not a preset or JSON loss. `StageTree.startDrag` now runs
+`QDrag` directly and leaves source removal solely to the custom drop handler.
+Tests cover that drag lifecycle with a successful move, cancelled drag and
+rejected destination, comparing entry counts, UUIDs and point metadata.
+Qt viewport drop events still cover stage reorder and within/between-stage
+entry moves. Actual desktop pointer dragging remains a required manual check.
+
+Deleting the final stage now leaves an explicit empty editing state. Save
+validation blocks zero-stage persistence and keeps the saved game intact;
+Add Stage remains available. Rule tooltips and help text distinguish the four
+existing configuration rules from timed rounds. Repeated artwork references
+remain separate configuration entries, but their runtime matching semantics
+are not defined. No live rule engine or camera scoring was added.
+
+The correction batch passed 110 focused configuration/GUI tests and the full
+faulthandler-enabled regression: 411 passed, 2 skipped, normal subprocess exit.
+Qt drag lifecycle, viewport drop, cancelled/rejected drop and final-stage
+empty-state tests used temporary artwork, game and preference storage.
+Physical Windows pointer dragging still requires desktop acceptance because
+offscreen Qt event tests cannot reproduce the platform drag manager completely.
+
+### Cross-stage drag, compact controls and startup frame correction
+
+The remaining cross-stage path could resolve a drop in empty space after a
+destination stage header as no target, which appended the entry to its source
+stage. A physical drag may also change the selected row before drop. The tree
+now retains the original drag item for the direct `QDrag` lifetime and resolves
+that empty space to its destination stage. A focused drag-lifecycle test changes
+the selected row during a drag, drops in that empty space and checks the entry
+identifier and point override. Existing tests cover rejected and cancelled
+drops, stage reorder, same-stage reorder, and save/reload metadata.
+
+The Area to Add label, selector and Add Entry button are adjacent in one compact
+layout. Offscreen captures at 1200x850 and 1920x1080 were inspected; no control
+overlap appeared. The offscreen platform draws unavailable font glyphs as boxes,
+so text rendering still needs desktop inspection.
+
+MainWindow now checks its decorated frame after show against Qt's available
+screen rectangles. Focused tests cover partially offscreen restoration, screen
+selection, retained normal size and saved maximized state. The original
+offscreen-position fallback test still passes. Qt's available geometry accounts
+for taskbar reservations and uses logical coordinates for display scaling;
+physical Windows multi-monitor placement still needs desktop acceptance.
+Focused configuration, GUI and preference tests passed (115). The full
+faulthandler-enabled regression passed (416 passed, 2 skipped), normal exit.

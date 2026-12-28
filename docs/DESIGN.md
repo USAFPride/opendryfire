@@ -1305,3 +1305,132 @@ Qt paint event. Queue replacements count frames overwritten before display;
 failed reads count calls that returned no frame. Neither number alone proves a
 driver fault. Compare the two phases on the same camera and requested format
 before changing capture or repaint behavior.
+
+## P4 generic artwork game infrastructure
+
+The existing `artwork.ArtworkPreset` owns the imported image, reviewed reference
+measurements, source-pixel geometry and persistent area identifiers. Physical
+print size belongs to a `game_config.GameConfig`, so one artwork preset can be
+used at several proportional print sizes without changing any object ID or
+reference endpoint. `PrintSize.proportional` derives printed height from an
+explicit unit-bearing width and the image aspect ratio. The two persisted
+physical dimensions are checked against that ratio within 0.01%; this bound is
+larger than the rounding error from storing the derived height to six
+significant digits. It is not a printer calibration or a camera registration.
+Display zoom and camera coordinates do not enter this calculation.
+
+`game_config.py` provides versioned JSON validation and CRUD under a
+separate `games` directory. Configurations reference artwork by preset name
+and objectives by persistent area ID. Stage and objective order, point overrides,
+explicit overlap policy, optional round duration, repeat delay and marker
+retention are configuration metadata. Loading a deleted image or area reports
+a concrete missing-reference problem; the game file remains available for
+repair. The reusable `GameEditor` QWidget presents these options in Game
+Library. New and duplicate reject existing names; save and delete require
+confirmation. Artwork preset files and original images are not modified.
+
+`generic_session.py` owns a monotonic, independently testable idle/running/
+waiting/stopped lifecycle. A duration closes a round; a repeat delay schedules
+the next round. Synthetic events increment the active round only. Temporary
+UI state is separate from immutable, versioned round and session records.
+Records use their own `generic-sessions` directory and atomic JSON writes,
+separate from firearm training `session.Session`. Results lists, opens,
+deletes with confirmation and exports generic records to CSV, reporting bad
+records without altering them. Game Library contains lifecycle controls to
+preserve the accepted Play layout and shared camera ownership. Synthetic event
+injection remains a programmatic test hook and a development-only harness; the
+production interface has no event injection button.
+No configuration objective or overlap policy is executed against live events;
+there is no camera alignment, live scoring or game execution engine.
+
+Focused service and GUI checkpoints use temporary artwork, game and record
+stores and neutral geometry. The existing Home, Play, Target Library and
+Settings paths retain their original capture and editor ownership. Further
+manual review should exercise actual print output, objective reordering,
+missing-reference repair and larger histories on supported desktop platforms.
+
+### Batch 1 acceptance corrections
+
+Objective point metadata is held on each Objects tree item under its persistent
+area ID. `None` means inherit the current artwork default; an integer means an
+explicit game override, even if it equals the default. The displayed spin box
+is a view of that metadata and can be recreated after Qt moves a row. Dragging
+reorders objective IDs and load restores that order; duplication and save keep
+both order and inherited/overridden values. The offscreen Qt drag-enter,
+drag-move and drop regression covers distinct values and save/reload.
+
+The normal Game Library offers a generic start/stop/reset lifecycle, with event
+input clearly marked pending. `tools/generic_session_harness.py` and automated
+tests retain synthetic event injection without placing it in the production
+interface. Results uses full-page Generic and Training tabs. The Generic tab
+expands session history and a selected-session summary/round table with window
+size; inspection, confirmed deletion and CSV export remain available.
+
+### Ordered stage configuration (game schema 2)
+
+Game configurations now store an ordered `stages` array. Each stage and each
+objective entry has a UUID that persists through reordering, moving between
+stages, save and reload. Duplicating a stage, entry or entire game assigns new
+IDs to the copies while preserving area references and point overrides.
+Repeated references to one artwork area are permitted; source geometry remains
+in its single artwork preset. Entry `points: null` inherits the artwork default,
+while an integer is an explicit override.
+
+A stage records its completion rule as Any One, All, Any N or Ordered. Any N
+requires a positive count no greater than that stage's entry count. These are
+configuration rules only; the generic session lifecycle does not execute them.
+Schema-1 flat files load into one deterministic-ID stage. The original entry
+order, optional point overrides, print size, overlap policy, timing and marker
+preferences remain unchanged in memory. Reading does not rewrite the file;
+explicit save writes schema 2. Legacy `ordered=true` maps to an Ordered stage,
+and `ordered=false` maps to Any One without claiming an unimplemented rule.
+
+Game Library shows stage boundaries and rule metadata in a hierarchical Qt
+item view. Native drag/drop events reorder stages and entries and move entries
+between stages. Point data lives with entry IDs, so recreating cell widgets
+during a move cannot lose inherited defaults or overrides. Move Up/Down also
+crosses a stage boundary for entries. Add, rename, duplicate and delete stage
+controls and add, duplicate and remove entry controls edit the same model.
+Offscreen Qt drag-enter/move/drop tests cover moves after selection changes,
+duplication and reload. Desktop pointer dragging remains a manual acceptance
+check. Results and camera behavior are unchanged.
+
+### Game Library drag and empty-stage acceptance corrections
+
+The stage tree owns its editable item hierarchy until save; the persisted
+`GameConfig` is unchanged during a drag. An accepted drop transfers the same
+`QTreeWidgetItem` exactly once and then recreates its point-value widget from
+item metadata. Qt's default `QAbstractItemView.startDrag` can remove source
+rows after `MoveAction` returns; that second removal explains why physical
+pointer dragging could make an entry disappear even though isolated drop-event
+tests passed. `StageTree.startDrag` now starts `QDrag` directly, so its
+`dropEvent` is the only removal/insert path. Invalid targets and cancelled
+drags leave the tree unchanged. An entry can only be a direct child of a stage.
+Stage and entry IDs, area references and point overrides stay on the item.
+
+Editing may temporarily have zero stages. Removing the final stage shows an
+Add Stage empty state and does not recreate a stage. Validation still rejects
+save until at least one stage exists, leaving the previous saved configuration
+untouched. Rule help describes Any One, All, Any N and Ordered as metadata.
+Stages are objective configuration; rounds are timed session records. Repeated
+references have distinct entry IDs, but how one observed event would satisfy
+multiple references is deliberately undefined until rule execution is designed.
+No live stage execution is introduced here.
+
+### Cross-stage drag and window placement
+
+The direct `QDrag` path remains the sole source of tree item transfer. A drag
+keeps its original source item until completion, even if Qt changes the current
+tree row while the pointer crosses a stage. For entries, empty viewport space
+after a stage header resolves to that stage; otherwise it could resolve to no
+item and append the entry to its old stage. Accepted drops transfer the same
+item once. Rejected and cancelled drops do not remove it. Area to Add, its
+selector and Add Entry share a compact row at both accepted window sizes.
+
+MainWindow checks its native frame after showing, when decoration margins are
+available. It chooses the available rectangle on the most-overlapped screen,
+reduces an oversized frame if necessary and moves only frames outside that
+rectangle. Qt reports these rectangles in logical coordinates, so display
+scaling and taskbar reservations remain with the platform. GUI preferences
+retain maximized state and the normal window geometry; older preferences
+default to a normal window. Valid onscreen positions and sizes are preserved.

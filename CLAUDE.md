@@ -56,6 +56,8 @@ common way to break this codebase subtly:
 | `ui.py` | The calibration click window (with magnifier) and the live drill overlay. |
 | `artwork.py` / `artwork_geometry.py` | Versioned artwork presets, measurement validation, and source-pixel geometry. |
 | `artwork_editor.py` | Reusable Target Library editor widget; the standalone launcher uses this same widget. |
+| `game_config.py` / `game_editor.py` | Versioned neutral game metadata and reusable Game Library editor. |
+| `generic_session.py` | Synthetic round lifecycle and independent generic result records. |
 | `gui.py` | MainWindow navigation, shared Home/Play camera preview, and Settings calibration controls. |
 | `cli.py` | CLI subcommands and their wiring. |
 | `vault.py` | Optional Markdown/Obsidian export, off by default. |
