@@ -1166,7 +1166,17 @@ Schema 2 also stores selected measurement endpoints and generic rectangle,
 circle and polygon vertices in source-image pixels. Schema-1 presets remain
 readable. When a schema-1 preset has the standalone prototype's companion
 endpoint JSON with a matching image fingerprint and dimensions, loading imports
-the endpoints; the next save writes them into schema 2 and removes the companion.
+the endpoints; the next save writes them into the current schema and removes the companion.
+Schema 3 adds stable area IDs, descriptive names, default arcade point values,
+group IDs and shape rotation. Schema-1 and schema-2 files remain readable and
+are upgraded only when saved. Duplicating a preset assigns fresh area and group
+IDs while preserving names, points and compound parent relationships. Future
+game rules may reference an area ID and override its point value in their own
+configuration; artwork presets contain only defaults.
+Each area also records visibility and locking; older schema-3 objects default
+to visible and unlocked. The Objects/Layers tree presents group and cutout
+relationships and selects individual overlapping areas. Only selected, unlocked
+areas show handles. Visibility and locking are undoable preset edits.
 Artwork geometry stays in pixels even for drawings marked not to scale, so it
 does not assign a physical size or enter the scoring pipeline.
 The standalone canvas maps mouse positions through the Graphics View transform
@@ -1175,6 +1185,13 @@ drawing; C or Enter closes a valid polygon and Escape cancels it. Shape and
 vertex drags use movable Graphics View items, then record the resulting source
 coordinates as undoable edits. Pan is an explicit mode. Reference opacity is
 restricted to 5% steps, including mouse and keyboard changes.
+The contextual panel edits image-pixel bounds and shape metadata. Group movement
+and rotation preserve relative centers; compound cutout children are subtracted
+from their parent's displayed path. Every applied edit is an undo command.
+Layer checkbox changes defer the tree rebuild until after Qt finishes the
+item-change event. Clearing `QTreeWidget` inside that callback can destroy the
+clicked native item while Qt still uses it and caused an intermittent Windows
+access violation in the offscreen interaction test.
 Users can load, edit, duplicate and delete presets; deletion keeps the source
 image. Missing or changed sources require locating the image and reconfirming
 measurements before saving. These presets are independent of camera calibration,

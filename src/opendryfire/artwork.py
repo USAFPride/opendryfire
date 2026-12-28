@@ -10,9 +10,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .storage import atomic_write_json
-from .artwork_geometry import ArtworkElement, validate_elements
+from .artwork_geometry import ArtworkElement, validate_elements, duplicate_elements
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_PIXELS = 40_000_000
 MAX_SOURCE_BYTES = 100_000_000
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif"}
@@ -109,7 +109,7 @@ class ArtworkPreset:
         if type(w) is not int or type(h) is not int or not (0 < w and 0 < h and w * h <= MAX_PIXELS):
             raise ValueError("Preset image dimensions are invalid.")
         if (type(self.not_to_scale) is not bool or type(self.version) is not int or
-                self.version not in (1, SCHEMA_VERSION)):
+                self.version not in (1, 2, SCHEMA_VERSION)):
             raise ValueError("Unsupported preset version or scale mode.")
         validate_elements(self.geometry)
         for pair in (self.horizontal_points, self.vertical_points):
@@ -167,9 +167,9 @@ class ArtworkPreset:
     def from_dict(cls, data: object) -> "ArtworkPreset":
         base = {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}
         extra = {"horizontal_points", "vertical_points", "geometry"}
-        if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, SCHEMA_VERSION):
+        if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, 2, SCHEMA_VERSION):
             raise ValueError("Preset version is unsupported.")
-        if set(data) != base | (extra if data["version"] == SCHEMA_VERSION else set()):
+        if set(data) != base | (extra if data["version"] >= 2 else set()):
             raise ValueError("Preset has an invalid schema.")
         def decode(value: object) -> Dimension | None:
             if value is None:
@@ -245,7 +245,9 @@ def duplicate_preset(name: str, new_name: str, root: Path | None = None) -> Artw
     destination = preset_path(new_name, root)
     if destination.exists():
         raise ValueError("Destination preset already exists.")
-    copy = replace(load_preset(name, root), name=new_name)
+    original = load_preset(name, root)
+    copy = replace(original, name=new_name, version=SCHEMA_VERSION,
+                   geometry=duplicate_elements(original.geometry))
     save_preset(copy, root)
     return copy
 
