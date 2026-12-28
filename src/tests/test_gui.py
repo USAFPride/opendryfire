@@ -40,7 +40,7 @@ def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
     window = MainWindow()
     assert "Camera preview" in window.setup_guide.text()
     assert not window.verify_preview_button.isEnabled()
-    window.navigation.setCurrentRow(2)
+    window.navigate("settings")
     assert "select a verified camera" in window.setup_steps.text()
     window.open_preview_button.click()
     assert window.navigation.currentRow() == 0
@@ -178,7 +178,7 @@ def test_top_navigation_stays_accessible_at_reduced_width(app):
 
 
 def test_home_primary_controls_and_preview_use_available_space(app):
-    from opendryfire.gui import ReferenceImagePreview
+    from opendryfire.artwork_editor import ArtworkEditor
 
     window = MainWindow()
     window.resize(900, 600)
@@ -201,7 +201,7 @@ def test_home_primary_controls_and_preview_use_available_space(app):
     assert window.configuration_status.text().startswith("Calibration:")
     window.camera_index.setValue(7)
     assert "index" not in window.camera_choice.currentText().lower()
-    assert len(window.findChildren(ReferenceImagePreview)) == 1
+    assert len(window.findChildren(ArtworkEditor)) == 1
     assert window.page_scroll_areas["Home"].horizontalScrollBar().maximum() == 0
     for control in (window.camera_choice, window.refresh_cameras_button,
                     window.start_button, window.stop_button):
@@ -760,253 +760,6 @@ def test_multiple_calibration_profiles_save_load_replace_cancel_and_restart(
     final_restart.close()
 
 
-def test_shape_selector_renders_library_regions_without_changing_profile(app):
-    from opendryfire import gui
-    from opendryfire.targets import TARGETS, TargetSpec, Zone
-
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    profile = window.calibration_profile.currentText()
-    b8_index = window.shape_selector.findData("b8")
-    assert b8_index >= 0
-    window.shape_selector.setCurrentIndex(b8_index)
-    app.processEvents()
-    assert window.shape_preview.target_spec is TARGETS["b8"]
-    assert window.calibration_profile.currentText() == profile
-    b8_image = window.shape_preview.grab().toImage()
-    assert not b8_image.isNull()
-    assert len({b8_image.pixelColor(x, y).rgba()
-                for y in range(0, b8_image.height(), 2)
-                for x in range(0, b8_image.width(), 2)}) > 2
-
-    polygon_spec = TargetSpec(
-        "synthetic-polygon", "Synthetic polygon", 10, 10,
-        (Zone("outer", 1, "poly", poly=((-4, -4), (4, -4), (0, 4))),),
-        "outer",
-    )
-    window.shape_preview.set_target_spec(polygon_spec)
-    app.processEvents()
-    polygon_image = window.shape_preview.grab().toImage()
-    assert not polygon_image.isNull()
-    assert len({polygon_image.pixelColor(x, y).rgba()
-                for y in range(0, polygon_image.height(), 2)
-                for x in range(0, polygon_image.width(), 2)}) > 2
-    window.close()
-
-
-def test_reference_image_loads_preserves_ratio_and_renders_responsively(app):
-    from pathlib import Path
-    from opendryfire.gui import ReferenceImagePreview
-
-    asset = Path(__file__).parents[2] / "docs" / "media" / "irl-demo.gif"
-    source_bytes = asset.read_bytes()
-    assert source_bytes[:6] in (b"GIF87a", b"GIF89a")
-    source_width = int.from_bytes(source_bytes[6:8], "little")
-    source_height = int.from_bytes(source_bytes[8:10], "little")
-    assert (source_width, source_height) == (440, 248)
-
-    preview = ReferenceImagePreview()
-    preview.load_image(asset)
-    preview.resize(440, 248)
-    preview.show()
-    app.processEvents()
-
-    assert preview.movie.isValid()
-    assert preview.original_size.width() == source_width
-    assert preview.original_size.height() == source_height
-    assert preview.aspect_ratio == pytest.approx(source_width / source_height)
-    assert preview.movie.scaledSize().width() / preview.movie.scaledSize().height() == pytest.approx(
-        preview.aspect_ratio)
-    assert not preview.grab().toImage().isNull()
-
-    preview.resize(300, 300)
-    app.processEvents()
-    scaled = preview.movie.scaledSize()
-    assert scaled.width() <= preview.image_label.width()
-    assert scaled.height() <= preview.image_label.height()
-    # QMovie uses integer output dimensions; any remaining ratio error is
-    # bounded to less than one output pixel.
-    ratio_error_pixels = abs(
-        scaled.width() * source_height - scaled.height() * source_width)
-    assert ratio_error_pixels <= max(source_width, source_height)
-    assert not preview.grab().toImage().isNull()
-    preview.close()
-
-
-def test_reference_image_shape_selector_loads_local_file_separately_from_profile(
-        app, monkeypatch):
-    from pathlib import Path
-
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    shape_key = window.shape_selector.currentData()
-    profile = window.calibration_profile.currentText()
-    image_index = window.shape_selector.findData("reference:local")
-    assert image_index >= 0
-    window.shape_selector.setCurrentIndex(image_index)
-    app.processEvents()
-    assert window.reference_image_group.isVisible()
-    assert window.reference_image_preview.movie is None
-    assert "No physical dimensions or drawing scale are assumed" in window.reference_image_dimensions.text()
-
-    source_path = Path(__file__).parents[2] / "docs" / "media" / "irl-demo.gif"
-    monkeypatch.setattr(
-        "opendryfire.gui.QFileDialog.getOpenFileName",
-        lambda *_args, **_kwargs: (str(source_path), "Images (*.gif)"),
-    )
-    window.choose_reference_image_button.click()
-    app.processEvents()
-    assert window.reference_image_preview.isVisible()
-    assert window.reference_image_preview.image_path == source_path
-    assert "440 × 248 pixels" in window.reference_image_dimensions.text()
-    assert "1.7742:1" in window.reference_image_dimensions.text()
-    assert "physical dimensions and drawing scale are not inferred" in (
-        window.reference_image_dimensions.text())
-    assert window.calibration_profile.currentText() == profile
-    assert "not interpreted" in window.reference_image_note.text()
-    window.shape_selector.setCurrentIndex(window.shape_selector.findData(shape_key))
-    app.processEvents()
-    assert not window.reference_image_group.isVisible()
-    assert window.shape_preview.isVisible()
-    assert window.calibration_profile.currentText() == profile
-    window.close()
-
-
-def test_artwork_preset_review_save_load_edit_duplicate_and_source_recovery(
-        app, monkeypatch, tmp_path):
-    from PySide6.QtGui import QImage
-    from PySide6.QtWidgets import QMessageBox
-    from opendryfire import artwork
-
-    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "presets")
-    source = tmp_path / "drawing.png"
-    replacement = tmp_path / "replacement.png"
-    assert QImage(200, 100, QImage.Format.Format_RGB32).save(str(source))
-    assert QImage(200, 100, QImage.Format.Format_RGB32).save(str(replacement))
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    window.shape_selector.setCurrentIndex(window.shape_selector.findData("reference:local"))
-    profile = window.calibration_profile.currentText()
-    window._set_artwork_source(source)
-    assert window.reference_image_preview.aspect_ratio == pytest.approx(2)
-    window.artwork_name.setText("Sketch A")
-    window.artwork_horizontal.setText("50 mm")
-    window.artwork_horizontal_span.setValue(100)
-    window.artwork_vertical.setText("25 mm")
-    window.artwork_vertical_span.setValue(50)
-    assert not window.save_artwork_preset()
-    window.artwork_horizontal_confirmed.setChecked(True)
-    window.artwork_vertical_confirmed.setChecked(True)
-    assert window.save_artwork_preset()
-    assert "0.5 mm" in window.artwork_status.text()
-    assert window.artwork_preset_selector.currentText() == "Sketch A"
-    assert window.reference_image_preview.image_path == source
-    assert window.calibration_profile.currentText() == profile
-    window.artwork_horizontal.setText("incorrect")
-    assert window.load_artwork_preset()
-    assert window.artwork_horizontal.text() == "50 mm"
-    window.artwork_not_to_scale.setChecked(True)
-    window.artwork_vertical.setText("30 mm")
-    assert not window.artwork_vertical_confirmed.isChecked()
-    assert not window.save_artwork_preset()
-    window.artwork_vertical_confirmed.setChecked(True)
-    assert window.save_artwork_preset()
-    assert artwork.load_preset("Sketch A").not_to_scale
-    window.artwork_name.setText("Sketch B")
-    assert window.duplicate_artwork_preset()
-    assert set(artwork.list_presets()) == {"Sketch A", "Sketch B"}
-    window.artwork_preset_selector.setCurrentText("Sketch A")
-    assert window.artwork_name.text() == "Sketch A"
-    assert window.reference_image_preview.image_path == source
-    window.artwork_preset_selector.setCurrentText("Sketch B")
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
-    assert window.delete_artwork_preset()
-    assert artwork.list_presets() == ["Sketch A"]
-    window.artwork_preset_selector.setCurrentText("Sketch A")
-    source.unlink()
-    assert not window.load_artwork_preset()
-    assert "missing" in window.artwork_status.text().lower()
-    window._set_artwork_source(replacement)
-    assert not window.artwork_horizontal_confirmed.isChecked()
-    window.artwork_horizontal_confirmed.setChecked(True)
-    window.artwork_vertical_confirmed.setChecked(True)
-    assert window.save_artwork_preset()
-    assert artwork.load_preset("Sketch A").source_path == str(replacement.resolve())
-    window.close()
-
-
-def test_artwork_span_picker_maps_responsive_preview_to_source_pixels(app, tmp_path):
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtGui import QImage
-    from PySide6.QtTest import QTest
-
-    source = tmp_path / "landscape.bmp"
-    assert QImage(200, 100, QImage.Format.Format_RGB32).save(str(source))
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    window.shape_selector.setCurrentIndex(window.shape_selector.findData("reference:local"))
-    window._set_artwork_source(source)
-    app.processEvents()
-    label = window.reference_image_preview.image_label
-    pixmap = label.pixmap()
-    left = (label.width() - pixmap.width()) / 2
-    top = (label.height() - pixmap.height()) / 2
-    def point(px, py):
-        return QPoint(round(left + px * pixmap.width() / 200),
-                      round(top + py * pixmap.height() / 100))
-    window.artwork_pick_horizontal.click()
-    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=point(20, 50))
-    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=point(120, 50))
-    assert window.artwork_horizontal_span.value() == pytest.approx(100, abs=2)
-    window.artwork_pick_vertical.click()
-    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=point(40, 10))
-    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=point(40, 60))
-    assert window.artwork_vertical_span.value() == pytest.approx(50, abs=2)
-    window.close()
-
-
-def test_saved_artwork_preset_restores_in_new_window(app, monkeypatch, tmp_path):
-    from PySide6.QtGui import QImage
-    from opendryfire import artwork
-
-    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "presets")
-    source = tmp_path / "new-reference.png"
-    image = QImage(240, 120, QImage.Format.Format_RGB32)
-    image.fill(0xFF224466)
-    assert image.save(str(source))
-    first = MainWindow()
-    first._set_artwork_source(source)
-    first.artwork_name.setText("New reference")
-    first.artwork_horizontal.setText("60 mm")
-    first.artwork_horizontal_span.setValue(120)
-    first.artwork_vertical.setText("30 mm")
-    first.artwork_vertical_span.setValue(60)
-    first.artwork_horizontal_confirmed.setChecked(True)
-    first.artwork_vertical_confirmed.setChecked(True)
-    assert first.save_artwork_preset()
-    assert artwork.preset_path("New reference").is_file()
-    first.close()
-    first.deleteLater()
-    app.processEvents()
-
-    second = MainWindow()
-    assert second.artwork_preset_selector.findText("New reference") >= 0
-    assert second.artwork_preset_selector.currentText() == "New reference"
-    assert second.reference_image_preview.image_path == source
-    assert second.artwork_name.text() == "New reference"
-    assert second.artwork_horizontal.text() == "60 mm"
-    assert second.artwork_vertical.text() == "30 mm"
-    assert second.artwork_horizontal_span.value() == pytest.approx(120)
-    assert second.artwork_vertical_span.value() == pytest.approx(60)
-    assert second.artwork_horizontal_confirmed.isChecked()
-    assert second.artwork_vertical_confirmed.isChecked()
-    second.close()
-
-
 def test_home_reference_selection_restores_and_links_to_workflow(app, monkeypatch, tmp_path):
     from PySide6.QtGui import QImage
     from opendryfire import artwork
@@ -1034,6 +787,7 @@ def test_home_reference_selection_restores_and_links_to_workflow(app, monkeypatc
     assert not hasattr(first, "home_shape_preview")
     first.navigate("target_library")
     assert first.navigation.currentRow() == 2
+    first.navigate("settings")
     first.open_preview_button.click()
     assert first.navigation.currentRow() == 0
     first.close()
@@ -1198,27 +952,6 @@ def test_missing_camera_identity_survives_other_preference_saves(app, monkeypatc
     third.close()
 
 
-@pytest.mark.parametrize("suffix", ["png", "jpg", "bmp"])
-def test_static_raster_artwork_import_preserves_source_ratio(app, tmp_path, suffix):
-    from PySide6.QtGui import QImage
-    from opendryfire.gui import ReferenceImagePreview
-
-    source = tmp_path / f"portrait.{suffix}"
-    image = QImage(40, 80, QImage.Format.Format_RGB32)
-    image.fill(0xFF336699)
-    assert image.save(str(source))
-    preview = ReferenceImagePreview()
-    preview.resize(300, 200)
-    preview.show()
-    preview.load_image(source)
-    app.processEvents()
-    assert preview.original_size.width() == 40
-    assert preview.original_size.height() == 80
-    assert preview.aspect_ratio == pytest.approx(0.5)
-    assert preview.image_label.pixmap().width() / preview.image_label.pixmap().height() == pytest.approx(0.5, abs=0.02)
-    preview.close()
-
-
 def test_loading_and_switching_calibration_profiles_restores_reference_markers(
         app, monkeypatch, tmp_path):
     import numpy as np
@@ -1266,7 +999,6 @@ def test_loading_and_switching_calibration_profiles_restores_reference_markers(
          and color.blue() < 60)(image.pixelColor(x, y))
         for y in range(image.height()) for x in range(image.width())
     )
-    assert window.shape_selector.currentData() == "uspsa"
     window.close()
 
 
@@ -1386,13 +1118,13 @@ def test_gui_grid_verification_reports_independent_point_errors_and_resolution_s
 def test_configuration_links_and_verification_live_on_diagnostics(app):
     window = MainWindow()
     window.show()
-    assert window.verification_group.parentWidget() is not window.device_settings_content
     assert window.page_scroll_areas["Settings"].widget().isAncestorOf(
         window.verification_group)
     assert "Calibration: none" in window.configuration_status.text()
     window.navigate("target_library")
     assert window.navigation.currentRow() == 2
-    assert window.shape_selector.isVisible()
+    assert window.artwork_editor.isVisible()
+    window.navigate("settings")
     assert window.calibration_profile.isVisible()
     window.open_preview_button.click()
     assert window.navigation.currentRow() == 0
@@ -1401,7 +1133,7 @@ def test_configuration_links_and_verification_live_on_diagnostics(app):
     assert window.verification_group.isVisible()
     assert "no calibration profile loaded" in window.diagnostics_setup_status.text().lower()
     window.diagnostics_open_profiles_button.click()
-    assert window.navigation.currentRow() == 2
+    assert window.navigation.currentRow() == 5
     window.close()
 
 
@@ -1482,11 +1214,10 @@ def test_device_settings_controls_are_scroll_accessible_in_constrained_window(ap
         (1, (window.preview, window.live_events_start_button,
              window.live_events_stop_button, window.session_start_button,
              window.live_event_history)),
-        (2, (window.shape_selector, window.calibration_profile,
-             window.load_calibration_button, window.save_calibration_button,
-             window.begin_calibration_button, window.cancel_calibration_button,
-             window.calibration_compatibility)),
-        (5, (window.verification_x, window.verification_y,
+        (5, (window.calibration_profile, window.load_calibration_button,
+             window.save_calibration_button, window.begin_calibration_button,
+             window.cancel_calibration_button, window.calibration_compatibility,
+             window.verification_x, window.verification_y,
              window.verify_reference_button, window.calibration_grid_preview,
              window.verification_results)),
     )
@@ -1495,7 +1226,7 @@ def test_device_settings_controls_are_scroll_accessible_in_constrained_window(ap
         app.processEvents()
         scroll = window.page_scroll_areas[window.navigation.item(page_index).text()]
         assert scroll.isVisible() and scroll.widgetResizable()
-        if page_index in (2, 5):
+        if page_index == 5:
             assert scroll.verticalScrollBar().maximum() > 0
         for control in controls:
             scroll.ensureWidgetVisible(control)

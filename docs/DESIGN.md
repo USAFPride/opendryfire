@@ -1001,8 +1001,8 @@ default event source is passive; this page does not invoke detector, calibration
 scoring or session-writing services. Synthetic GUI tests validate event display,
 history clearing, invalid event rejection, asynchronous stop and control restore.
 
-The first GUI launch shows a setup guide on Camera preview and step-by-step
-instructions under Device settings. Verified discovery records can be selected
+The first GUI launch shows a setup guide on Home and step-by-step
+instructions under Settings. Verified discovery records can be selected
 by index; unverified native names remain informational and require a numeric
 index. The user confirms setup only after an actual frame reached Qt and the
 capture worker has released the camera. Before opening a worker, preview
@@ -1010,7 +1010,7 @@ settings pass through the existing strict GUI preference schema. A failed
 capture clears the setup verification state, so a failed session cannot satisfy
 the guide. Legacy saved GUI preferences continue to load.
 
-Device settings can load an existing named calibration profile using the
+Settings can load an existing named calibration profile using the
 shared `calibration_path` and `TargetFrame.load` services. Profile names are
 restricted to safe filename characters. The view reports the validated
 reference, target, image size, scale, distance and reprojection error. Saving
@@ -1064,64 +1064,13 @@ new lifecycle. Cancelled results are explicitly labelled and cannot be
 confused with completed results. The existing training `Session.summary` is
 not used because its clean-rep wording does not describe generic events.
 
-Device settings also exposes a geometric shape preview backed directly by
-`targets.TARGETS`, `TargetSpec` and `Zone`. The selector is separate from
-calibration profile selection and only changes the drawing. The preview draws
-the target's rectangular dimension bounds and the regions defined by each
-zone: rectangles, circles and polygon zones. Loading a saved `TargetFrame`
-restores its `image_points` as numbered preview references; points are scaled
-for display if the delivered preview dimensions differ from the recorded
-`image_size`. Profiles without stored reference points load without markers.
+Built-in target geometry remains available for Home selection and for the
+existing scoring path. Target Library uses the artwork editor for imported
+reference images and generic shapes; it does not reproduce built-in target
+regions as a separate preview. Loading a saved `TargetFrame` still restores
+its `image_points` as numbered camera preview references, scaled for display
+when delivered frame dimensions differ from the recorded `image_size`.
 The persisted calibration format and scoring path are unchanged.
-
-The current built-in definitions include rectangular USPSA/IPSC regions and
-concentric circular B-8 regions. `Zone` can describe polygons, and the preview
-can render them, but there is no GUI for authoring or saving custom polygons.
-`TargetSpec` supplies rectangular width/height bounds rather than a general
-outer polygon, so the preview does not claim to show an accurate silhouette.
-Only one library `TargetSpec` is shown at a time; composing several independent
-shapes into one scene is not supported. The shape preview does not alter
-calibration profiles, detector behavior or scoring.
-
-The geometric shape selector also offers a local reference-image preview. The
-user chooses the image file, which is rendered responsively using its original
-pixel aspect ratio. The supplied source GIF measures 440 × 248 pixels
-(1.7742:1); that is a pixel dimension, not a physical measurement. The preview
-shows the selected file's original pixel dimensions. It separately displays
-the documented full-size USPSA/IPSC Metric target dimensions, 460 × 760 mm
-(18.11 × 29.92 inches), without assigning a scale or physical size to the
-user's selected image. The GIF is not bundled as an application asset. Internal
-marks and regions are not read as geometry or scoring data, and the image
-choice does not change the selected calibration profile.
-
-Calibration verification compares the saved `TargetFrame.image_size` with
-actual delivered camera frame dimensions through `frame_size_problem`. A
-requested format is shown as a hint until a frame arrives; the request and a
-Qt preview-widget resize are not treated as measured capture dimensions.
-Unknown or mismatched source dimensions leave the profile unverified and
-disable reference-point checks and optical pixel-to-playfield mapping. A
-matching delivered frame enables the reference-grid interface: the user enters
-an independently known target-space X/Y, clicks that point in the camera
-preview, and the GUI reports the mapped coordinate and per-point error in
-profile units, plus RMS and maximum errors. The grid view plots expected and
-mapped points. These points are separate from the four correspondences used to
-fit the homography; this is a verification aid, not a new fit or scoring path.
-
-Combined synthetic GUI acceptance exercises calibration-profile load and
-cancel, one camera initialization and matching release, asynchronous synthetic
-event delivery, start/pause/resume/finish, event count, clipboard summary,
-restart, cancellation and shutdown in one event-loop workflow. Error recovery
-is additionally covered by existing worker failure and restart tests. The test
-uses temporary configuration storage and a mocked camera; it is not hardware
-acceptance.
-
-Camera status appears beside the preview and in the main window status bar.
-Start remains locked while an erroring worker still owns the camera; the
-completion signal restores controls after release. Empty reads use a short
-stop-aware wait to avoid a busy loop. Driver exceptions remain sanitized, and
-a release exception is reported without leaking driver details or escaping the
-worker thread. Native camera open and read calls can still block until the
-driver returns, so Stop and close stay asynchronous.
 
 The Preferences page exports only validated saved GUI settings. Import checks
 the same schema and rejects a DirectShow backend on non-Windows hosts before
@@ -1130,24 +1079,66 @@ failed write does not change the active `gui.json` or on-screen selection.
 Import and export stay disabled while capture owns the worker. No CLI settings,
 shared capture defaults, calibration or scoring state is included.
 
-The GUI configuration flow starts at Camera preview, which shows capture state,
-loaded calibration profile and delivered-format compatibility together. Direct
-links open Device settings for shape previews, local reference images and
-profile management, or Diagnostics for independent geometric verification.
-Diagnostics holds the reference grid, known-coordinate entry and error results,
-and links back to preview and profiles. Point selection uses the existing
-preview and returns to Diagnostics after recording or cancellation. These three
-pages scroll when space is limited. The camera worker, saved `TargetFrame` and
-geometry mapping service remain shared across the workflow.
+The GUI configuration flow starts at Home, which shows capture state, loaded
+calibration profile and delivered-format compatibility together. Settings holds
+calibration profile management, independent reference-grid verification and
+capture diagnostics. Target Library holds the reusable artwork editor.
+Calibration point selection uses the existing Home preview and returns to
+Settings after recording or cancellation. Home, Play and Settings scroll when
+space is limited. The camera worker, saved `TargetFrame` and geometry mapping
+service remain shared across the workflow.
+
+
+### P3 artwork editor acceptance and boundaries
+
+`artwork_editor.ArtworkEditor` is the production `QWidget` mounted once in
+Target Library. `tools/artwork_editor_prototype.py` launches that same class for
+development and regression tests; it contains no second editor implementation.
+The 70/30 Graphics View and properties split has local toolbar and properties
+scrolling, with no Target Library page scroll. Reference visibility, fit, zoom,
+pan and opacity (0-100% in 5% steps) are editor-only view controls. The source
+image file is never altered by geometry or preset edits. Undo/redo covers
+geometry, grouping, cutouts, visibility, locking and area metadata; saving
+writes schema 3, while schema 1 and 2 remain readable. Measurement endpoints
+and pixel spans stay in source-image coordinates and do not establish a physical
+print scale.
+
+Home refreshes imported preset choices after editor create, save, duplicate or
+delete. It retains an available active choice and falls back to a built-in target
+when that choice is deleted. Calibration profile management and point-selection
+entry controls live in Settings; Home and Play keep their shared camera preview
+and acquisition lifecycle. The editor does not acquire a camera.
+
+The Windows native access violation investigation found that rebuilding the
+Objects/Layers tree synchronously from `QTreeWidget.itemChanged` could delete
+the clicked C++ item before its mouse event returned. A Qt single-shot callback
+bound to the editor defers rebuilding; stale object keys are checked before the
+edit is applied. This lifetime protection remains in the shared widget.
+Offscreen mouse and keyboard checks covered drawing, selection, movement,
+resizing, rotation, grouping, cutouts, layer controls, undo/redo and save/reload.
+Manual acceptance drove the polygon, handle, selection and layer fixes. The
+integrated 1200x850 and 1920x1080 captures were inspected for duplicate widgets,
+overlap and page scrolling. Focused artwork, geometry, editor and MainWindow
+checks passed (162 tests); the integrated overlapping-layer mouse regression
+passed 12 separate faulthandler-enabled subprocesses with normal exits.
+These synthetic checks do not constitute camera or print hardware validation.
+
+Outstanding work: verify dimensions against the actual printed artwork;
+develop general-purpose geometric registration from image to live camera;
+define intentional overlap resolution and separate game configurations that
+reference persistent area IDs and may override default arcade points. Windows
+camera identity still cannot always be mapped reliably to an OpenCV index before
+capture. Qt Multimedia capture feasibility and Raspberry Pi hardware behavior
+remain deferred investigations. No live camera registration, scoring or game
+execution is implied by the artwork editor.
 
 ### Dimensioned raster artwork presets
 
-The local reference-image panel accepts PNG, JPEG, BMP and GIF drawings. Qt
-decodes static images with automatic orientation handling and keeps their source
-pixel aspect ratio; GIF preview retains animation. Before decoding, the panel
-rejects invalid dimensions, sources above 40 megapixels and files above 100 MB.
-The preview lets the operator click two endpoints for a horizontal or vertical
-pixel span, or enter the span directly. The operator types a physical dimension
+The Target Library artwork editor accepts PNG, JPEG, BMP and GIF reference
+drawings. The canvas keeps source pixel coordinates through zoom and pan.
+Source validation rejects invalid dimensions, sources above 40 megapixels and
+files above 100 MB. The operator selects two image endpoints for each measured
+pixel span. The operator types a physical dimension
 with an explicit imperial or metric unit, reviews it, and confirms each retained
 measurement. Editing either the text or span clears its confirmation.
 
@@ -1179,7 +1170,7 @@ relationships and selects individual overlapping areas. Only selected, unlocked
 areas show handles. Visibility and locking are undoable preset edits.
 Artwork geometry stays in pixels even for drawings marked not to scale, so it
 does not assign a physical size or enter the scoring pipeline.
-The standalone canvas maps mouse positions through the Graphics View transform
+The shared editor canvas maps mouse positions through the Graphics View transform
 before recording points. Polygon vertices and connecting lines appear during
 drawing; C or Enter closes a valid polygon and Escape cancels it. Shape and
 vertex drags use movable Graphics View items, then record the resulting source
@@ -1192,7 +1183,7 @@ Layer checkbox changes defer the tree rebuild until after Qt finishes the
 item-change event. Clearing `QTreeWidget` inside that callback can destroy the
 clicked native item while Qt still uses it and caused an intermittent Windows
 access violation in the offscreen interaction test.
-Users can load, edit, duplicate and delete presets; deletion keeps the source
+Users can create, load, edit, duplicate and delete presets; deletion keeps the source
 image. Missing or changed sources require locating the image and reconfirming
 measurements before saving. These presets are independent of camera calibration,
 target scoring and GUI preferences. No OCR, SVG or PDF interpretation is used.
@@ -1208,8 +1199,8 @@ its frame, view state, markers and source-coordinate click mapping survive the
 move. Navigation does not restart capture, change selections, stop recording or
 reset the session. Recording starts after a delivered frame has been checked on
 Home and reuses the running worker. Built-in target definitions and imported
-artwork remain distinct: Target Library displays artwork's local image and
-reviewed scale without creating scoring geometry or camera calibration.
+artwork remain distinct. Target Library edits local artwork geometry and
+reviewed measurements without creating camera calibration or entering scoring.
 
 Six named destinations—Home, Play, Target Library, Game Library, Results and
 Settings—use a horizontal top navigation bar. The selected page is highlighted;
@@ -1242,8 +1233,8 @@ or change acquisition, calibration or detection behavior.
 Home shows separate camera readiness, library geometry and calibration status.
 Saved camera preferences confirm the chosen preview options, not geometric
 calibration. Capture and delivery measurements remain in Settings diagnostics.
-The point-selection entry buttons remain in Target Library for playfield corners
-and Settings for independent reference verification. Their handlers require an
+The point-selection entry buttons for playfield corners and independent
+reference verification are in Settings. Their handlers require an
 active camera frame; verification also requires a compatible loaded calibration.
 They then navigate to Home to receive source-frame clicks. Home has no entry
 control or handler that starts either selection workflow, so point selection
@@ -1275,10 +1266,14 @@ Existing `reference-choice.json` and `camera-choice.json` values migrate when
 their unified fields are absent. Those legacy files, artwork, calibration and
 saved sessions remain untouched.
 
-Target Library owns artwork and calibration profiles. Game Library describes
-the currently available general session. Results browses saved sessions.
-Settings owns advanced camera options, preference backup and restore, capture
-diagnostics and independent geometry verification. The Home layout scrolls in
+Target Library hosts one reusable artwork editor widget in a 70/30 canvas and
+properties split. Its standalone launcher hosts that same widget for development
+and tests. The Target Library page has no outer scroll; its toolbar and properties
+panel scroll locally when space is limited. Preset changes refresh Home while
+preserving an available active selection. Settings owns calibration profile
+management, advanced camera options, preference backup and restore, capture
+diagnostics and independent geometry verification. Game Library describes the
+currently available general session. Results browses saved sessions. The Home layout scrolls in
 reduced windows. The existing camera defaults and opt-in diagnostics remain.
 
 Future general-purpose arcade games require explicit game definitions and

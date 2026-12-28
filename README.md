@@ -80,8 +80,7 @@ geometry to `~/.dryfire/gui.json`; it does not alter CLI `config.json`. Restore
 Defaults resets the GUI controls and window size in memory; click Save to keep
 those defaults for the next launch. Invalid GUI preferences are ignored with a
 visible message and the original file is left available for repair.
-On first run, the Camera preview and Device settings pages guide camera and
-format selection. Start preview, check the image and delivered format, then
+On first run, Home and Settings guide camera and format selection. Start preview, check the image and delivered format, then
 Stop and select **Confirm preview and save setup**. A failed or unrendered
 preview cannot complete this guided step. Camera errors remain visible while
 the worker releases the device; retry after the controls return.

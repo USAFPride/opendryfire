@@ -1,0 +1,1334 @@
+"""Reusable artwork editor widget for the Target Library and standalone harness."""
+
+from __future__ import annotations
+
+import math
+import uuid
+from pathlib import Path
+
+from . import artwork
+
+from PySide6.QtCore import Qt, QRectF, Signal, QPointF, QSignalBlocker, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF, QShortcut, QKeySequence, QUndoCommand, QUndoStack, QPainterPath, QTransform
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QGraphicsPixmapItem, QGraphicsScene,
+    QInputDialog, QMessageBox,
+    QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
+    QSplitter, QVBoxLayout, QWidget, QScrollArea, QGraphicsPathItem,
+    QFormLayout, QGroupBox, QGridLayout, QGraphicsSimpleTextItem,
+    QTreeWidget, QTreeWidgetItem, QAbstractItemView, QMenu,
+)
+from .artwork_geometry import ArtworkElement
+
+
+class ArtworkView(QGraphicsView):
+    point_selected = Signal(QPointF)
+    polygon_finished = Signal()
+    drawing_cancelled = Signal()
+    selection_deleted = Signal()
+    cursor_moved = Signal(QPointF)
+
+    def __init__(self, scene: QGraphicsScene, parent=None) -> None:
+        super().__init__(scene, parent)
+        self.setObjectName("artworkWorkspace")
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self._pressed_item = None
+        self._pressed_pos = None
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self._zoom = 1.0
+        self._initial_fit_pending = True
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._initial_fit_pending:
+            self._initial_fit_pending = False
+            # The first fit in load_reference can run before the splitter has
+            # assigned a real viewport. Fit again once this view is laid out.
+            self.fit_artwork()
+
+    def wheelEvent(self, event) -> None:
+        factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
+        self.zoom(factor)
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.selection_active():
+            self.point_selected.emit(self.mapToScene(event.position().toPoint()))
+            event.accept()
+            return
+        self._pressed_item = self.itemAt(event.position().toPoint())
+        self._pressed_pos = self._pressed_item.scenePos() if self._pressed_item is not None else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.selection_active():
+            self.cursor_moved.emit(self.mapToScene(event.position().toPoint()))
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if self._pressed_item is not None and self._pressed_pos is not None:
+            self.drag_finished(self._pressed_item, self._pressed_pos)
+        self._pressed_item = None
+        self._pressed_pos = None
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.selection_active():
+            self.polygon_finished.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.drawing_cancelled.emit()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_C, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.selection_active():
+            self.polygon_finished.emit()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.selection_deleted.emit()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
+    def zoom(self, factor: float) -> None:
+        if factor > 1 and self._zoom >= 12 or factor < 1 and self._zoom <= 0.08:
+            return
+        self.scale(factor, factor)
+        self._zoom *= factor
+
+    def fit_artwork(self) -> None:
+        rect = self.scene().itemsBoundingRect()
+        if not rect.isEmpty():
+            self.fitInView(rect.adjusted(-24, -24, 24, 24), Qt.AspectRatioMode.KeepAspectRatio)
+            self._zoom = 1.0
+
+
+class GeometryChange(QUndoCommand):
+    def __init__(self, window, before, after, label):
+        super().__init__(label)
+        self.window, self.before, self.after = window, before, after
+
+    def redo(self):
+        self.window._set_geometry(self.after)
+
+    def undo(self):
+        self.window._set_geometry(self.before)
+
+
+class GeometryHandle(QGraphicsPathItem):
+    def __init__(self, key: str, index: int, x: float, y: float, parent, kind: str):
+        super().__init__(parent)
+        self.key = key
+        self.index = index
+        path = QPainterPath()
+        if index == -1:
+            path.moveTo(0, -7)
+            path.lineTo(7, 0)
+            path.lineTo(0, 7)
+            path.lineTo(-7, 0)
+            path.closeSubpath()
+        elif kind == "poly":
+            path.addEllipse(QPointF(0, 0), 5, 5)
+        else:
+            path.addRect(-5, -5, 10, 10)
+        self.setPath(path)
+        self.setPos(x, y)
+        owner_colors = ("#136fbb", "#7a39a8", "#b54b24", "#267754")
+        owner_color = QColor(owner_colors[sum(key.encode("utf-8")) % len(owner_colors)])
+        self.setBrush(QColor("#f6a623") if index == -1 else QColor("white"))
+        self.setPen(QPen(owner_color, 2))
+        self.setFlag(self.GraphicsItemFlag.ItemIsMovable, True)
+        self.setFlag(self.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        self.setCursor(Qt.CursorShape.CrossCursor if index == -1 else
+                       Qt.CursorShape.SizeVerCursor if kind == "poly" else
+                       Qt.CursorShape.SizeFDiagCursor)
+        self.setZValue(4)
+
+    def mousePressEvent(self, event) -> None:
+        self.parentItem().setSelected(True)
+        self.parentItem().setFlag(self.GraphicsItemFlag.ItemIsMovable, False)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        self.parentItem().setFlag(self.GraphicsItemFlag.ItemIsMovable, True)
+
+
+class ArtworkEditor(QWidget):
+    presets_changed = Signal(str, str)
+    def __init__(self, sample_path: Path | None = None, preset_root: Path | None = None,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.preset_root = preset_root
+        root = self
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(8, 8, 8, 8)
+        root_layout.setSpacing(6)
+        toolbar = QWidget(root)
+        toolbar.setObjectName("topToolbar")
+        bar = QHBoxLayout(toolbar)
+        bar.setContentsMargins(4, 2, 4, 2)
+        self.open_button = QPushButton("Open reference…", toolbar)
+        self.preset_selector = QComboBox(toolbar)
+        self.preset_selector.setObjectName("presetSelector")
+        self.duplicate_button = QPushButton("Duplicate Preset", toolbar)
+        self.new_button = QPushButton("New", toolbar)
+        self.save_button = QPushButton("Save", toolbar)
+        self.delete_button = QPushButton("Delete", toolbar)
+        self.fit_button = QPushButton("Fit", toolbar)
+        self.toolbar_group_button = QPushButton("Group", toolbar)
+        self.toolbar_ungroup_button = QPushButton("Ungroup", toolbar)
+        self.pan_button = QPushButton("Pan", toolbar)
+        self.pan_button.setCheckable(True)
+        self.zoom_out_button = QPushButton("−", toolbar)
+        self.zoom_in_button = QPushButton("+", toolbar)
+        self.zoom_out_button.setAccessibleName("Zoom out")
+        self.zoom_in_button.setAccessibleName("Zoom in")
+        self.reference_toggle = QCheckBox("Reference", toolbar)
+        self.reference_toggle.setChecked(True)
+        self.opacity = QSlider(Qt.Orientation.Horizontal, toolbar)
+        self.opacity.setObjectName("referenceOpacity")
+        self.opacity.setRange(0, 100)
+        self.opacity.setSingleStep(5)
+        self.opacity.setPageStep(5)
+        self.opacity.setValue(100)
+        self.opacity.setFixedWidth(130)
+        self.opacity_label = QLabel("100%", toolbar)
+        for widget in (QLabel("Preset", toolbar), self.preset_selector, self.new_button, self.save_button, self.delete_button,
+                       self.duplicate_button, self.toolbar_group_button, self.toolbar_ungroup_button,
+                       self.open_button, self.fit_button, self.pan_button, self.zoom_out_button,
+                       self.zoom_in_button, self.reference_toggle,
+                       QLabel("Opacity", toolbar), self.opacity, self.opacity_label):
+            bar.addWidget(widget)
+        bar.addStretch(1)
+        self.scene = QGraphicsScene(self)
+        self.scene.setSceneRect(0, 0, 1000, 700)
+        self.view = ArtworkView(self.scene, root)
+        self.view.setBackgroundBrush(QColor("#eceff2"))
+        self.canvas = self.view
+        self.properties = QWidget(root)
+        self.properties.setObjectName("propertiesPanel")
+        self.properties.setMinimumWidth(240)
+        properties_layout = QVBoxLayout(self.properties)
+        properties_layout.setContentsMargins(12, 12, 12, 12)
+        properties_layout.addWidget(QLabel("Properties", self.properties))
+        self.preset_name = QLabel("—", self.properties)
+        self.preset_width = QLineEdit(self.properties)
+        self.preset_height = QLineEdit(self.properties)
+        self.preset_width.setPlaceholderText("—")
+        self.preset_height.setPlaceholderText("—")
+        self.select_width_button = QPushButton("Select Width", self.properties)
+        self.select_height_button = QPushButton("Select Height", self.properties)
+        for title, value in (("Name", self.preset_name), ("Width", self.preset_width), ("Height", self.preset_height)):
+            properties_layout.addWidget(QLabel(title, self.properties))
+            properties_layout.addWidget(value)
+            if title == "Width":
+                properties_layout.addWidget(self.select_width_button)
+            elif title == "Height":
+                properties_layout.addWidget(self.select_height_button)
+        self.draw_rect_button = QPushButton("Rectangle", self.properties)
+        self.draw_circle_button = QPushButton("Circle", self.properties)
+        self.draw_poly_button = QPushButton("Polygon", self.properties)
+        self.finish_poly_button = QPushButton("Finish Polygon", self.properties)
+        self.cancel_draw_button = QPushButton("Cancel Drawing", self.properties)
+        self.delete_shape_button = QPushButton("Delete Selection", self.properties)
+        self.undo_button = QPushButton("Undo", self.properties)
+        self.redo_button = QPushButton("Redo", self.properties)
+        drawing_actions = QGridLayout()
+        for index, button in enumerate((self.draw_rect_button, self.draw_circle_button,
+                                        self.draw_poly_button, self.finish_poly_button,
+                                        self.cancel_draw_button, self.delete_shape_button,
+                                        self.undo_button, self.redo_button)):
+            drawing_actions.addWidget(button, index // 2, index % 2)
+        properties_layout.addLayout(drawing_actions)
+        properties_layout.addWidget(QLabel("Objects / Layers", self.properties))
+        self.objects_tree = QTreeWidget(self.properties)
+        self.objects_tree.setObjectName("objectsLayers")
+        self.objects_tree.setColumnCount(4)
+        self.objects_tree.setHeaderLabels(["Object", "Shape", "Show", "Lock"])
+        self.objects_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.objects_tree.setFixedHeight(138)
+        self.objects_tree.setColumnWidth(0, 145)
+        self.objects_tree.setColumnWidth(1, 55)
+        self.objects_tree.setColumnWidth(2, 45)
+        self.objects_tree.setColumnWidth(3, 45)
+        self.objects_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        properties_layout.addWidget(self.objects_tree)
+        self.show_area_labels = QCheckBox("Show area names and points", self.properties)
+        properties_layout.addWidget(self.show_area_labels)
+        self.object_panel = QGroupBox("Selected object", self.properties)
+        object_layout = QVBoxLayout(self.object_panel)
+        self.object_summary = QLabel("No object selected", self.object_panel)
+        object_layout.addWidget(self.object_summary)
+        form = QFormLayout()
+        self.object_id = QLineEdit(self.object_panel)
+        self.object_id.setReadOnly(True)
+        self.area_name = QLineEdit(self.object_panel)
+        self.arcade_points = QLineEdit(self.object_panel)
+        self.object_x = QLineEdit(self.object_panel)
+        self.object_y = QLineEdit(self.object_panel)
+        self.object_width = QLineEdit(self.object_panel)
+        self.object_height = QLineEdit(self.object_panel)
+        self.object_rotation = QLineEdit(self.object_panel)
+        for label, field in (("Area ID", self.object_id), ("Area name", self.area_name),
+                             ("Points", self.arcade_points),
+                             ("X px", self.object_x), ("Y px", self.object_y),
+                             ("Width px", self.object_width),
+                             ("Height px", self.object_height),
+                             ("Rotation °", self.object_rotation)):
+            form.addRow(label, field)
+        object_layout.addLayout(form)
+        self.cutout_check = QCheckBox("Interior cutout", self.object_panel)
+        object_layout.addWidget(self.cutout_check)
+        self.apply_object_button = QPushButton("Apply Object Properties", self.object_panel)
+        object_layout.addWidget(self.apply_object_button)
+        actions = QGridLayout()
+        self.duplicate_object_button = QPushButton("Duplicate Object", self.object_panel)
+        self.group_button = QPushButton("Group", self.object_panel)
+        self.ungroup_button = QPushButton("Ungroup", self.object_panel)
+        self.compound_button = QPushButton("Make Cutout", self.object_panel)
+        self.cutout_hint = QLabel("Select base, then Ctrl+select interior; Make Cutout.", self.object_panel)
+        self.cutout_hint.setWordWrap(True)
+        object_layout.addWidget(self.cutout_hint)
+        for index, button in enumerate((self.duplicate_object_button, self.group_button,
+                                        self.ungroup_button, self.compound_button)):
+            actions.addWidget(button, index // 2, index % 2)
+        object_layout.addLayout(actions)
+        properties_layout.addWidget(self.object_panel)
+        properties_layout.addStretch(1)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal, root)
+        self.splitter.setObjectName("workspaceSplitter")
+        self.splitter.addWidget(self.view)
+        self.properties_scroll = QScrollArea(root)
+        self.properties_scroll.setWidget(self.properties)
+        self.properties_scroll.setWidgetResizable(True)
+        self.properties_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.properties_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.splitter.addWidget(self.properties_scroll)
+        self.splitter.setStretchFactor(0, 7)
+        self.splitter.setStretchFactor(1, 3)
+        self.splitter.setSizes([840, 360])
+        toolbar_scroll = QScrollArea(root)
+        toolbar_scroll.setWidget(toolbar)
+        toolbar_scroll.setWidgetResizable(False)
+        toolbar_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        toolbar_scroll.setFixedHeight(toolbar.sizeHint().height() + 8)
+        root_layout.addWidget(toolbar_scroll)
+        root_layout.addWidget(self.splitter, 1)
+        self.status_label = QLabel(self)
+        self.status_label.setObjectName("artworkEditorStatus")
+        root_layout.addWidget(self.status_label)
+        self.reference_item: QGraphicsPixmapItem | None = None
+        self.current_preset: artwork.ArtworkPreset | None = None
+        self._selecting_axis: str | None = None
+        self._first_point: tuple[float, float] | None = None
+        self._endpoints: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
+        self._measurement_items = []
+        self._geometry: tuple[ArtworkElement, ...] = ()
+        self._geometry_items = []
+        self._tree_items: dict[str, QTreeWidgetItem] = {}
+        self._tree_selection_keys: set[str] = set()
+        self._rebuilding_geometry = False
+        self._selecting_from_tree = False
+        self._selection_anchor: str | None = None
+        self._drawing_kind: str | None = None
+        self._drawing_points: list[tuple[float, float]] = []
+        self._draft_items = []
+        self._draft_cursor: QPointF | None = None
+        self.undo_stack = QUndoStack(self)
+        self.scene.selectionChanged.connect(self._update_object_context)
+        self.objects_tree.itemSelectionChanged.connect(self._select_from_tree)
+        self.objects_tree.itemChanged.connect(self._tree_item_changed)
+        self.objects_tree.customContextMenuRequested.connect(self._show_tree_menu)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._show_canvas_menu)
+        self.show_area_labels.toggled.connect(lambda _: self._set_geometry(self._geometry))
+        self.apply_object_button.clicked.connect(self.apply_object_properties)
+        self.duplicate_object_button.clicked.connect(self.duplicate_selected_objects)
+        self.group_button.clicked.connect(self.group_selected_objects)
+        self.ungroup_button.clicked.connect(self.ungroup_selected_objects)
+        self.toolbar_group_button.clicked.connect(self.group_selected_objects)
+        self.toolbar_ungroup_button.clicked.connect(self.ungroup_selected_objects)
+        self.compound_button.clicked.connect(self.make_cutout)
+        self.view.point_selected.connect(self._select_point)
+        self.view.cursor_moved.connect(self._preview_cursor)
+        self.view.drag_finished = self._commit_drag
+        self.view.selection_active = lambda: self._selecting_axis is not None or self._drawing_kind is not None
+        self.view.drawing_cancelled.connect(self.cancel_drawing)
+        self.view.selection_deleted.connect(self.delete_selection)
+        self.view.polygon_finished.connect(self.finish_polygon)
+        self.draw_rect_button.clicked.connect(lambda: self.start_drawing("rect"))
+        self.draw_circle_button.clicked.connect(lambda: self.start_drawing("circle"))
+        self.draw_poly_button.clicked.connect(lambda: self.start_drawing("poly"))
+        self.finish_poly_button.clicked.connect(self.finish_polygon)
+        self.cancel_draw_button.clicked.connect(self.cancel_drawing)
+        self.delete_shape_button.clicked.connect(self.delete_selection)
+        self.undo_button.clicked.connect(self.undo_stack.undo)
+        self.redo_button.clicked.connect(self.undo_stack.redo)
+        QShortcut(QKeySequence.StandardKey.Undo, self, activated=self.undo_stack.undo)
+        QShortcut(QKeySequence.StandardKey.Redo, self, activated=self.undo_stack.redo)
+        self.select_width_button.clicked.connect(lambda: self._start_selection("horizontal"))
+        self.select_height_button.clicked.connect(lambda: self._start_selection("vertical"))
+        self.open_button.clicked.connect(self.open_reference)
+        self.preset_selector.currentTextChanged.connect(self.load_selected_preset)
+        self.duplicate_button.clicked.connect(self.duplicate_selected_preset)
+        self.new_button.clicked.connect(self.new_preset)
+        self.save_button.clicked.connect(self.save_selected_preset)
+        self.delete_button.clicked.connect(self.delete_selected_preset)
+        self.fit_button.clicked.connect(self.view.fit_artwork)
+        self.pan_button.toggled.connect(self._set_pan_mode)
+        self.zoom_in_button.clicked.connect(lambda: self.view.zoom(1.25))
+        self.zoom_out_button.clicked.connect(lambda: self.view.zoom(0.8))
+        self.reference_toggle.toggled.connect(self._set_visible)
+        self.opacity.valueChanged.connect(self._set_opacity)
+        self._show_status("Ready · import an image as the reference layer")
+        self.refresh_presets()
+        if sample_path is not None:
+            self.load_reference(sample_path)
+
+    def _show_status(self, message: str) -> None:
+        self.status_label.setText(message)
+
+    def refresh_presets(self, selected: str | None = None) -> None:
+        choice = selected if selected is not None else self.preset_selector.currentText()
+        self.preset_selector.blockSignals(True)
+        self.preset_selector.clear()
+        self.preset_selector.addItems(artwork.list_presets(self.preset_root))
+        index = self.preset_selector.findText(choice)
+        if index >= 0:
+            self.preset_selector.setCurrentIndex(index)
+        self.preset_selector.blockSignals(False)
+        if self.preset_selector.count():
+            self.load_selected_preset(self.preset_selector.currentText())
+        else:
+            self.current_preset = None
+            self._clear_measurements()
+            self._set_geometry(())
+            self.undo_stack.clear()
+            if self.reference_item is not None:
+                self.scene.removeItem(self.reference_item)
+                self.reference_item = None
+            self.scene.setSceneRect(QRectF(0, 0, 1000, 700))
+            self.preset_name.setText("—")
+            self.preset_width.clear()
+            self.preset_height.clear()
+
+    def load_selected_preset(self, name: str) -> None:
+        if not name:
+            return
+        try:
+            preset = artwork.load_preset(name, self.preset_root)
+        except (OSError, ValueError) as exc:
+            self._show_status(f"Could not load preset: {exc}")
+            return
+        problem = preset.source_problem()
+        if problem:
+            self._show_status(problem)
+            return
+        if not self.load_reference(Path(preset.source_path)):
+            return
+        self.current_preset = preset
+        self._restore_endpoints(preset)
+        self._set_geometry(preset.geometry)
+        self.undo_stack.clear()
+        self.preset_name.setText(preset.name)
+        self.preset_width.setText(preset.horizontal.text if preset.horizontal else "")
+        self.preset_height.setText(preset.vertical.text if preset.vertical else "")
+        self._show_status(f"Loaded schema-{preset.version} preset: {preset.name}")
+
+    def duplicate_selected_preset(self) -> None:
+        source_name = self.preset_selector.currentText()
+        if not source_name:
+            return
+        new_name, accepted = QInputDialog.getText(self, "Duplicate Preset", "New preset name:")
+        if not accepted:
+            return
+        new_name = new_name.strip()
+        if not new_name:
+            QMessageBox.warning(self, "Invalid preset name", "Enter a preset name.")
+            return
+        if new_name.casefold() in {item.casefold() for item in artwork.list_presets(self.preset_root)}:
+            QMessageBox.warning(self, "Preset already exists", "Choose a name that does not already exist.")
+            return
+        try:
+            artwork.duplicate_preset(source_name, new_name, self.preset_root)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not duplicate preset", str(exc))
+            return
+        self.refresh_presets(new_name)
+        self._show_status(f"Duplicated preset: {new_name}")
+        self.presets_changed.emit("duplicated", new_name)
+
+    def new_preset(self) -> None:
+        name, accepted = QInputDialog.getText(self, "New Preset", "Preset name:")
+        if not accepted:
+            return
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Invalid preset name", "Enter a preset name.")
+            return
+        if name.casefold() in {item.casefold() for item in artwork.list_presets(self.preset_root)}:
+            QMessageBox.warning(self, "Preset already exists", "Choose a name that does not already exist.")
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Choose reference artwork", "", "Images (*.png *.jpg *.jpeg *.bmp *.gif)")
+        if not filename:
+            return
+        path = Path(filename)
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            QMessageBox.warning(self, "Invalid reference", "Could not load the selected image.")
+            return
+        try:
+            fingerprint = artwork.validate_source(path, pixmap.width(), pixmap.height())
+            preset = artwork.ArtworkPreset(
+                name=name, source_path=str(path.resolve()), fingerprint=fingerprint,
+                image_size=(pixmap.width(), pixmap.height()), not_to_scale=True)
+            artwork.save_preset(preset, self.preset_root)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not create preset", str(exc))
+            return
+        self.refresh_presets(name)
+        self._show_status(f"Created preset: {name}")
+        self.presets_changed.emit("created", name)
+
+    def save_selected_preset(self) -> None:
+        name = self.preset_selector.currentText()
+        if not name or self.current_preset is None:
+            self._show_status("Load a preset before saving.")
+            return
+        def edited_dimension(text: str, saved: artwork.Dimension | None, axis: str) -> artwork.Dimension | None:
+            text = text.strip()
+            if not text:
+                return None
+            artwork.parse_measurement(text)
+            endpoints = self._endpoints.get("horizontal" if axis == "Width" else "vertical")
+            if endpoints is not None:
+                span = math.dist(*endpoints)
+            elif saved is not None:
+                span = saved.span_px
+            else:
+                raise ValueError(f"{axis} needs a measured pixel span before its dimension can be saved.")
+            dimension = artwork.Dimension(text, span, confirmed=True)
+            dimension.validate()
+            return dimension
+
+        try:
+            preset = artwork.replace(
+                self.current_preset, name=name,
+                horizontal=edited_dimension(self.preset_width.text(), self.current_preset.horizontal, "Width"),
+                vertical=edited_dimension(self.preset_height.text(), self.current_preset.vertical, "Height"),
+                horizontal_points=self._endpoints.get("horizontal"),
+                vertical_points=self._endpoints.get("vertical"),
+                geometry=self._geometry,
+            )
+            preset.validate()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid measurement", str(exc))
+            return
+        if (preset.horizontal != self.current_preset.horizontal or
+                preset.vertical != self.current_preset.vertical):
+            if QMessageBox.question(
+                self, "Confirm measurements", "Confirm the entered dimensions and selected pixel spans?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        if QMessageBox.question(
+            self, "Overwrite preset", f"Overwrite the existing preset '{name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            artwork.save_preset(preset, self.preset_root)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not save preset", str(exc))
+            return
+        self.current_preset = preset
+        self.refresh_presets(name)
+        self._show_status(f"Saved preset: {name}")
+        self.presets_changed.emit("saved", name)
+
+    def delete_selected_preset(self) -> None:
+        name = self.preset_selector.currentText()
+        if not name:
+            self._show_status("Select a preset to delete.")
+            return
+        if QMessageBox.question(
+            self, "Delete preset", f"Delete preset '{name}'? The reference image file will be kept.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            artwork.delete_preset(name, self.preset_root)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not delete preset", str(exc))
+            return
+        self.current_preset = None
+        self._clear_measurements()
+        self._set_geometry(())
+        self.undo_stack.clear()
+        if self.reference_item is not None:
+            self.scene.removeItem(self.reference_item)
+            self.reference_item = None
+        self.scene.setSceneRect(QRectF(0, 0, 1000, 700))
+        self.preset_name.setText("—")
+        self.preset_width.clear()
+        self.preset_height.clear()
+        self.refresh_presets()
+        self._show_status(f"Deleted preset: {name}")
+        self.presets_changed.emit("deleted", name)
+
+    def _set_visible(self, visible: bool) -> None:
+        if self.reference_item is not None:
+            self.reference_item.setVisible(visible)
+
+    def _clear_measurements(self) -> None:
+        self._selecting_axis = None
+        self._first_point = None
+        self._endpoints.clear()
+        for item in self._measurement_items:
+            self.scene.removeItem(item)
+        self._measurement_items.clear()
+        self.select_width_button.setText("Select Width")
+        self.select_height_button.setText("Select Height")
+
+    def _draw_measurements(self) -> None:
+        for item in self._measurement_items:
+            self.scene.removeItem(item)
+        self._measurement_items.clear()
+        for axis, (start, end) in self._endpoints.items():
+            pen = QPen(QColor("#d32f2f" if axis == "horizontal" else "#1565c0"), 2)
+            line = self.scene.addLine(*start, *end, pen)
+            line.setZValue(10)
+            self._measurement_items.append(line)
+            for x, y in (start, end):
+                marker = self.scene.addEllipse(x - 4, y - 4, 8, 8, pen)
+                marker.setZValue(11)
+                self._measurement_items.append(marker)
+
+    def _start_selection(self, axis: str) -> None:
+        if self.reference_item is None:
+            self._show_status("Load a reference image before selecting measurements.")
+            return
+        if self._drawing_kind is not None:
+            self.cancel_drawing()
+        self.pan_button.setChecked(False)
+        if self._selecting_axis == axis:
+            self._selecting_axis = None
+            self._first_point = None
+        else:
+            self._selecting_axis = axis
+            self._first_point = None
+        self.select_width_button.setText("Cancel Width" if self._selecting_axis == "horizontal" else "Select Width")
+        self.select_height_button.setText("Cancel Height" if self._selecting_axis == "vertical" else "Select Height")
+        self._update_interaction()
+
+    def _set_pan_mode(self, active: bool) -> None:
+        if active:
+            self.cancel_drawing()
+        self._update_interaction()
+
+    def _update_interaction(self) -> None:
+        selecting = self._selecting_axis is not None or self._drawing_kind is not None
+        panning = self.pan_button.isChecked() and not selecting
+        self.view.setInteractive(not panning)
+        self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag if panning else QGraphicsView.DragMode.NoDrag)
+        cursor = (Qt.CursorShape.CrossCursor if selecting else
+                  Qt.CursorShape.OpenHandCursor if panning else Qt.CursorShape.ArrowCursor)
+        self.view.viewport().setCursor(cursor)
+
+    def _select_point(self, point: QPointF) -> None:
+        if self._drawing_kind is not None:
+            self._draw_point(point)
+            return
+        axis = self._selecting_axis
+        if axis is None or self.reference_item is None:
+            return
+        rect = self.reference_item.boundingRect()
+        if not rect.contains(point):
+            self._show_status("Select a point on the reference image.")
+            return
+        selected = (point.x(), point.y())
+        if self._first_point is None:
+            self._first_point = selected
+            self._show_status("Select the second endpoint, or cancel selection.")
+            return
+        if math.dist(self._first_point, selected) <= 0:
+            self._show_status("Select two distinct endpoints.")
+            return
+        self._endpoints[axis] = (self._first_point, selected)
+        self._draw_measurements()
+        self._start_selection(axis)
+        self._show_status(f"Selected {axis} span: {math.dist(*self._endpoints[axis]):.1f} px")
+
+    def start_drawing(self, kind: str) -> None:
+        if self.reference_item is None:
+            self._show_status("Load a reference image before drawing.")
+            return
+        self._selecting_axis = None
+        self._first_point = None
+        self.select_width_button.setText("Select Width")
+        self.select_height_button.setText("Select Height")
+        self._drawing_kind = kind
+        self._drawing_points.clear()
+        self.pan_button.setChecked(False)
+        self._draft_cursor = None
+        self._render_draft()
+        self._update_interaction()
+        self._show_status("Click two points for rectangle/circle; for polygon click vertices then press C or Enter. Escape cancels.")
+
+    def cancel_drawing(self) -> None:
+        self._drawing_kind = None
+        self._drawing_points.clear()
+        self._draft_cursor = None
+        self._render_draft()
+        self._selecting_axis = None
+        self._first_point = None
+        self.select_width_button.setText("Select Width")
+        self.select_height_button.setText("Select Height")
+        self._update_interaction()
+
+    def _preview_cursor(self, point: QPointF) -> None:
+        if self._drawing_kind is not None and self._drawing_points:
+            self._draft_cursor = point
+            self._render_draft()
+
+    def _render_draft(self) -> None:
+        for item in self._draft_items:
+            self.scene.removeItem(item)
+        self._draft_items.clear()
+        if not self._drawing_points:
+            return
+        pen = QPen(QColor("#e65100"), 2, Qt.PenStyle.DashLine)
+        points = self._drawing_points
+        for x, y in points:
+            marker = self.scene.addEllipse(x - 4, y - 4, 8, 8, pen)
+            marker.setZValue(20)
+            marker.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            self._draft_items.append(marker)
+        segments = list(zip(points, points[1:]))
+        if self._drawing_kind == "poly" and len(points) >= 3:
+            segments.append((points[-1], points[0]))
+        if self._draft_cursor is not None:
+            segments.append((points[-1], (self._draft_cursor.x(), self._draft_cursor.y())))
+        for start, end in segments:
+            line = self.scene.addLine(*start, *end, pen)
+            line.setZValue(19)
+            line.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            self._draft_items.append(line)
+
+    def _draw_point(self, point: QPointF) -> None:
+        if self.reference_item is None or not self.reference_item.boundingRect().contains(point):
+            return
+        selected = (point.x(), point.y())
+        if self._drawing_points and math.dist(self._drawing_points[-1], selected) < 2:
+            return
+        self._drawing_points.append(selected)
+        self._draft_cursor = None
+        self._render_draft()
+        if self._drawing_kind != "poly" and len(self._drawing_points) == 2:
+            self._finish_shape()
+
+    def finish_polygon(self) -> None:
+        if self._drawing_kind == "poly":
+            if len(self._drawing_points) < 3:
+                self._show_status("Polygon needs at least three vertices.")
+            else:
+                self._finish_shape()
+
+    def _finish_shape(self) -> None:
+        kind = self._drawing_kind
+        if kind is None:
+            return
+        key = uuid.uuid4().hex
+        shape = ArtworkElement(key, kind, tuple(self._drawing_points),
+                               area_name=f"Area {len(self._geometry) + 1}")
+        try:
+            shape.validate()
+            after = self._geometry + (shape,)
+            artwork.validate_elements(after)
+        except ValueError as exc:
+            self._show_status(str(exc))
+            self.cancel_drawing()
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, f"Add {kind}"))
+        self.cancel_drawing()
+
+    def _set_geometry(self, geometry: tuple[ArtworkElement, ...]) -> None:
+        selected_keys = self._selected_keys()
+        selected_keys &= {shape.key for shape in geometry}
+        self._tree_selection_keys = set(selected_keys)
+        self._rebuilding_geometry = True
+        for item in self._geometry_items:
+            self.scene.removeItem(item)
+        self._geometry_items.clear()
+        self._geometry = geometry
+        pen = QPen(QColor("#008577"), 2)
+        for shape in geometry:
+            points = shape.points_px
+            path = self._shape_path(shape)
+            children = [child for child in geometry if child.parent_id == shape.key and child.cutout and child.visible]
+            if children:
+                parent_inverse = self._shape_transform(shape).inverted()[0]
+                for child in children:
+                    hole = parent_inverse.map(self._shape_transform(child).map(self._shape_path(child)))
+                    path = path.subtracted(hole)
+            if shape.kind == "rect":
+                a, b = points
+                rect = QRectF(QPointF(*a), QPointF(*b)).normalized()
+                vertices = ((rect.left(), rect.top()), (rect.right(), rect.top()),
+                            (rect.right(), rect.bottom()), (rect.left(), rect.bottom()))
+            elif shape.kind == "circle":
+                center, edge = points
+                vertices = points
+            else:
+                vertices = points
+            item = self.scene.addPath(path, pen)
+            item.setData(0, shape.key)
+            item.setVisible(shape.visible)
+            item.setBrush(Qt.BrushStyle.NoBrush if shape.cutout else QColor(0, 133, 119, 30))
+            if shape.cutout:
+                item.setPen(QPen(QColor("#b54335"), 2, Qt.PenStyle.DashLine))
+            item.setFlag(item.GraphicsItemFlag.ItemIsSelectable, True)
+            item.setFlag(item.GraphicsItemFlag.ItemIsMovable, not shape.locked)
+            item.setCursor(Qt.CursorShape.SizeAllCursor if not shape.locked else Qt.CursorShape.ArrowCursor)
+            bounds = item.boundingRect()
+            item.setTransformOriginPoint(bounds.center())
+            item.setRotation(shape.rotation_deg)
+            item.setZValue(2)
+            self._geometry_items.append(item)
+            for index, (x, y) in enumerate(vertices):
+                handle = GeometryHandle(shape.key, index, x, y, item, shape.kind)
+                handle.setToolTip(f"{shape.area_name or shape.key}: {'vertex' if shape.kind == 'poly' else 'resize'}")
+                handle.setVisible(shape.key in selected_keys and not shape.locked)
+            rotate_handle = GeometryHandle(shape.key, -1, bounds.center().x(),
+                                           bounds.top() - max(22, bounds.height() * .12), item, shape.kind)
+            rotate_handle.setToolTip(f"Rotate {shape.area_name or shape.key}")
+            rotate_handle.setVisible(shape.key in selected_keys and not shape.locked)
+            connector = self.scene.addLine(bounds.center().x(), bounds.top(),
+                                           bounds.center().x(), rotate_handle.pos().y(),
+                                           QPen(QColor("#f6a623"), 1, Qt.PenStyle.DashLine))
+            connector.setParentItem(item)
+            connector.setData(1, "rotationConnector")
+            connector.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            connector.setVisible(shape.key in selected_keys and not shape.locked)
+            if self.show_area_labels.isChecked():
+                label = QGraphicsSimpleTextItem(f"{shape.area_name or shape.key[:8]}  {shape.default_arcade_points}", item)
+                label.setBrush(QColor("#173b38"))
+                label.setPos(bounds.center() - label.boundingRect().center())
+                label.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                label.setZValue(5)
+            if shape.key in selected_keys:
+                item.setSelected(True)
+        self._rebuilding_geometry = False
+        self._rebuild_tree(selected_keys)
+        self._update_object_context(from_tree=True)
+
+    def _rebuild_tree(self, selected_keys: set[str] | None = None) -> None:
+        if selected_keys is None:
+            selected_keys = self._selected_keys()
+        with QSignalBlocker(self.objects_tree):
+            self.objects_tree.clear()
+            self._tree_items.clear()
+            groups: dict[str, QTreeWidgetItem] = {}
+            for shape in self._geometry:
+                if shape.group_id and shape.group_id not in groups:
+                    group = QTreeWidgetItem(self.objects_tree, [f"Group {shape.group_id[:6]}", "Group"])
+                    group.setData(0, Qt.ItemDataRole.UserRole, None)
+                    groups[shape.group_id] = group
+                parent = self._tree_items.get(shape.parent_id)
+                if parent is None:
+                    parent = groups.get(shape.group_id)
+                node = QTreeWidgetItem(parent if parent is not None else self.objects_tree,
+                                       [shape.area_name or shape.key[:8], shape.kind.title()])
+                node.setData(0, Qt.ItemDataRole.UserRole, shape.key)
+                node.setFlags(node.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
+                node.setCheckState(2, Qt.CheckState.Checked if shape.visible else Qt.CheckState.Unchecked)
+                node.setCheckState(3, Qt.CheckState.Checked if shape.locked else Qt.CheckState.Unchecked)
+                self._tree_items[shape.key] = node
+                if shape.key in selected_keys:
+                    node.setSelected(True)
+            self.objects_tree.expandAll()
+
+    def _select_from_tree(self) -> None:
+        if self._rebuilding_geometry:
+            return
+        keys = set()
+        def collect(node: QTreeWidgetItem, include_descendants: bool) -> None:
+            key = node.data(0, Qt.ItemDataRole.UserRole)
+            if key:
+                keys.add(key)
+                if not include_descendants:
+                    return
+            for index in range(node.childCount()):
+                collect(node.child(index), include_descendants)
+        for node in self.objects_tree.selectedItems():
+            collect(node, node.data(0, Qt.ItemDataRole.UserRole) is None)
+        self._selecting_from_tree = True
+        self._tree_selection_keys = keys
+        self.scene.clearSelection()
+        for item in self._geometry_items:
+            if item.data(0) in keys:
+                item.setSelected(True)
+        self._selecting_from_tree = False
+        self._update_object_context(from_tree=True)
+
+    def _tree_item_changed(self, node: QTreeWidgetItem, column: int) -> None:
+        key = node.data(0, Qt.ItemDataRole.UserRole)
+        if not key or column not in (2, 3):
+            return
+        shape = next(item for item in self._geometry if item.key == key)
+        field = "visible" if column == 2 else "locked"
+        value = node.checkState(column) == Qt.CheckState.Checked
+        if getattr(shape, field) == value:
+            return
+        # Qt still owns `node` during itemChanged. Rebuilding the tree here
+        # destroys the clicked item while its mouse event is on the C++ stack.
+        QTimer.singleShot(0, self, lambda: self._apply_layer_change(key, field, value))
+
+    def _apply_layer_change(self, key: str, field: str, value: bool) -> None:
+        current = next((item for item in self._geometry if item.key == key), None)
+        if current is None or getattr(current, field) == value:
+            return
+        after = tuple(artwork.replace(item, **{field: value}) if item.key == key else item
+                      for item in self._geometry)
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, f"Set {field}"))
+
+    def _build_object_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction("Group", self.group_selected_objects)
+        menu.addAction("Ungroup", self.ungroup_selected_objects)
+        menu.addAction("Make Cutout", self.make_cutout)
+        return menu
+
+    def _show_object_menu(self, position) -> None:
+        self._active_object_menu = self._build_object_menu()
+        self._active_object_menu.popup(position)
+
+    def _show_tree_menu(self, position) -> None:
+        self._show_object_menu(self.objects_tree.viewport().mapToGlobal(position))
+
+    def _show_canvas_menu(self, position) -> None:
+        item = self.view.itemAt(position)
+        if item is not None and item.data(0) and not item.isSelected():
+            self.scene.clearSelection()
+            item.setSelected(True)
+        self._show_object_menu(self.view.viewport().mapToGlobal(position))
+
+    @staticmethod
+    def _shape_path(shape: ArtworkElement) -> QPainterPath:
+        path = QPainterPath()
+        if shape.kind == "rect":
+            path.addRect(QRectF(QPointF(*shape.points_px[0]), QPointF(*shape.points_px[1])).normalized())
+        elif shape.kind == "circle":
+            center, edge = shape.points_px
+            radius = math.dist(center, edge)
+            path.addEllipse(QPointF(*center), radius, radius)
+        else:
+            path.addPolygon(QPolygonF([QPointF(*point) for point in shape.points_px]))
+            path.closeSubpath()
+        return path
+
+    @classmethod
+    def _shape_transform(cls, shape: ArtworkElement) -> QTransform:
+        x, y, width, height = cls._bounds(shape)
+        center = QPointF(x + width / 2, y + height / 2)
+        transform = QTransform()
+        transform.translate(center.x(), center.y())
+        transform.rotate(shape.rotation_deg)
+        transform.translate(-center.x(), -center.y())
+        return transform
+
+    def _selected_keys(self) -> set[str]:
+        return ({item.data(0) for item in self.scene.selectedItems() if item.data(0)} |
+                self._tree_selection_keys)
+
+    @staticmethod
+    def _bounds(shape: ArtworkElement) -> tuple[float, float, float, float]:
+        if shape.kind == "circle":
+            (cx, cy), edge = shape.points_px
+            radius = math.dist((cx, cy), edge)
+            return cx - radius, cy - radius, 2 * radius, 2 * radius
+        xs = [point[0] for point in shape.points_px]
+        ys = [point[1] for point in shape.points_px]
+        return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+    def _update_object_context(self, from_tree: bool = False) -> None:
+        if self._rebuilding_geometry:
+            return
+        if not from_tree and not self._selecting_from_tree:
+            self._tree_selection_keys = {item.data(0) for item in self.scene.selectedItems() if item.data(0)}
+        keys = self._selected_keys()
+        if len(keys) == 1:
+            self._selection_anchor = next(iter(keys))
+        if not self._selecting_from_tree and not from_tree:
+            with QSignalBlocker(self.objects_tree):
+                for key, node in self._tree_items.items():
+                    node.setSelected(key in keys)
+        for item in self._geometry_items:
+            key = item.data(0)
+            shape = next((shape for shape in self._geometry if shape.key == key), None)
+            if shape is None:
+                continue
+            selected = key in keys
+            color = QColor("#e46b00") if selected else QColor("#b54335" if shape.cutout else "#008577")
+            item.setPen(QPen(color, 3 if selected else 2,
+                             Qt.PenStyle.DashLine if shape.cutout else Qt.PenStyle.SolidLine))
+            for child in item.childItems():
+                if isinstance(child, GeometryHandle) or child.data(1) == "rotationConnector":
+                    child.setVisible(selected and not shape.locked and shape.visible)
+        shapes = [shape for shape in self._geometry if shape.key in keys]
+        single = len(shapes) == 1
+        fields = (self.area_name, self.arcade_points, self.object_x, self.object_y,
+                  self.object_width, self.object_height, self.object_rotation, self.cutout_check)
+        for field in fields:
+            field.setEnabled(single and not shapes[0].locked)
+        self.apply_object_button.setEnabled(single and not shapes[0].locked)
+        self.duplicate_object_button.setEnabled(bool(shapes))
+        editable = bool(shapes) and all(not shape.locked for shape in shapes)
+        self.group_button.setEnabled(len(shapes) > 1 and editable)
+        self.toolbar_group_button.setEnabled(len(shapes) > 1 and editable)
+        selected_groups = {shape.group_id for shape in shapes if shape.group_id}
+        can_ungroup = editable and bool(selected_groups) and not any(
+            shape.locked for shape in self._geometry if shape.group_id in selected_groups)
+        self.ungroup_button.setEnabled(can_ungroup)
+        self.toolbar_ungroup_button.setEnabled(can_ungroup)
+        self.compound_button.setEnabled(len(shapes) >= 2 and editable)
+        if not single:
+            self.object_summary.setText(f"{len(shapes)} objects selected" if shapes else "No object selected")
+            self.object_id.clear()
+            for field in fields:
+                if isinstance(field, QLineEdit):
+                    field.clear()
+            self.cutout_check.setChecked(False)
+            return
+        shape = shapes[0]
+        self.object_summary.setText(f"{shape.kind.title()} · image pixels (not verified physical size)")
+        self.object_id.setText(shape.key)
+        self.area_name.setText(shape.area_name)
+        self.arcade_points.setText(str(shape.default_arcade_points))
+        x, y, width, height = self._bounds(shape)
+        if shape.kind == "circle":
+            x, y = shape.points_px[0]
+        for field, value in ((self.object_x, x), (self.object_y, y),
+                             (self.object_width, width), (self.object_height, height),
+                             (self.object_rotation, shape.rotation_deg)):
+            field.setText(f"{value:.2f}")
+        self.object_height.setEnabled(shape.kind != "circle")
+        self.cutout_check.setChecked(shape.cutout)
+
+    def _related_keys(self, key: str) -> set[str]:
+        selected = next(shape for shape in self._geometry if shape.key == key)
+        keys = {key}
+        if selected.group_id:
+            keys.update(shape.key for shape in self._geometry if shape.group_id == selected.group_id)
+        while True:
+            children = {shape.key for shape in self._geometry if shape.parent_id in keys}
+            if children <= keys:
+                break
+            keys.update(children)
+        return keys
+
+    def _rotate_related(self, key: str, delta: float) -> tuple[ArtworkElement, ...]:
+        keys = self._related_keys(key)
+        members = [shape for shape in self._geometry if shape.key in keys]
+        centers = [self._bounds(shape) for shape in members]
+        left = min(x for x, _, _, _ in centers)
+        top = min(y for _, y, _, _ in centers)
+        right = max(x + w for x, _, w, _ in centers)
+        bottom = max(y + h for _, y, _, h in centers)
+        pivot = ((left + right) / 2, (top + bottom) / 2)
+        radians = math.radians(delta)
+        result = []
+        for shape in self._geometry:
+            if shape.key not in keys:
+                result.append(shape)
+                continue
+            x, y, width, height = self._bounds(shape)
+            center = (x + width / 2, y + height / 2)
+            dx, dy = center[0] - pivot[0], center[1] - pivot[1]
+            moved = (pivot[0] + dx * math.cos(radians) - dy * math.sin(radians),
+                     pivot[1] + dx * math.sin(radians) + dy * math.cos(radians))
+            shift = (moved[0] - center[0], moved[1] - center[1])
+            result.append(artwork.replace(shape,
+                points_px=tuple((px + shift[0], py + shift[1]) for px, py in shape.points_px),
+                rotation_deg=(shape.rotation_deg + delta) % 360))
+        return tuple(result)
+
+    def _translate_related(self, key: str, dx: float, dy: float) -> tuple[ArtworkElement, ...]:
+        keys = self._related_keys(key)
+        return tuple(artwork.replace(shape, points_px=tuple((x + dx, y + dy)
+                      for x, y in shape.points_px)) if shape.key in keys else shape
+                      for shape in self._geometry)
+
+    def apply_object_properties(self) -> None:
+        keys = self._selected_keys()
+        if len(keys) != 1:
+            return
+        key = next(iter(keys))
+        shape = next(item for item in self._geometry if item.key == key)
+        if shape.locked:
+            return
+        try:
+            name = self.area_name.text().strip()
+            points = int(self.arcade_points.text().strip())
+            x, y = float(self.object_x.text()), float(self.object_y.text())
+            width = float(self.object_width.text())
+            height = width if shape.kind == "circle" else float(self.object_height.text())
+            rotation = float(self.object_rotation.text())
+            if (not name or any(not math.isfinite(v) for v in (x, y, width, height, rotation)) or
+                    width <= 0 or height <= 0):
+                raise ValueError("Enter a name, finite image-pixel coordinates and positive dimensions.")
+            old_x, old_y, old_w, old_h = self._bounds(shape)
+            if shape.kind == "rect":
+                new_points = ((x, y), (x + width, y + height))
+            elif shape.kind == "circle":
+                new_points = ((x, y), (x + width / 2, y))
+            else:
+                if old_w <= 0 or old_h <= 0:
+                    raise ValueError("Polygon bounding dimensions must be positive.")
+                new_points = tuple((x + (px - old_x) * width / old_w,
+                                    y + (py - old_y) * height / old_h) for px, py in shape.points_px)
+            if self.cutout_check.isChecked() and not shape.parent_id:
+                raise ValueError("Select a base and interior object, then use Make Cutout.")
+            replacement = artwork.replace(shape, points_px=new_points, area_name=name,
+                                           default_arcade_points=points,
+                                           cutout=self.cutout_check.isChecked(),
+                                           parent_id=shape.parent_id if self.cutout_check.isChecked() else None)
+            replacement.validate()
+            if self.reference_item is not None and any(
+                    not self.reference_item.boundingRect().contains(QPointF(*point)) for point in new_points):
+                raise ValueError("Object vertices must stay on the reference image.")
+            after = tuple(replacement if item.key == key else item for item in self._geometry)
+            if shape.group_id or any(item.parent_id == key for item in self._geometry):
+                old_center = self._bounds(shape)
+                new_center = self._bounds(replacement)
+                dx = new_center[0] + new_center[2] / 2 - old_center[0] - old_center[2] / 2
+                dy = new_center[1] + new_center[3] / 2 - old_center[1] - old_center[3] / 2
+                if dx or dy:
+                    before_translation = self._geometry
+                    self._geometry = after
+                    after = self._translate_related(key, dx, dy)
+                    after = tuple(replacement if item.key == key else item for item in after)
+                    self._geometry = before_translation
+            if rotation != shape.rotation_deg:
+                before_rotation = self._geometry
+                self._geometry = after
+                after = self._rotate_related(key, rotation - shape.rotation_deg)
+                self._geometry = before_rotation
+            artwork.validate_elements(after)
+        except (ValueError, OverflowError) as exc:
+            QMessageBox.warning(self, "Invalid object properties", str(exc))
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Edit object properties"))
+
+    def duplicate_selected_objects(self) -> None:
+        keys = self._selected_keys()
+        if not keys:
+            return
+        originals = tuple(item for item in self._geometry if item.key in keys)
+        copies = tuple(artwork.replace(item, points_px=tuple((x + 12, y + 12) for x, y in item.points_px))
+                       for item in artwork.duplicate_elements(originals))
+        after = self._geometry + copies
+        try:
+            artwork.validate_elements(after)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Could not duplicate objects", str(exc))
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Duplicate objects"))
+
+    def group_selected_objects(self) -> None:
+        keys = self._selected_keys()
+        if len(keys) < 2 or any(item.locked for item in self._geometry if item.key in keys):
+            return
+        group = uuid.uuid4().hex
+        after = tuple(artwork.replace(item, group_id=group) if item.key in keys else item
+                      for item in self._geometry)
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Group objects"))
+
+    def ungroup_selected_objects(self) -> None:
+        keys = self._selected_keys()
+        groups = {item.group_id for item in self._geometry if item.key in keys and item.group_id}
+        if any(item.locked for item in self._geometry if item.group_id in groups):
+            return
+        if groups:
+            after = tuple(artwork.replace(item, group_id=None) if item.group_id in groups else item
+                          for item in self._geometry)
+            self.undo_stack.push(GeometryChange(self, self._geometry, after, "Ungroup objects"))
+
+    def make_cutout(self) -> None:
+        keys = self._selected_keys()
+        if len(keys) < 2:
+            return
+        if any(item.locked for item in self._geometry if item.key in keys):
+            QMessageBox.warning(self, "Could not make cutout", "Unlock selected objects before editing them.")
+            return
+        base = next((item for item in self._geometry if item.key == self._selection_anchor and
+                     item.key in keys and not item.cutout), None)
+        if base is None:
+            base = next((item for item in self._geometry if item.key in keys and not item.cutout), None)
+        if base is None:
+            QMessageBox.warning(self, "Could not make cutout", "Select a base shape and an interior shape.")
+            return
+        base_path = self._shape_transform(base).map(self._shape_path(base))
+        for interior in self._geometry:
+            if interior.key in keys and interior.key != base.key:
+                interior_path = self._shape_transform(interior).map(self._shape_path(interior))
+                if not base_path.contains(interior_path):
+                    QMessageBox.warning(self, "Could not make cutout",
+                                        "Each cutout must fit completely inside its base shape.")
+                    return
+        after = tuple(artwork.replace(item, parent_id=base.key, cutout=True)
+                      if item.key in keys and item.key != base.key else item for item in self._geometry)
+        try:
+            artwork.validate_elements(after)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Could not make cutout", str(exc))
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Make cutout"))
+
+    def _commit_drag(self, item, original: QPointF) -> None:
+        if self._drawing_kind is not None or self._selecting_axis is not None or self.pan_button.isChecked():
+            return
+        if isinstance(item, GeometryHandle):
+            key = item.key
+            selected = next((shape for shape in self._geometry if shape.key == key), None)
+            if selected is None:
+                return
+            if any(shape.locked for shape in self._geometry if shape.key in self._related_keys(key)):
+                self._set_geometry(self._geometry)
+                return
+            moved = item.scenePos()
+            if math.dist((original.x(), original.y()), (moved.x(), moved.y())) < 0.01:
+                return
+            if item.index == -1:
+                center = item.parentItem().mapToScene(item.parentItem().transformOriginPoint())
+                angle = math.degrees(math.atan2(moved.x() - center.x(), center.y() - moved.y())) % 360
+                after = self._rotate_related(key, angle - selected.rotation_deg)
+                self.undo_stack.push(GeometryChange(self, self._geometry, after, "Rotate objects"))
+                return
+            local = item.parentItem().mapFromScene(moved)
+            point = (local.x(), local.y())
+            if selected.kind == "rect":
+                x, y, width, height = self._bounds(selected)
+                corners = ((x, y), (x + width, y), (x + width, y + height), (x, y + height))
+                opposite = corners[(item.index + 2) % 4]
+                points = (point, opposite)
+            else:
+                points = list(selected.points_px)
+                points[item.index] = point
+                points = tuple(points)
+            replacement = artwork.replace(selected, points_px=tuple(points))
+        else:
+            key = item.data(0)
+            selected = next((shape for shape in self._geometry if shape.key == key), None)
+            if selected is None:
+                return
+            if any(shape.locked for shape in self._geometry if shape.key in self._related_keys(key)):
+                self._set_geometry(self._geometry)
+                return
+            offset = item.pos()
+            if math.dist((0, 0), (offset.x(), offset.y())) < 0.01:
+                return
+            replacement = artwork.replace(selected, points_px=tuple(
+                (x + offset.x(), y + offset.y()) for x, y in selected.points_px))
+        try:
+            replacement.validate()
+            if self.reference_item is not None:
+                bounds = self.reference_item.boundingRect()
+                if any(not bounds.contains(QPointF(*point)) for point in replacement.points_px):
+                    raise ValueError("Edited vertices must stay on the reference image.")
+        except ValueError as exc:
+            self._show_status(str(exc))
+            self._set_geometry(self._geometry)
+            return
+        if not isinstance(item, GeometryHandle) and (selected.group_id or
+                any(shape.parent_id == key for shape in self._geometry)):
+            after = self._translate_related(key, offset.x(), offset.y())
+        else:
+            after = tuple(replacement if shape.key == key else shape for shape in self._geometry)
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Edit shape"))
+
+    def delete_selection(self) -> None:
+        keys = {item.data(0) for item in self.scene.selectedItems() if item.data(0)}
+        if keys:
+            while True:
+                children = {shape.key for shape in self._geometry if shape.parent_id in keys}
+                if children <= keys:
+                    break
+                keys.update(children)
+            if any(shape.locked for shape in self._geometry if shape.key in keys):
+                self._show_status("Unlock selected objects before deleting them.")
+                return
+            after = tuple(item for item in self._geometry if item.key not in keys)
+            self.undo_stack.push(GeometryChange(self, self._geometry, after, "Delete shape"))
+
+    def _restore_endpoints(self, preset: artwork.ArtworkPreset) -> None:
+        self._clear_measurements()
+        if preset.horizontal_points is not None:
+            self._endpoints["horizontal"] = preset.horizontal_points
+        if preset.vertical_points is not None:
+            self._endpoints["vertical"] = preset.vertical_points
+        self._draw_measurements()
+
+    def _set_opacity(self, value: int) -> None:
+        snapped = max(0, min(100, ((value + 2) // 5) * 5))
+        if value != snapped:
+            self.opacity.setValue(snapped)
+            return
+        self.opacity_label.setText(f"{snapped}%")
+        if self.reference_item is not None:
+            self.reference_item.setOpacity(snapped / 100)
+
+    def load_reference(self, path: Path) -> bool:
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            self._show_status(f"Could not load reference: {path}")
+            return False
+        self._clear_measurements()
+        self.cancel_drawing()
+        self._set_geometry(())
+        self.undo_stack.clear()
+        if self.reference_item is not None:
+            self.scene.removeItem(self.reference_item)
+        self.reference_item = self.scene.addPixmap(pixmap)
+        self.reference_item.setZValue(-10)
+        self.reference_item.setVisible(self.reference_toggle.isChecked())
+        self.reference_item.setOpacity(self.opacity.value() / 100)
+        self.scene.setSceneRect(QRectF(pixmap.rect()))
+        self._show_status(f"Reference loaded · {path.name} · {pixmap.width()} × {pixmap.height()} px")
+        self.view.fit_artwork()
+        return True
+
+    def open_reference(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Open reference artwork", "", "Images (*.png *.jpg *.jpeg *.bmp *.gif)")
+        if filename:
+            self.load_reference(Path(filename))
+
+
+def make_neutral_sample(path: Path) -> None:
+    image = QImage(1000, 700, QImage.Format.Format_RGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor("#59636e"), 4))
+    painter.setBrush(QColor("#f2f4f6"))
+    painter.drawRect(140, 80, 720, 540)
+    painter.setPen(QPen(QColor("#75818d"), 3))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(QRectF(330, 180, 340, 340))
+    painter.drawRect(QRectF(390, 240, 220, 220))
+    painter.end()
+    image.save(str(path), "PNG")
+
+

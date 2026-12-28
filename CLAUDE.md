@@ -54,7 +54,10 @@ common way to break this codebase subtly:
 | `feedback.py` | Outcome chimes, constrained so the click detector cannot hear them. |
 | `devices.py` / `camera.py` | Camera discovery by *name*, Continuity Camera preflight, capture that reports what the driver actually granted. |
 | `ui.py` | The calibration click window (with magnifier) and the live drill overlay. |
-| `cli.py` | Every subcommand; the only place modules are wired together. |
+| `artwork.py` / `artwork_geometry.py` | Versioned artwork presets, measurement validation, and source-pixel geometry. |
+| `artwork_editor.py` | Reusable Target Library editor widget; the standalone launcher uses this same widget. |
+| `gui.py` | MainWindow navigation, shared Home/Play camera preview, and Settings calibration controls. |
+| `cli.py` | CLI subcommands and their wiring. |
 | `vault.py` | Optional Markdown/Obsidian export, off by default. |
 
 ## Coordinate and scale chain

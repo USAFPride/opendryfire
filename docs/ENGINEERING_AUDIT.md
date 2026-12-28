@@ -1392,32 +1392,50 @@ is not supported. The rectangular `TargetSpec` bounds are not a general
 silhouette model. These GUI checks do not change shape definitions, calibration
 formats, optical detection or scoring.
 
-#### Configuration workflow consolidation
+#### Accepted P3 artwork editor and integration
 
-Independent reference-grid verification now appears in Diagnostics. Camera
-preview shows active capture and calibration compatibility status and links
-directly to profile and shape controls or Diagnostics. Diagnostics links back
-to preview and profiles; selecting or cancelling an independent point returns
-to Diagnostics. Camera preview, Device settings and Diagnostics retain scrolling
-layouts. The camera worker, homography, saved calibration markers, profile files,
-shape rendering and local image loading are unchanged. Synthetic GUI regression
-checks cover the new navigation and verification placement; camera hardware
-behavior remains unobserved.
+Target Library now mounts the production `artwork_editor.ArtworkEditor` QWidget.
+The standalone `tools/artwork_editor_prototype.py` is a launcher for that same
+widget and remains a regression harness. The old shape/image editor widgets and
+outer Target Library scroll were removed. Calibration profile controls and
+point-selection entry moved to Settings without changing the `TargetFrame`
+services or Home/Play camera ownership. Home refreshes imported artwork choices
+after preset changes, retaining a valid active choice and safely falling back
+when the active preset is deleted.
 
-#### Dimensioned artwork preset workflow
+`artwork.py` writes schema-3 JSON atomically and reads schema-1 and schema-2
+presets. Schema-1 companion endpoint JSON migrates when its image fingerprint
+and dimensions match; save consolidates it into the current schema. Presets
+retain selected measurement endpoints, confirmed dimensions, source-pixel
+rectangle/circle/polygon geometry, persistent area IDs, names, default arcade
+points, rotation, grouping, parent/cutout relationships, visibility and locking.
+Duplication assigns new IDs. The reference image remains a separate unchanged
+file. Graphics View handles drawing and edits in source-image coordinates through
+zoom/pan; the Objects/Layers tree supports overlap selection and group hierarchy.
+Geometry and metadata edits, including cutouts and layer controls, use undo/redo.
+Reference visibility, fit and opacity in 5% steps remain editor view controls.
 
-The reference-image panel now provides raster import, endpoint-based pixel span
-selection, explicit physical measurement entry and confirmation, scale agreement
-validation, a not-to-scale mode and local preset management. `artwork.py` owns
-measurement parsing, the versioned schema, source fingerprinting and CRUD;
-`storage.atomic_write_json` performs durable writes. The source artwork is not
-copied into the package or preset directory. Missing or changed source files
-are reported and require review before a replacement can be saved. No new
-dependencies, OCR, vector/PDF parsing, camera mapping or scoring behavior were
-introduced. Synthetic tests cover parser errors, schema and source validation,
-CRUD and GUI review/navigation; they do not establish behavior for every image
-codec or physical drawing. Windows and Raspberry Pi GUI rendering still require
-platform observation.
+The Windows `python.exe` access violation was isolated to an overlapping-layer
+tree checkbox mouse event. Synchronous `itemChanged` rebuilding removed the
+clicked native tree item while Qt still owned the event. The production widget
+defers the rebuild with a context-bound Qt callback and checks the key against
+current geometry before editing. No exception was suppressed or assertion
+weakened. Automated mouse/keyboard regression checks, save/reload, schema
+migration and MainWindow navigation/lifecycle checks passed: 162 focused tests
+with the existing virtual environment, plus 12 separate faulthandler-enabled
+integrated overlapping-layer subprocesses with exit code 0. Manual acceptance
+of drawing, handles, selection, cutouts and layer behavior informed the fixes.
+Rendered Target Library captures at 1200x850 and 1920x1080 were inspected;
+they showed one editor, the 70/30 split and no page-wide scrolling. Tests used
+neutral images and temporary preset directories. They do not verify camera or
+physical print behavior.
+
+Outstanding: printed physical scale verification; general-purpose geometric
+registration; intentional overlap resolution and game configurations that
+reference artwork area IDs; reliable pre-capture mapping of some Windows camera
+identities to OpenCV indices. Qt Multimedia capture and Raspberry Pi hardware
+investigations remain deferred. The editor does not execute games, register a
+live camera or score shots.
 
 #### Consolidated Home and camera selection
 

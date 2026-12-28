@@ -19,19 +19,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
-from PySide6.QtGui import QColor, QImage, QImageReader, QMovie, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QCheckBox,
     QDoubleSpinBox,
     QGridLayout,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QLayout,
     QListWidget,
     QListView,
@@ -58,7 +56,8 @@ from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
 from . import artwork
-from .targets import TARGETS, TargetSpec
+from .artwork_editor import ArtworkEditor
+from .targets import TARGETS
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
@@ -585,190 +584,6 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         event.accept()
 
 
-class GeometryShapePreview(QWidget):
-    """Draw an existing TargetSpec and its geometric regions without scoring."""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.target_spec: TargetSpec | None = None
-        self.setMinimumHeight(180)
-
-    def set_target_spec(self, spec: TargetSpec | None) -> None:
-        self.target_spec = spec
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: ANN001
-        del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), self.palette().color(self.backgroundRole()))
-        spec = self.target_spec
-        if spec is None or spec.width <= 0 or spec.height <= 0:
-            painter.end()
-            return
-
-        margin = 18.0
-        scale = min((self.width() - margin * 2) / spec.width,
-                    (self.height() - margin * 2) / spec.height)
-        if scale <= 0:
-            painter.end()
-            return
-        center_x, center_y = self.width() / 2.0, self.height() / 2.0
-
-        def to_point(x: float, y: float) -> QPointF:
-            return QPointF(center_x + x * scale, center_y - y * scale)
-
-        bounds = QPolygonF((
-            to_point(-spec.width / 2, spec.height / 2),
-            to_point(spec.width / 2, spec.height / 2),
-            to_point(spec.width / 2, -spec.height / 2),
-            to_point(-spec.width / 2, -spec.height / 2),
-        ))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(130, 145, 160), 1.5))
-        painter.drawPolygon(bounds)
-        for zone in reversed(spec.zones):
-            color = QColor(30, 155, 210) if zone.name == spec.primary_zone else QColor(105, 115, 125)
-            painter.setPen(QPen(color, 1.5))
-            if zone.kind == "rect":
-                polygon = QPolygonF((
-                    to_point(zone.cx - zone.w / 2, zone.cy + zone.h / 2),
-                    to_point(zone.cx + zone.w / 2, zone.cy + zone.h / 2),
-                    to_point(zone.cx + zone.w / 2, zone.cy - zone.h / 2),
-                    to_point(zone.cx - zone.w / 2, zone.cy - zone.h / 2),
-                ))
-                painter.drawPolygon(polygon)
-            elif zone.kind == "circle":
-                point = to_point(zone.cx, zone.cy)
-                radius = zone.r * scale
-                painter.drawEllipse(QRectF(point.x() - radius, point.y() - radius,
-                                           radius * 2, radius * 2))
-            elif zone.kind == "poly":
-                painter.drawPolygon(QPolygonF([to_point(x, y) for x, y in zone.poly]))
-        painter.end()
-
-
-class ArtworkImageLabel(QLabel):
-    clicked = Signal(float, float)
-
-    def mousePressEvent(self, event) -> None:  # noqa: ANN001
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(event.position().x(), event.position().y())
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-
-class ReferenceImagePreview(QWidget):
-    """Responsive local image preview, without geometry or physical-size semantics."""
-
-    source_point_selected = Signal(float, float)
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.image_path: Path | None = None
-        self.original_size = QSize()
-        self.image_label = ArtworkImageLabel(self)
-        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setText("Choose a local reference image to preview.")
-        self.image_label.setMinimumSize(1, 1)
-        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                       QSizePolicy.Policy.Expanding)
-        self.image_label.clicked.connect(self._image_clicked)
-        self.movie: QMovie | None = None
-        self.static_image: QImage | None = None
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.image_label)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setMinimumHeight(100)
-
-    @property
-    def aspect_ratio(self) -> float | None:
-        if self.original_size.isEmpty():
-            return None
-        return self.original_size.width() / self.original_size.height()
-
-    def load_image(self, image_path: Path) -> None:
-        """Load an image chosen by the user and preserve its source pixel ratio."""
-        image_path = Path(image_path)
-        reader = QImageReader(str(image_path))
-        reader.setAutoTransform(True)
-        if not reader.canRead():
-            raise ValueError("The selected reference image could not be read.")
-        source_size = reader.size()
-        artwork.validate_source(image_path, source_size.width(), source_size.height())
-        still = reader.read()
-        if still.isNull():
-            raise ValueError("The selected reference image could not be decoded.")
-        original_size = still.size()
-        if original_size.width() * original_size.height() > artwork.MAX_PIXELS:
-            raise ValueError("Decoded image exceeds the 40 megapixel limit.")
-        movie = QMovie(str(image_path), parent=self) if image_path.suffix.lower() == ".gif" else None
-        if movie is not None and not movie.isValid():
-            movie.deleteLater()
-            raise ValueError("The selected GIF could not be decoded.")
-        if self.movie is not None:
-            self.movie.stop()
-            self.image_label.setText("")
-            self.image_label.setMovie(None)
-            self.movie.deleteLater()
-        self.image_path = image_path
-        self.original_size = original_size
-        self.movie = movie
-        self.static_image = None if movie is not None else still
-        if movie is not None:
-            self.image_label.setMovie(movie)
-            movie.start()
-        self._update_scaled_size()
-
-    def clear_image(self) -> None:
-        if self.movie is not None:
-            self.movie.stop()
-            self.image_label.setMovie(None)
-            self.movie.deleteLater()
-        self.movie = None
-        self.static_image = None
-        self.image_path = None
-        self.original_size = QSize()
-        self.image_label.clear()
-        self.image_label.setText("Choose a local reference image to preview.")
-
-    def _update_scaled_size(self) -> None:
-        if self.original_size.isEmpty():
-            return
-        available = self.image_label.size()
-        if available.width() <= 0 or available.height() <= 0:
-            return
-        scaled = self.original_size.scaled(
-            available, Qt.AspectRatioMode.KeepAspectRatio)
-        if not scaled.isEmpty() and self.movie is not None:
-            self.movie.setScaledSize(scaled)
-        elif not scaled.isEmpty() and self.static_image is not None:
-            self.image_label.setPixmap(QPixmap.fromImage(self.static_image).scaled(
-                scaled, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation))
-
-    def resizeEvent(self, event) -> None:  # noqa: ANN001
-        super().resizeEvent(event)
-        self._update_scaled_size()
-
-    def _image_clicked(self, x: float, y: float) -> None:
-        if self.original_size.isEmpty():
-            return
-        shown = self.movie.scaledSize() if self.movie is not None else (
-            self.image_label.pixmap().size() if self.image_label.pixmap() else QSize())
-        if shown.isEmpty():
-            return
-        left = (self.image_label.width() - shown.width()) / 2
-        top = (self.image_label.height() - shown.height()) / 2
-        if not (left <= x <= left + shown.width() and top <= y <= top + shown.height()):
-            return
-        self.source_point_selected.emit(
-            (x - left) * self.original_size.width() / shown.width(),
-            (y - top) * self.original_size.height() / shown.height())
-
-
 class CalibrationGridPreview(QWidget):
     """Target-space grid with independently observed and mapped references."""
 
@@ -1042,7 +857,7 @@ def _thread_identity() -> str:
 PAGES = (
     ("Home", "Select a target and camera, then confirm the live preview."),
     ("Play", "Record events and manage the general session."),
-    ("Target Library", "Built-in targets, artwork and calibration profiles."),
+    ("Target Library", "Create and edit artwork presets. Calibration profiles are in Settings."),
     ("Game Library", "Available sessions use the current target and camera."),
     ("Results", "Browse saved session records."),
     ("Settings", "Camera options, preferences and diagnostics."),
@@ -1237,7 +1052,7 @@ class MainWindow(QMainWindow):
             self.navigation.item(self.navigation.count() - 1).setSizeHint(QSize(118, 32))
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
-            if title in {"Home", "Play", "Target Library", "Settings"}:
+            if title in {"Home", "Play", "Settings"}:
                 scroll = QScrollArea(page)
                 scroll.setWidgetResizable(True)
                 scroll.setHorizontalScrollBarPolicy(
@@ -1253,10 +1068,6 @@ class MainWindow(QMainWindow):
                 scroll.setWidget(content)
                 page_layout.addWidget(scroll)
                 self.page_scroll_areas[title] = scroll
-                if title == "Target Library":
-                    self.device_settings_scroll = scroll
-                    self.device_settings_content = content
-                    self.device_settings_content_layout = content_layout
                 page_layout = content_layout
             if title == "Home":
                 self.home_reference = QComboBox(page)
@@ -1476,12 +1287,17 @@ class MainWindow(QMainWindow):
                 if title == "Game Library":
                     page_layout.addWidget(QLabel("General session controls are available on Play.", page))
                 elif title == "Target Library":
+                    self.artwork_editor = ArtworkEditor(parent=page)
+                    self.artwork_editor.setObjectName("artworkEditor")
+                    self.artwork_editor.presets_changed.connect(self._artwork_library_changed)
+                    page_layout.addWidget(self.artwork_editor, 1)
+                elif title == "Settings":
                     self.setup_steps = QLabel(
                         "1. On Home, select a target, then select a verified camera or numeric index.\n"
-                        "2. Choose an advanced backend or format in Settings if needed, then start preview on Home.\n"
+                        "2. Choose an advanced backend or format here if needed, then start preview on Home.\n"
                         "3. Check the image and delivered format, then Stop preview.\n"
                         "4. Confirm preview to save the GUI setup.\n"
-                        "5. Load or save a calibration profile here; use Settings to check independent points.", page)
+                        "5. Load or save a calibration profile here; check independent points below.", page)
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open Home preview", page)
                     self.open_preview_button.clicked.connect(lambda: self.navigate("home"))
@@ -1490,113 +1306,6 @@ class MainWindow(QMainWindow):
                     self.calibration_profile.setObjectName("calibrationProfile")
                     self.calibration_profile.addItem("default")
                     self.calibration_profile.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-                    self.shape_group = QGroupBox("Geometric shape preview", page)
-                    shape_layout = QVBoxLayout(self.shape_group)
-                    self.shape_selector = QComboBox(self.shape_group)
-                    self.shape_selector.setObjectName("geometricShapeSelector")
-                    for key, spec in TARGETS.items():
-                        self.shape_selector.addItem(spec.name, key)
-                    self.shape_selector.addItem(
-                        "Target image — choose local file", "reference:local")
-                    self.shape_preview = GeometryShapePreview(self.shape_group)
-                    self.shape_selector.currentIndexChanged.connect(self._shape_selection_changed)
-                    shape_layout.addWidget(self.shape_selector)
-                    shape_layout.addWidget(self.shape_preview)
-                    self.shape_selector.setCurrentIndex(0)
-                    self.reference_image_group = QGroupBox(
-                        "Dimensioned target image (visual only)", page)
-                    reference_image_layout = QVBoxLayout(self.reference_image_group)
-                    self.reference_image_preview = ReferenceImagePreview(self.reference_image_group)
-                    self.reference_image_preview.setObjectName("referenceImagePreview")
-                    self.reference_image_dimensions = QLabel(
-                        "No physical dimensions or drawing scale are assumed for a local image.",
-                        self.reference_image_group)
-                    self.reference_image_dimensions.setWordWrap(True)
-                    self.choose_reference_image_button = QPushButton(
-                        "Choose local target image…", self.reference_image_group)
-                    self.choose_reference_image_button.clicked.connect(
-                        self._choose_reference_image)
-                    self.reference_image_note = QLabel(
-                        "Visual reference only. Internal marks and regions are not interpreted.",
-                        self.reference_image_group)
-                    self.reference_image_note.setWordWrap(True)
-                    reference_image_layout.addWidget(self.reference_image_preview)
-                    reference_image_layout.addWidget(self.reference_image_dimensions)
-                    reference_image_layout.addWidget(self.choose_reference_image_button)
-                    reference_image_layout.addWidget(self.reference_image_note)
-                    self.artwork_status = QLabel(
-                        "Choose a raster drawing, enter two known spans, review values, then save a preset.",
-                        self.reference_image_group)
-                    self.artwork_status.setWordWrap(True)
-                    self.artwork_preset_selector = QComboBox(self.reference_image_group)
-                    self.artwork_preset_selector.setAccessibleName("Saved artwork presets")
-                    self.artwork_preset_selector.currentIndexChanged.connect(
-                        self._artwork_preset_selection_changed)
-                    self.artwork_name = QLineEdit(self.reference_image_group)
-                    self.artwork_name.setPlaceholderText("Preset name")
-                    self.artwork_name.setAccessibleName("Artwork preset name")
-                    self.artwork_not_to_scale = QCheckBox("Drawing is not to scale", self.reference_image_group)
-                    self.artwork_horizontal = QLineEdit(self.reference_image_group)
-                    self.artwork_horizontal.setPlaceholderText("Horizontal dimension, e.g. 1 3/8 in")
-                    self.artwork_horizontal.setAccessibleName("Horizontal physical measurement")
-                    self.artwork_vertical = QLineEdit(self.reference_image_group)
-                    self.artwork_vertical.setPlaceholderText("Vertical dimension, e.g. 35 mm")
-                    self.artwork_vertical.setAccessibleName("Vertical physical measurement")
-                    self.artwork_horizontal_span = QDoubleSpinBox(self.reference_image_group)
-                    self.artwork_vertical_span = QDoubleSpinBox(self.reference_image_group)
-                    self.artwork_pick_horizontal = QPushButton(
-                        "Pick horizontal span endpoints on image", self.reference_image_group)
-                    self.artwork_pick_vertical = QPushButton(
-                        "Pick vertical span endpoints on image", self.reference_image_group)
-                    self.artwork_pick_horizontal.clicked.connect(
-                        lambda: self._begin_artwork_span("horizontal"))
-                    self.artwork_pick_vertical.clicked.connect(
-                        lambda: self._begin_artwork_span("vertical"))
-                    self.reference_image_preview.source_point_selected.connect(
-                        self._artwork_point_selected)
-                    for control, label in ((self.artwork_horizontal_span, "Horizontal pixel span"),
-                                           (self.artwork_vertical_span, "Vertical pixel span")):
-                        control.setRange(0, artwork.MAX_PIXELS)
-                        control.setDecimals(2)
-                        control.setSuffix(" px")
-                        control.setAccessibleName(label)
-                    self.artwork_horizontal_confirmed = QCheckBox("Confirm horizontal measurement", self.reference_image_group)
-                    self.artwork_vertical_confirmed = QCheckBox("Confirm vertical measurement", self.reference_image_group)
-                    self.artwork_save_button = QPushButton("Save preset", self.reference_image_group)
-                    self.artwork_load_button = QPushButton("Load selected preset", self.reference_image_group)
-                    self.artwork_duplicate_button = QPushButton("Duplicate as named preset", self.reference_image_group)
-                    self.artwork_delete_button = QPushButton("Delete selected preset", self.reference_image_group)
-                    self.artwork_save_button.clicked.connect(self.save_artwork_preset)
-                    self.artwork_load_button.clicked.connect(self.load_artwork_preset)
-                    self.artwork_duplicate_button.clicked.connect(self.duplicate_artwork_preset)
-                    self.artwork_delete_button.clicked.connect(self.delete_artwork_preset)
-                    self.artwork_not_to_scale.toggled.connect(self._artwork_scale_mode_changed)
-                    self.artwork_horizontal.textChanged.connect(
-                        lambda: self.artwork_horizontal_confirmed.setChecked(False))
-                    self.artwork_vertical.textChanged.connect(
-                        lambda: self.artwork_vertical_confirmed.setChecked(False))
-                    self.artwork_horizontal_span.valueChanged.connect(
-                        lambda: self.artwork_horizontal_confirmed.setChecked(False))
-                    self.artwork_vertical_span.valueChanged.connect(
-                        lambda: self.artwork_vertical_confirmed.setChecked(False))
-                    reference_image_layout.addWidget(self.artwork_status)
-                    reference_image_layout.addWidget(self.artwork_preset_selector)
-                    reference_image_layout.addWidget(self.artwork_name)
-                    reference_image_layout.addWidget(self.artwork_not_to_scale)
-                    for control in (self.artwork_horizontal, self.artwork_horizontal_span,
-                                    self.artwork_pick_horizontal,
-                                    self.artwork_horizontal_confirmed, self.artwork_vertical,
-                                    self.artwork_vertical_span, self.artwork_pick_vertical,
-                                    self.artwork_vertical_confirmed):
-                        reference_image_layout.addWidget(control)
-                    actions = QGridLayout()
-                    actions.addWidget(self.artwork_save_button, 0, 0)
-                    actions.addWidget(self.artwork_load_button, 0, 1)
-                    actions.addWidget(self.artwork_duplicate_button, 1, 0)
-                    actions.addWidget(self.artwork_delete_button, 1, 1)
-                    reference_image_layout.addLayout(actions)
-                    self.reference_image_group.hide()
-                    self._shape_selection_changed(self.shape_selector.currentIndex())
                     self.load_calibration_button = QPushButton("Load calibration", page)
                     self.save_calibration_button = QPushButton("Save loaded calibration", page)
                     self.save_calibration_button.setEnabled(False)
@@ -1674,8 +1383,6 @@ class MainWindow(QMainWindow):
                     self.cancel_calibration_button.clicked.connect(self.cancel_calibration)
                     page_layout.addWidget(self.setup_steps)
                     page_layout.addWidget(self.open_preview_button)
-                    page_layout.addWidget(self.shape_group)
-                    page_layout.addWidget(self.reference_image_group)
                     page_layout.addWidget(self.calibration_profile)
                     page_layout.addWidget(self.load_calibration_button)
                     page_layout.addWidget(self.save_calibration_button)
@@ -1685,7 +1392,6 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.calibration_status)
                     page_layout.addWidget(self.calibration_detail)
                     page_layout.addWidget(self.calibration_compatibility)
-                elif title == "Settings":
                     self.advanced_camera_group = QGroupBox("Advanced camera options", page)
                     advanced_camera_layout = QVBoxLayout(self.advanced_camera_group)
                     advanced_camera_layout.addWidget(self.backend_selector)
@@ -1709,15 +1415,15 @@ class MainWindow(QMainWindow):
                     self.backup_preferences_button.clicked.connect(self._choose_backup_path)
                     self.import_preferences_button.clicked.connect(self._choose_import_path)
                     self.diagnostics_setup_status = QLabel(
-                        "Load a calibration profile in Target Library and start the Home preview. "
+                        "Load a calibration profile in Settings and start the Home preview. "
                         "A delivered frame must match the saved resolution before verification.", page)
                     self.diagnostics_setup_status.setWordWrap(True)
                     self.diagnostics_open_preview_button = QPushButton("Open Home preview", page)
-                    self.diagnostics_open_profiles_button = QPushButton("Open Target Library profiles and artwork", page)
+                    self.diagnostics_open_profiles_button = QPushButton("Open calibration profiles", page)
                     self.diagnostics_open_preview_button.clicked.connect(
                         lambda: self.navigate("home"))
                     self.diagnostics_open_profiles_button.clicked.connect(
-                        lambda: self.navigate("target_library"))
+                        lambda: self.navigate("settings"))
                     page_layout.addWidget(self.diagnostics_setup_status)
                     page_layout.addWidget(self.diagnostics_open_preview_button)
                     page_layout.addWidget(self.diagnostics_open_profiles_button)
@@ -1828,9 +1534,6 @@ class MainWindow(QMainWindow):
         self._load_camera_selection()
         self.refresh_sessions()
         self.refresh_calibration_profiles()
-        self.refresh_artwork_presets()
-        if self.artwork_preset_selector.count():
-            self.load_artwork_preset()
         self.refresh_home_references(restore=True)
         self.refresh_camera_devices()
         self._initializing_interface = False
@@ -2106,211 +1809,13 @@ class MainWindow(QMainWindow):
         self.calibration_profile.addItems(ordered)
         self.calibration_profile.setCurrentText(current if current else "default")
 
-    def _shape_selection_changed(self, _index: int) -> None:
-        key = self.shape_selector.currentData()
-        spec = TARGETS.get(key) if key is not None else None
-        self.shape_preview.set_target_spec(spec)
-        reference_selected = key == "reference:local"
-        self.shape_preview.setVisible(not reference_selected)
-        self.reference_image_group.setVisible(reference_selected)
-
-    def _choose_reference_image(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(
-            self, "Choose a local reference image", "",
-            "Images (*.gif *.png *.jpg *.jpeg *.bmp);;All files (*)",
-        )
-        if not filename:
-            return
-        self._set_artwork_source(Path(filename))
-
-    def _set_artwork_source(self, path: Path) -> None:
-        self._artwork_pick_axis = None
-        self._artwork_first_point = None
-        self.reference_image_preview.clear_image()
-        self._artwork_fingerprint = None
-        try:
-            self.reference_image_preview.load_image(path)
-            size = self.reference_image_preview.original_size
-            self._artwork_fingerprint = artwork.validate_source(
-                path, size.width(), size.height())
-        except (OSError, ValueError) as exc:
-            self.reference_image_dimensions.setText(str(exc))
-            self.artwork_status.setText(str(exc))
-            return
-        self.artwork_horizontal_confirmed.setChecked(False)
-        self.artwork_vertical_confirmed.setChecked(False)
-        self.artwork_status.setText(
-            "Source ready. Review both dimensions and pixel spans; confirm each retained measurement. "
-            "Mark not to scale if the drawing has no consistent global scale.")
-        width = self.reference_image_preview.original_size.width()
-        height = self.reference_image_preview.original_size.height()
-        self.reference_image_dimensions.setText(
-            f"Original image dimensions: {width} × {height} pixels "
-            f"(aspect ratio {width / height:.4f}:1). "
-            "The selected image's physical dimensions and drawing scale are not inferred."
-        )
-
-    def _begin_artwork_span(self, axis: str) -> None:
-        if self.reference_image_preview.image_path is None:
-            self.artwork_status.setText("Choose an image before selecting a pixel span.")
-            return
-        self._artwork_pick_axis = axis
-        self._artwork_first_point = None
-        self.artwork_status.setText(
-            f"Click both endpoints of the {axis} dimension on the image. "
-            "Then review the physical measurement and confirm it.")
-
-    def _artwork_point_selected(self, x: float, y: float) -> None:
-        axis = getattr(self, "_artwork_pick_axis", None)
-        if axis is None:
-            return
-        first = self._artwork_first_point
-        if first is None:
-            self._artwork_first_point = (x, y)
-            self.artwork_status.setText(f"First {axis} endpoint selected; click the second endpoint.")
-            return
-        span = abs(x - first[0]) if axis == "horizontal" else abs(y - first[1])
-        if span < 1:
-            self.artwork_status.setText("Endpoints are too close; select the second endpoint again.")
-            return
-        control = self.artwork_horizontal_span if axis == "horizontal" else self.artwork_vertical_span
-        control.setValue(span)
-        self._artwork_pick_axis = None
-        self._artwork_first_point = None
-        self.artwork_status.setText(
-            f"{axis.capitalize()} span: {span:.2f} source pixels. Confirm the physical measurement after review.")
-
-    def _artwork_scale_mode_changed(self, not_to_scale: bool) -> None:
-        self.artwork_status.setText(
-            "Not to scale: confirmed dimensions are stored, but no drawing scale is assigned."
-            if not_to_scale else "Scaled drawing: confirm horizontal and vertical spans; their scales must agree within 2%.")
-
-    def refresh_artwork_presets(self, selected: str | None = None) -> None:
-        current = selected or self.artwork_preset_selector.currentText()
-        self.artwork_preset_selector.blockSignals(True)
-        self.artwork_preset_selector.clear()
-        self.artwork_preset_selector.addItems(artwork.list_presets())
-        index = self.artwork_preset_selector.findText(current)
-        if index >= 0:
-            self.artwork_preset_selector.setCurrentIndex(index)
-        self.artwork_preset_selector.blockSignals(False)
-
-    def _artwork_preset_selection_changed(self, index: int) -> None:
-        if index >= 0:
-            self.load_artwork_preset()
-
-    def _artwork_dimension(self, text: QLineEdit, span: QDoubleSpinBox,
-                           checked: QCheckBox) -> artwork.Dimension | None:
-        value = text.text().strip()
-        if not value and not checked.isChecked() and span.value() == 0:
-            return None
-        return artwork.Dimension(value, span.value(), checked.isChecked())
-
-    def save_artwork_preset(self) -> bool:
-        path = self.reference_image_preview.image_path
-        if path is None or not hasattr(self, "_artwork_fingerprint"):
-            self.artwork_status.setText("Choose a local image before saving a preset.")
-            return False
-        try:
-            size = self.reference_image_preview.original_size
-            current_hash = artwork.validate_source(path, size.width(), size.height())
-            if current_hash != self._artwork_fingerprint:
-                raise ValueError("Source changed since selection; choose it again and review measurements.")
-            preset = artwork.ArtworkPreset(
-                self.artwork_name.text().strip(), str(path.resolve()), current_hash,
-                (size.width(), size.height()), self.artwork_not_to_scale.isChecked(),
-                self._artwork_dimension(self.artwork_horizontal, self.artwork_horizontal_span,
-                                        self.artwork_horizontal_confirmed),
-                self._artwork_dimension(self.artwork_vertical, self.artwork_vertical_span,
-                                        self.artwork_vertical_confirmed))
-            artwork.save_preset(preset)
-        except (OSError, ValueError) as exc:
-            self.artwork_status.setText(f"Preset not saved: {exc}")
-            return False
-        self.refresh_artwork_presets(preset.name)
-        self.load_artwork_preset()
-        self.refresh_home_references(selected=f"preset:{preset.name}")
-        self._home_reference_changed(self.home_reference.currentIndex())
-        scale = preset.millimetres_per_pixel
-        self.artwork_status.setText(
-            f"Saved '{preset.name}': " + ("not to scale." if scale is None else f"{scale:.5g} mm per image pixel."))
-        return True
-
-    def load_artwork_preset(self) -> bool:
-        name = self.artwork_preset_selector.currentText()
-        if not name:
-            self.artwork_status.setText("Select a saved artwork preset.")
-            return False
-        try:
-            preset = artwork.load_preset(name)
-        except (OSError, ValueError) as exc:
-            self.artwork_status.setText(f"Could not load preset: {exc}")
-            return False
-        self.artwork_name.setText(preset.name)
-        self.artwork_not_to_scale.setChecked(preset.not_to_scale)
-        for dimension, field, span, check in (
-            (preset.horizontal, self.artwork_horizontal, self.artwork_horizontal_span,
-             self.artwork_horizontal_confirmed),
-            (preset.vertical, self.artwork_vertical, self.artwork_vertical_span,
-             self.artwork_vertical_confirmed),
-        ):
-            field.setText(dimension.text if dimension else "")
-            span.setValue(dimension.span_px if dimension else 0)
-            check.setChecked(dimension.confirmed if dimension else False)
-        problem = preset.source_problem()
-        if problem:
-            self.reference_image_preview.clear_image()
-            self._artwork_fingerprint = None
-            self.artwork_status.setText(
-                f"{problem} Use Choose local reference image to locate it, then reconfirm dimensions and save.")
-            return False
-        self._set_artwork_source(Path(preset.source_path))
-        image_index = self.shape_selector.findData("reference:local")
-        if image_index >= 0:
-            self.shape_selector.setCurrentIndex(image_index)
-        self.artwork_horizontal_confirmed.setChecked(bool(preset.horizontal and preset.horizontal.confirmed))
-        self.artwork_vertical_confirmed.setChecked(bool(preset.vertical and preset.vertical.confirmed))
-        self.artwork_status.setText(f"Loaded '{preset.name}'. Review or edit dimensions before saving changes.")
-        return True
-
-    def duplicate_artwork_preset(self) -> bool:
-        try:
-            copy = artwork.duplicate_preset(
-                self.artwork_preset_selector.currentText(), self.artwork_name.text().strip())
-        except (OSError, ValueError) as exc:
-            self.artwork_status.setText(f"Could not duplicate preset: {exc}")
-            return False
-        self.refresh_artwork_presets(copy.name)
-        self.load_artwork_preset()
-        self.refresh_home_references(selected=f"preset:{copy.name}")
-        self._home_reference_changed(self.home_reference.currentIndex())
-        self.artwork_status.setText(f"Duplicated preset as '{copy.name}'.")
-        return True
-
-    def delete_artwork_preset(self) -> bool:
-        name = self.artwork_preset_selector.currentText()
-        if not name:
-            self.artwork_status.setText("Select a saved preset to delete.")
-            return False
-        decision = QMessageBox.question(self, "Delete artwork preset",
-                                        f"Delete preset '{name}'? The source image is kept.")
-        if decision != QMessageBox.StandardButton.Yes:
-            return False
-        try:
-            artwork.delete_preset(name)
-        except OSError as exc:
-            self.artwork_status.setText(f"Could not delete preset: {exc}")
-            return False
-        self.refresh_artwork_presets()
+    def _artwork_library_changed(self, event: str, name: str) -> None:
+        """Keep the Home choice stable across library edits and recover after deletion."""
+        previous = self.home_reference.currentData()
         self.refresh_home_references()
-        self._home_reference_changed(self.home_reference.currentIndex())
-        if self.artwork_preset_selector.count():
-            self.load_artwork_preset()
-        else:
-            self.reference_image_preview.clear_image()
-            self.artwork_name.clear()
-        self.artwork_status.setText(f"Deleted preset '{name}'. Source image was kept.")
-        return True
+        current = self.home_reference.currentData()
+        if event == "deleted" and previous == f"preset:{name}" and current != previous:
+            self._home_reference_changed(self.home_reference.currentIndex())
 
     def _update_calibration_compatibility(self) -> None:
         frame = self._loaded_calibration
@@ -2439,7 +1944,7 @@ class MainWindow(QMainWindow):
             status = "No preview selection is active."
             self.preview_interaction_status.setText(status)
         self.statusBar().clearMessage()
-        self.navigate("settings" if verification_selection else "target_library")
+        self.navigate("settings")
 
     def _record_reference_verification(self, pixel_x: float, pixel_y: float) -> None:
         frame = self._loaded_calibration
@@ -2645,7 +2150,7 @@ class MainWindow(QMainWindow):
         self.calibration_status.setText("Four corners selected. Review mapped coordinates, then confirm or cancel.")
         self.preview_interaction_status.setText("Four corners selected; review the calibration in Settings.")
         self.statusBar().showMessage("Four playfield corners selected; review mapping on Settings.")
-        self.navigate("target_library")
+        self.navigate("settings")
 
     def _build_calibration_draft(self) -> None:
         if len(self._calibration_points) != 4 or self._calibration_source_size is None:
