@@ -1205,6 +1205,11 @@ class MainWindow(QMainWindow):
                 self.cancel_preview_selection_button.hide()
                 self.preview = CalibrationPreview(page)
                 self.live_preview = self.preview  # compatibility alias; one persistent widget
+                if hasattr(self, "train_zoom_in"):
+                    self.train_zoom_in.clicked.connect(lambda: self.preview.zoom_by(1.25))
+                    self.train_zoom_out.clicked.connect(lambda: self.preview.zoom_by(0.8))
+                    self.train_zoom_reset.clicked.connect(self.preview.reset_view)
+                    self.train_pan.toggled.connect(self.preview.set_pan_mode)
                 self.preview.setText(description)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1625,10 +1630,6 @@ class MainWindow(QMainWindow):
                 split_lay.addWidget(train_panel)
                 page_layout.addWidget(split, 1)
                 self._train_binder = train_binder
-                self.train_zoom_in.clicked.connect(lambda: self.preview.zoom_by(1.25))
-                self.train_zoom_out.clicked.connect(lambda: self.preview.zoom_by(0.8))
-                self.train_zoom_reset.clicked.connect(self.preview.reset_view)
-                self.train_pan.toggled.connect(self.preview.set_pan_mode)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._preview_page_changed)
