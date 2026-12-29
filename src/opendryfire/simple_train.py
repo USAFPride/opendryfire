@@ -399,7 +399,10 @@ class SimpleTrainController:
         import cv2
         import numpy as np
 
-        if self.state.phase in (TrainPhase.COLLECTING, TrainPhase.DONE):
+        # Never draw if the user turned the overlay off.
+        if not getattr(self.state, "show_overlay", True):
+            return frame
+        if self.state.phase in (TrainPhase.DELAYING, TrainPhase.COLLECTING, TrainPhase.DONE):
             return frame
         if self.state.lock is None or self.state.lock.frame is None:
             return frame
@@ -627,10 +630,10 @@ def build_train_panel(parent):
     layout.addWidget(status)
     layout.addWidget(QLabel("Drill", panel))
     layout.addWidget(drill_edit)
-    layout.addWidget(ordered)
-    layout.addWidget(repeat)
-    layout.addWidget(show_overlay)
-    layout.addWidget(keep_hits)
+    opts = QHBoxLayout()
+    for w in (ordered, repeat, show_overlay, keep_hits):
+        opts.addWidget(w)
+    layout.addLayout(opts)
     layout.addLayout(row)
     layout.addWidget(clock)
     layout.addWidget(hits)
@@ -698,6 +701,9 @@ def build_train_panel(parent):
         def on_overlay(checked: bool) -> None:
             controller.state.show_overlay = bool(checked)
             controller._emit()
+            # Force the preview to redraw so the change is immediate.
+            if hasattr(window, "preview") and getattr(window.preview, "update", None):
+                window.preview.update()
 
         def on_clear_hits() -> None:
             controller.state.hit_pixels = []
