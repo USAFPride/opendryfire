@@ -190,6 +190,9 @@ class SimpleTrainController:
             self.state.status = "Start the camera first."
             self._emit()
             return
+        # Clear any existing lock so the overlay disappears while re-locking.
+        self.state.lock = None
+        self.state.lock_problems = []
         self.state.corners.clear()
         self.state.phase = TrainPhase.LOCKING
         self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the head box (1/4)."
@@ -426,7 +429,7 @@ class SimpleTrainController:
                 zpts = np.array(zpts, dtype=np.int32)
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.65, out, 0.35, 0, out)
+                cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
                 cv2.polylines(out, [zpts], True, color, 3)
                 # label
                 lx, ly = tf.to_image(cx, cy)
@@ -446,7 +449,7 @@ class SimpleTrainController:
                 zpts = np.array(zpts, dtype=np.int32)
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.65, out, 0.35, 0, out)
+                cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
                 cv2.polylines(out, [zpts], True, color, 3)
                 lx, ly = tf.to_image(cx, cy)
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
