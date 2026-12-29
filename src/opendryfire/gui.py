@@ -1546,8 +1546,9 @@ class MainWindow(QMainWindow):
                         "confirm_calibration_button", "cancel_calibration_button",
                         "calibration_status", "calibration_detail",
                         "calibration_compatibility", "verification_group",
-                        "backup_preferences_button", "restore_backup_button",
-                        "open_profiles_button",
+                        "backup_preferences_button", "import_preferences_button",
+                        "diagnostics_open_preview_button", "diagnostics_open_profiles_button",
+                        "illumination_timestamps",
                     ):
                         _w = getattr(self, _name, None)
                         if _w is not None:
