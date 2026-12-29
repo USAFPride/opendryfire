@@ -455,7 +455,7 @@ def build_train_panel(parent):
     binder(main_window) connects buttons to a SimpleTrainController stored on
     the window as ``_simple_train``.
     """
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import (
         QCheckBox,
         QHBoxLayout,
@@ -508,16 +508,13 @@ def build_train_panel(parent):
     layout.addWidget(hits)
 
     def binder(window) -> SimpleTrainController:
-        controller = SimpleTrainController(
-            on_change=lambda s: _refresh(s),
-        )
-        window._simple_train = controller
-
         def _refresh(s: SimpleTrainState) -> None:
             status.setText(s.status)
             locking = s.phase == TrainPhase.LOCKING
             cancel_btn.setEnabled(locking)
-            lock_btn.setEnabled(s.phase not in (TrainPhase.DELAYING, TrainPhase.COLLECTING))
+            lock_btn.setEnabled(
+                s.phase not in (TrainPhase.DELAYING, TrainPhase.COLLECTING)
+            )
             start_drill.setEnabled(
                 s.phase in (TrainPhase.READY, TrainPhase.DONE)
                 and s.lock is not None
@@ -535,8 +532,11 @@ def build_train_panel(parent):
             else:
                 hits.setText("")
 
+        # Build controller only after _refresh exists — __init__ emits via try_load_lock.
+        controller = SimpleTrainController(on_change=_refresh)
+        window._simple_train = controller
+
         def on_start_cam() -> None:
-            # Prefer Home start path so camera selection stays consistent.
             if hasattr(window, "start_preview"):
                 window.navigate("train")
                 window.start_preview()
