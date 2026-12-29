@@ -809,7 +809,12 @@ def build_train_panel(parent):
     layout.addWidget(drill_edit)
 
     ordered = QCheckBox("Require order", panel)
-    layout.addWidget(ordered)
+    limited = QCheckBox("Limited", panel)
+    limited.setChecked(True)
+    row = QHBoxLayout()
+    row.addWidget(ordered)
+    row.addWidget(limited)
+    layout.addLayout(row)
 
     note = QLabel("body = -0/-1/-3 · head = head box · off target = -5", panel)
     note.setWordWrap(True)
@@ -955,6 +960,9 @@ def build_train_panel(parent):
 
         def on_start() -> None:
             err = controller.set_drill_text(drill_edit.text(), ordered=ordered.isChecked())
+        if not hasattr(controller, "_timing"):
+            controller._timing = {}
+        controller._timing["limited"] = limited.isChecked()
             if err:
                 status.setText(err)
                 return
