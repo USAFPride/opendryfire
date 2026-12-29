@@ -1776,7 +1776,7 @@ class MainWindow(QMainWindow):
         self._gui_preferences = prefs
 
     def _home_page_changed(self, row: int) -> None:
-        if row == PAGE_IDS["home"]:
+        if "home" in PAGE_IDS and row == PAGE_IDS["home"]:
             self.refresh_home_references()
 
     def _start_home_recording(self) -> None:
