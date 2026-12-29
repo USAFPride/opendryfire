@@ -399,6 +399,7 @@ class ArtworkEditor(QWidget):
         choice = selected if selected is not None else self.preset_selector.currentText()
         self.preset_selector.blockSignals(True)
         self.preset_selector.clear()
+        artwork.seed_uspsa_preset(self.preset_root)
         self.preset_selector.addItems(artwork.list_presets(self.preset_root))
         index = self.preset_selector.findText(choice)
         if index >= 0:
