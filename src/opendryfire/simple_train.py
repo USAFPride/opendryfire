@@ -405,6 +405,34 @@ class SimpleTrainController:
         self._emit()
 
 
+
+    def _save_run(self) -> None:
+        """Append the finished string to ~/.dryfire/results.jsonl."""
+        import json
+        from datetime import datetime, timezone
+        if not self.state.hits:
+            return
+        path = self.root / "results.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        draw = self.state.hits[0].time_s
+        total_time = max(h.time_s for h in self.state.hits)
+        total_pts = sum(h.points for h in self.state.hits)
+        record = {
+            "when": datetime.now(timezone.utc).isoformat(),
+            "drill": self.state.drill.text if self.state.drill else "",
+            "draw_s": round(draw, 3),
+            "time_s": round(total_time, 3),
+            "points": total_pts,
+            "combined": round(total_time + abs(total_pts), 3),
+            "hits": [
+                {"zone": h.zone, "points": h.points, "time_s": round(h.time_s, 3),
+                 "accepted": h.accepted}
+                for h in self.state.hits
+            ],
+        }
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+
     def draw_overlay(self, frame):
         """Draw the locked target zones onto the camera frame so alignment is visible.
 
@@ -652,6 +680,7 @@ class SimpleTrainController:
         self.state.hits = hits
         self.state.progress = progress
         self.state.phase = TrainPhase.DONE
+        self._save_run()
         accepted = sum(1 for h in hits if h.accepted)
         elapsed = ""
         if self.state.beep_wall is not None and self.state.last_hit_wall is not None:
@@ -676,7 +705,7 @@ def build_train_panel(parent):
         QMenu, QWidgetAction, QTableWidget, QTableWidgetItem,
         QHeaderView, QGroupBox,
     )
-    from .simple_drill import IDPA_5X5
+    from .simple_drill import IDPA_5X5, MOZAMBIQUE
 
     WARMUP = "3 body + 1 head"
 
@@ -705,6 +734,7 @@ def build_train_panel(parent):
     # Stage
     stage = QComboBox(panel)
     stage.addItem("Warmup", {"text": WARMUP, "ordered": False, "note": "body = -0/-1/-3, head = head box"})
+    stage.addItem(MOZAMBIQUE["name"], MOZAMBIQUE)
     for s in IDPA_5X5:
         stage.addItem(f"5x5 {s['name']}", s)
     stage.addItem("Custom", None)
@@ -798,23 +828,26 @@ def build_train_panel(parent):
                 clock.setText(f"{time.time() - s.beep_wall:.2f}s")
             else:
                 clock.setText("")
-            table.setColumnCount(3)
-            table.setHorizontalHeaderLabels(["Zone", "Score", "Time"])
+            table.setColumnCount(4)
+            table.setHorizontalHeaderLabels(["Zone", "Score", "Draw", "Time"])
             table.verticalHeader().setVisible(False)
             table.setRowCount(len(s.hits) + (1 if s.hits else 0))
             total_pts = 0
             total_time = 0.0
+            draw = s.hits[0].time_s if s.hits else 0.0
             for i, h in enumerate(s.hits):
                 table.setItem(i, 0, QTableWidgetItem(h.zone))
                 table.setItem(i, 1, QTableWidgetItem(str(h.points)))
-                table.setItem(i, 2, QTableWidgetItem(f"{h.time_s:.2f}"))
+                table.setItem(i, 2, QTableWidgetItem(f"{draw:.2f}" if i == 0 else ""))
+                table.setItem(i, 3, QTableWidgetItem(f"{h.time_s:.2f}"))
                 total_pts += h.points
                 total_time = max(total_time, h.time_s)
             if s.hits:
                 combined = total_time + abs(total_pts)
                 table.setItem(len(s.hits), 0, QTableWidgetItem("Total"))
                 table.setItem(len(s.hits), 1, QTableWidgetItem(f"{total_pts}  ({combined:.2f})"))
-                table.setItem(len(s.hits), 2, QTableWidgetItem(f"{total_time:.2f}"))
+                table.setItem(len(s.hits), 2, QTableWidgetItem(f"{draw:.2f}"))
+                table.setItem(len(s.hits), 3, QTableWidgetItem(f"{total_time:.2f}"))
 
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
@@ -824,9 +857,15 @@ def build_train_panel(parent):
             show_overlay.setChecked(False)
 
         def on_start_cam() -> None:
+            if start_cam.text() == "Stop camera":
+                if hasattr(window, "stop_preview"):
+                    window.stop_preview()
+                start_cam.setText("Start camera")
+                return
             if hasattr(window, "start_preview"):
                 window.navigate("train")
                 window.start_preview()
+                start_cam.setText("Stop camera")
 
         def on_lock() -> None:
             controller.begin_lock()
