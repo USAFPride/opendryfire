@@ -1032,6 +1032,55 @@ class WebcamCaptureWorker(QThread):
             _LOG.debug("Preview run exiting worker=%#x %s", id(self), _thread_identity())
 
 
+
+class _TargetReplay(QWidget):
+    """Draws a saved string on a target outline, shots numbered in order."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._hits: list[dict] = []
+        self._target = "idpa"
+        self.setMinimumWidth(220)
+
+    def set_run(self, record: dict) -> None:
+        self._hits = list(record.get("hits") or [])
+        self._target = record.get("target", "idpa")
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        # Target box, 18x30-ish aspect.
+        aspect = 18 / 30 if self._target == "idpa" else 17.72 / 29.53
+        box_h = h - 24
+        box_w = box_h * aspect
+        if box_w > w - 16:
+            box_w = w - 16
+            box_h = box_w / aspect
+        left = (w - box_w) / 2
+        top = 12
+        painter.setPen(QPen(QColor(180, 140, 90), 2))
+        painter.setBrush(QColor(196, 154, 108))
+        painter.drawRect(QRectF(left, top, box_w, box_h))
+        # Head box.
+        head_h = box_h * (6 / 30 if self._target == "idpa" else 5.91 / 29.53)
+        head_w = box_w * (6 / 18 if self._target == "idpa" else 5.91 / 17.72)
+        painter.drawRect(QRectF(left + (box_w - head_w) / 2, top, head_w, head_h))
+        # Shots. Target origin is center; +y is up.
+        half_w = 9.0 if self._target == "idpa" else 8.86
+        half_h = 15.0 if self._target == "idpa" else 14.765
+        painter.setPen(QPen(QColor(220, 40, 40), 2))
+        for i, hit in enumerate(self._hits, 1):
+            x = hit.get("x", 0.0)
+            y = hit.get("y", 0.0)
+            px = left + (x + half_w) / (2 * half_w) * box_w
+            py = top + (half_h - y) / (2 * half_h) * box_h
+            painter.drawEllipse(QPointF(px, py), 7, 7)
+            painter.drawText(QRectF(px + 8, py - 8, 24, 16), str(i))
+        painter.end()
+
+
 class MainWindow(QMainWindow):
     @staticmethod
     def _available_screen(frame: QRect, available: list[QRect]) -> QRect | None:
@@ -1632,8 +1681,18 @@ class MainWindow(QMainWindow):
                         QHeaderView.ResizeMode.Stretch)
                     runs_refresh = QPushButton("Refresh", runs_page)
                     runs_refresh.clicked.connect(self.refresh_train_runs)
-                    runs_layout.addWidget(runs_refresh)
-                    runs_layout.addWidget(self.train_runs_table, 1)
+                    split = QSplitter(Qt.Orientation.Horizontal, runs_page)
+                    left = QWidget(split)
+                    left_lay = QVBoxLayout(left)
+                    left_lay.addWidget(runs_refresh)
+                    left_lay.addWidget(self.train_runs_table, 1)
+                    self.train_replay = _TargetReplay(split)
+                    split.addWidget(left)
+                    split.addWidget(self.train_replay)
+                    split.setStretchFactor(0, 3)
+                    split.setStretchFactor(1, 2)
+                    runs_layout.addWidget(split, 1)
+                    self.train_runs_table.cellClicked.connect(self._show_train_run)
                     self.results_tabs.addTab(runs_page, "Train runs")
                     self.refresh_train_runs()
                     self.generic_results_group.hide()
@@ -2389,6 +2448,25 @@ class MainWindow(QMainWindow):
             return
         self.generic_result_detail.setText(f"Exported {len(records)} generic results.")
 
+
+
+    def _show_train_run(self, row: int, _col: int) -> None:
+        import json
+        from pathlib import Path
+        path = Path.home() / ".dryfire" / "results.jsonl"
+        if not path.exists():
+            return
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        rows.reverse()
+        if 0 <= row < len(rows):
+            self.train_replay.set_run(rows[row])
 
     def refresh_train_runs(self) -> None:
         """Show saved Train strings from ~/.dryfire/results.jsonl."""
