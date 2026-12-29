@@ -292,7 +292,7 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
             "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
                           [cx + hw, cy + hh], [cx - hw, cy + hh]],
             "area_name": name, "default_arcade_points": points,
-            "visible": True, "locked": False,
+            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
         }
     geometry = [
         rect("head", 0, 29.53 / 2 - 2.955, 5.91, 5.91, 5),
@@ -346,7 +346,7 @@ def seed_idpa_preset(root: Path | None = None) -> None:
             "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
                           [cx + hw, cy + hh], [cx - hw, cy + hh]],
             "area_name": name, "default_arcade_points": 0,
-            "visible": True, "locked": False,
+            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
         }
 
     def circle(name, cx_in, cy_in, r_in):
@@ -357,7 +357,7 @@ def seed_idpa_preset(root: Path | None = None) -> None:
             "key": name, "kind": "circle",
             "points_px": [[cx, cy], [cx + r, cy]],
             "area_name": name, "default_arcade_points": 0,
-            "visible": True, "locked": False,
+            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
         }
 
     head_cy = H_in / 2 - 3.0
