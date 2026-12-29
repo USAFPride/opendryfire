@@ -1117,7 +1117,7 @@ class MainWindow(QMainWindow):
                 page_layout.addWidget(scroll)
                 self.page_scroll_areas[title] = scroll
                 page_layout = content_layout
-            if title == "Home":
+            if title == "Train":
                 self.home_reference = QComboBox(page)
                 self.home_reference.setObjectName("homeReference")
                 self.home_reference.setAccessibleName("Target selection")
