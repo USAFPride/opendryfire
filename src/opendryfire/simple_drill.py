@@ -16,6 +16,18 @@ body → A, head → A-head.
 
 from __future__ import annotations
 
+
+# Default stage: IDPA 5x5 Classifier (25 rounds).
+# Draw, hands, and reload cannot be detected — scored as shots on paper.
+# A head still required with a hit in the body is a -5.
+IDPA_5X5 = (
+    {"name": "String 1", "text": "5 body", "note": "both hands, body center"},
+    {"name": "String 2", "text": "5 body", "note": "dominant hand only, body center"},
+    {"name": "String 3", "text": "5 body, reload, 5 body", "note": "slide-lock reload"},
+    {"name": "String 4", "text": "4 body + 1 head", "note": "4 body then 1 head"},
+)
+
+
 import re
 from dataclasses import dataclass, field
 
