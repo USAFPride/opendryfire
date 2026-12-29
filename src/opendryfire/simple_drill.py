@@ -161,6 +161,8 @@ def parse_drill(
     """Parse a short drill string into a SimpleDrill."""
     if type(text) is not str or not text.strip():
         raise ValueError("drill text is required, e.g. '3 body + 1 head'")
+    # Reload cannot be detected. Treat it as a separator and sum the shots.
+    text = re.sub(r"\breloads?\b", " ", text, flags=re.IGNORECASE)
     matches = list(_TOKEN.finditer(text))
     if not matches:
         raise ValueError(
