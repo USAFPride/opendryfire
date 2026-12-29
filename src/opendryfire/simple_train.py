@@ -479,6 +479,36 @@ class SimpleTrainController:
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
         return out
 
+
+    def _in_target_region(self, x: float, y: float) -> bool:
+        """True if the pixel is inside the locked target expanded by 1/3 width.
+
+        Filters far-away noise while still accepting near misses.
+        """
+        lock = self.state.lock
+        if lock is None or lock.frame is None:
+            return True
+        tf = lock.frame
+        target = self.target()
+        hw = target.printed_width / 2
+        hh = target.printed_height / 2
+        pad = target.printed_width / 3
+        # Four corners of the expanded rectangle in target inches.
+        corners = [
+            (-hw - pad, hh + pad),
+            (hw + pad, hh + pad),
+            (hw + pad, -hh - pad),
+            (-hw - pad, -hh - pad),
+        ]
+        pts = []
+        for tx, ty in corners:
+            ix, iy = tf.to_image(tx, ty)
+            pts.append((ix, iy))
+        # Axis-aligned bounds of those projected corners.
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return min(xs) <= x <= max(xs) and min(ys) <= y <= max(ys)
+
     def on_frame(self, frame, timestamp: float) -> None:
         """Feed a live BGR frame. Call from the preview path."""
         self._last_frame = frame
@@ -518,7 +548,10 @@ class SimpleTrainController:
             blobs = fallback.find_blobs(frame, timestamp)
         if blobs:
             best = max(blobs, key=lambda b: b.area)
-            self.last_laser_pixel = (best.x, best.y)
+            if self._in_target_region(best.x, best.y):
+                self.last_laser_pixel = (best.x, best.y)
+            else:
+                self.last_laser_pixel = None
         else:
             self.last_laser_pixel = None
         if self.state.phase != TrainPhase.COLLECTING or self._detector is None:
@@ -536,6 +569,8 @@ class SimpleTrainController:
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
     ) -> None:
         if self.state.lock is None or self.state.progress is None:
+            return
+        if not self._in_target_region(x_px, y_px):
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         self._flashes.append((t, x_in, y_in, drift, frames))
