@@ -353,8 +353,8 @@ class SimpleTrainController:
         # More permissive for darker rooms and short SIRT pulses.
         if cfg.bright_threshold >= 240:
             cfg = DetectorConfig(
-                bright_threshold=max(200, cfg.bright_threshold - 40),
-                red_margin=max(30.0, cfg.red_margin - 20.0),
+                bright_threshold=max(160, cfg.bright_threshold - 70),
+                red_margin=max(12.0, cfg.red_margin - 40.0),
                 min_area=max(1, cfg.min_area - 1),
                 max_area=cfg.max_area,
                 dilate_px=cfg.dilate_px,
