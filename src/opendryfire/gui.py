@@ -3252,6 +3252,10 @@ class MainWindow(QMainWindow):
             return
         metrics = self._preview_metrics
         gui_started = time.perf_counter() if metrics is not None else 0.0
+        ctrl = getattr(self, "_simple_train", None)
+        if ctrl is not None and getattr(ctrl, "_frame_size", None) is None:
+            h, w = frame.shape[:2]
+            ctrl.set_camera_live(camera_name="preview", width=w, height=h)
         if self._illumination_session_active:
             try:
                 self._illumination.add_frame(frame, time.monotonic())
