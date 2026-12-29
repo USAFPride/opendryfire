@@ -485,13 +485,14 @@ class SimpleTrainController:
         # Live circle follows the laser anywhere. Thresholds come from the
         # sensitivity slider so 0 is strict and 100 is permissive.
         s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
+        # Primary tracker: slider controls both brightness and margin.
         tracker = getattr(self, "_tracker", None)
         tracker_s = getattr(self, "_tracker_s", None)
         if tracker is None or tracker_s != s:
             tracker = LaserDetector(DetectorConfig(
-                bright_threshold=int(250 - s * 0.9),   # 250 .. 160
-                red_margin=50.0 - s * 0.4,             # 50 .. 10
-                min_area=2 if s < 70 else 1,
+                bright_threshold=int(245 - s * 0.7),   # 245 .. 175
+                red_margin=45.0 - s * 0.3,             # 45 .. 15
+                min_area=1,
                 max_area=4000,
                 dilate_px=3,
                 gap_frames=1,
@@ -499,6 +500,22 @@ class SimpleTrainController:
             self._tracker = tracker
             self._tracker_s = s
         blobs = tracker.find_blobs(frame, timestamp)
+        # Fallback: a very bright spot with a low red margin. Catches the
+        # laser on a light wall where the camera washes the color toward white,
+        # without lowering the bar for dim noise.
+        if not blobs:
+            fallback = getattr(self, "_tracker_fb", None)
+            if fallback is None:
+                fallback = LaserDetector(DetectorConfig(
+                    bright_threshold=230,
+                    red_margin=4.0,
+                    min_area=1,
+                    max_area=80,
+                    dilate_px=2,
+                    gap_frames=1,
+                ))
+                self._tracker_fb = fallback
+            blobs = fallback.find_blobs(frame, timestamp)
         if blobs:
             best = max(blobs, key=lambda b: b.area)
             self.last_laser_pixel = (best.x, best.y)
