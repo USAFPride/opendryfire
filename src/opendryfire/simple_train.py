@@ -61,6 +61,12 @@ class SimpleTrainState:
     hits: list[TrainHit] = field(default_factory=list)
     status: str = "Start the camera, then lock the target."
     delay_remaining: float = 0.0
+    show_overlay: bool = True
+    # Persistent hit markers (image pixels) until cleared.
+    hit_pixels: list[tuple[float, float]] = field(default_factory=list)
+    # Wall-clock times for the beep-to-last-hit clock.
+    beep_wall: float | None = None
+    last_hit_wall: float | None = None
 
 
 class SimpleTrainController:
@@ -361,6 +367,9 @@ class SimpleTrainController:
         self._listen_s = max(8.0, 2.5 * self.state.drill.total_hits)
         self._detector = self._load_detector()
         self._flashes.clear()
+        self.state.hit_pixels = []
+        self.state.beep_wall = time.time()
+        self.state.last_hit_wall = None
         self.state.progress = DrillProgress(self.state.drill)
         self.state.hits.clear()
         self.state.phase = TrainPhase.COLLECTING
@@ -489,6 +498,8 @@ class SimpleTrainController:
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         self._flashes.append((t, x_in, y_in, drift, frames))
+        self.state.hit_pixels.append((x_px, y_px))
+        self.state.last_hit_wall = time.time()
         zone, _pts = self.target().score(x_in, y_in)
         # Provisional — final accept after click fusion at end of window.
         self.state.status = (
@@ -541,9 +552,13 @@ class SimpleTrainController:
         self.state.progress = progress
         self.state.phase = TrainPhase.DONE
         accepted = sum(1 for h in hits if h.accepted)
+        elapsed = ""
+        if self.state.beep_wall is not None and self.state.last_hit_wall is not None:
+            dt = self.state.last_hit_wall - self.state.beep_wall
+            elapsed = f"  {dt:.2f}s beep→last"
         self.state.status = (
             f"Done — {accepted}/{self.state.drill.total_hits} counted. "
-            f"{progress.status_line()}"
+            f"{progress.status_line()}{elapsed}"
         )
         if self.state.drill.repeat:
             self.state.status += "  Press Start to repeat."
@@ -585,6 +600,10 @@ def build_train_panel(parent):
 
     ordered = QCheckBox("Require listed order", panel)
     repeat = QCheckBox("Repeat after each string", panel)
+    show_overlay = QCheckBox("Show overlay", panel)
+    show_overlay.setChecked(True)
+    keep_hits = QCheckBox("Keep hits on target", panel)
+    keep_hits.setChecked(True)
 
     row = QHBoxLayout()
     start_cam = QPushButton("Start camera", panel)
@@ -593,8 +612,12 @@ def build_train_panel(parent):
     start_drill.setDefault(True)
     cancel_btn = QPushButton("Cancel lock", panel)
     cancel_btn.setEnabled(False)
-    for b in (start_cam, lock_btn, start_drill, cancel_btn):
+    clear_hits = QPushButton("Clear hits", panel)
+    for b in (start_cam, lock_btn, start_drill, cancel_btn, clear_hits):
         row.addWidget(b)
+
+    clock = QLabel("", panel)
+    clock.setObjectName("simpleTrainClock")
 
     hits = QLabel("", panel)
     hits.setObjectName("simpleTrainHits")
@@ -606,7 +629,10 @@ def build_train_panel(parent):
     layout.addWidget(drill_edit)
     layout.addWidget(ordered)
     layout.addWidget(repeat)
+    layout.addWidget(show_overlay)
+    layout.addWidget(keep_hits)
     layout.addLayout(row)
+    layout.addWidget(clock)
     layout.addWidget(hits)
 
     def binder(window) -> SimpleTrainController:
@@ -622,6 +648,12 @@ def build_train_panel(parent):
                 and s.lock is not None
                 and not s.lock_problems
             )
+            if s.beep_wall is not None and s.last_hit_wall is not None:
+                clock.setText(f"Beep → last hit: {s.last_hit_wall - s.beep_wall:.2f}s")
+            elif s.beep_wall is not None and s.phase == TrainPhase.COLLECTING:
+                clock.setText(f"Beep → … {time.time() - s.beep_wall:.2f}s")
+            else:
+                clock.setText("")
             if s.hits:
                 lines = [
                     f"{'OK' if h.accepted else '—'}  {h.zone:7s}  "
@@ -663,10 +695,28 @@ def build_train_panel(parent):
                 return
             controller.start_drill()
 
+        def on_overlay(checked: bool) -> None:
+            controller.state.show_overlay = bool(checked)
+            controller._emit()
+
+        def on_clear_hits() -> None:
+            controller.state.hit_pixels = []
+            controller.state.hits = []
+            controller.state.last_hit_wall = None
+            controller._emit()
+
+        def on_start_hide() -> None:
+            # Overlay vanishes the moment Start is clicked.
+            controller.state.show_overlay = False
+            show_overlay.setChecked(False)
+            on_start()
+
         start_cam.clicked.connect(on_start_cam)
         lock_btn.clicked.connect(on_lock)
         cancel_btn.clicked.connect(on_cancel)
-        start_drill.clicked.connect(on_start)
+        start_drill.clicked.connect(on_start_hide)
+        show_overlay.toggled.connect(on_overlay)
+        clear_hits.clicked.connect(on_clear_hits)
 
         timer = QTimer(panel)
         timer.setInterval(100)
