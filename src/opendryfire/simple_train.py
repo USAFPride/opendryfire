@@ -561,9 +561,18 @@ class SimpleTrainController:
             if problem:
                 self.state.status = problem
         shot = self._detector.push(frame, timestamp)
-        if shot is None:
+        if shot is not None:
+            self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
             return
-        self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
+        # Scoring detector missed it. If the live tracker sees an in-region
+        # laser, record it directly so off-target misses still count.
+        if self.last_laser_pixel is not None and self._in_target_region(*self.last_laser_pixel):
+            x, y = self.last_laser_pixel
+            # Debounce: only record if we haven't just recorded this spot.
+            last = getattr(self, "_last_fallback_t", 0.0)
+            if timestamp - last > 0.12:
+                self._last_fallback_t = timestamp
+                self._record_flash(timestamp, x, y, 0.0, 1)
 
     def _record_flash(
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
