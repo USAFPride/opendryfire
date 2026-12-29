@@ -3489,7 +3489,6 @@ class MainWindow(QMainWindow):
                 markers.extend(ctrl.state.hit_pixels)
             if show_misses and getattr(ctrl.state, "miss_pixels", None):
                 markers.extend(ctrl.state.miss_pixels)
-                    markers.extend(ctrl.state.miss_pixels)
             # Project the locked IDPA zones onto the live view so alignment is visible.
             if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
                 try:
