@@ -399,7 +399,7 @@ class SimpleTrainController:
             ix, iy = tf.to_image(x, y)
             pts.append([int(round(ix)), int(round(iy))])
         pts = np.array(pts, dtype=np.int32)
-        cv2.polylines(out, [pts], True, (0, 255, 255), 2)  # cyan outer
+        cv2.polylines(out, [pts], True, (0, 255, 255), 3)  # cyan outer
 
         # Zones
         colors = {
@@ -426,8 +426,8 @@ class SimpleTrainController:
                 zpts = np.array(zpts, dtype=np.int32)
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.35, out, 0.65, 0, out)
-                cv2.polylines(out, [zpts], True, color, 2)
+                cv2.addWeighted(overlay, 0.65, out, 0.35, 0, out)
+                cv2.polylines(out, [zpts], True, color, 3)
                 # label
                 lx, ly = tf.to_image(cx, cy)
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
@@ -446,8 +446,8 @@ class SimpleTrainController:
                 zpts = np.array(zpts, dtype=np.int32)
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.35, out, 0.65, 0, out)
-                cv2.polylines(out, [zpts], True, color, 2)
+                cv2.addWeighted(overlay, 0.65, out, 0.35, 0, out)
+                cv2.polylines(out, [zpts], True, color, 3)
                 lx, ly = tf.to_image(cx, cy)
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
