@@ -519,9 +519,13 @@ class SimpleTrainController:
         assert self.state.drill is not None
         progress = DrillProgress(self.state.drill)
         hits: list[TrainHit] = []
-        pairs = pair_events(self._flashes, clicks_wall)
+        # Prefer a matched click when one is present, but accept the laser flash
+        # alone. SIRT strings can be faster than the microphone can resolve, and
+        # the detector was originally tuned for real pistols that cannot fire
+        # again until the slide cycles.
+        pairs = pair_events(self._flashes, clicks_wall, window=0.25)
         for flash, click in pairs:
-            if flash is None or click is None:
+            if flash is None:
                 continue
             _t, x_in, y_in, _d, _f = flash
             zone, _pts = self.target().score(x_in, y_in)
