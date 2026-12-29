@@ -20,6 +20,8 @@ from __future__ import annotations
 # Default stage: IDPA 5x5 Classifier (25 rounds).
 # Draw, hands, and reload cannot be detected — scored as shots on paper.
 # A head still required with a hit in the body is a -5.
+MOZAMBIQUE = {"name": "Mozambique", "text": "2 body + 1 head", "ordered": True, "note": "2 body then 1 head"}
+
 IDPA_5X5 = (
     {"name": "String 1", "text": "5 body", "note": "both hands, body center"},
     {"name": "String 2", "text": "5 body", "note": "dominant hand only, body center"},
