@@ -126,8 +126,14 @@ class SimpleTrainController:
 
     def target(self) -> ScaledTarget:
         key = self.target_key if self.target_key in TARGETS else "idpa"
+        # Prefer a saved artwork preset so the user's edited zones score.
+        from .targets import from_artwork
+        preset_name = {"uspsa": "USPSA", "idpa": "IDPA"}.get(key, key.upper())
+        spec = from_artwork(preset_name, self.root)
+        if spec is None:
+            spec = TARGETS[key]
         return ScaledTarget(
-            TARGETS[key],
+            spec,
             scale=self.scale,
             stand_distance_ft=self.stand_distance_ft,
         )
