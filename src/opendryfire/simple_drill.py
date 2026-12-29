@@ -233,6 +233,9 @@ class DrillProgress:
         # IDPA: body is -0/-1/-3 (stored as "-0"); head box is the circle
         # ("head", 0) or the rest of the square ("head-1", -1).
         match = zone
+        # Head still required and the hit landed in the body: full -5, not a body hit.
+        if zone in ("-0", "-1", "-3", "head-1") and "head" in remaining and "-0" not in remaining:
+            return False, "miss (-5): head required, hit body"
         if zone in ("-0", "-1", "-3") and "-0" in remaining:
             match = "-0"
         elif zone in ("head", "head-1") and "head" in remaining:
