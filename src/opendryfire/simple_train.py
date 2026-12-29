@@ -628,10 +628,8 @@ class SimpleTrainController:
             blobs = fallback.find_blobs(frame, timestamp)
         if blobs:
             best = max(blobs, key=lambda b: b.area)
-            if self._in_target_region(best.x, best.y):
-                self.last_laser_pixel = (best.x, best.y)
-            else:
-                self.last_laser_pixel = None
+            # Always show the laser circle, on or off the target.
+            self.last_laser_pixel = (best.x, best.y)
         else:
             self.last_laser_pixel = None
         if self.state.phase != TrainPhase.COLLECTING or self._detector is None:
