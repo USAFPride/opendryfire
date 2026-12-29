@@ -510,6 +510,17 @@ class SimpleTrainController:
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
                 cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
+            elif zone.kind == "poly" and zone.poly:
+                zpts = []
+                for x, y in zone.poly:
+                    ix, iy = tf.to_image(x * target.scale, y * target.scale)
+                    zpts.append([int(round(ix)), int(round(iy))])
+                if len(zpts) >= 3:
+                    zpts = np.array(zpts, dtype=np.int32)
+                    overlay = out.copy()
+                    cv2.fillPoly(overlay, [zpts], color)
+                    cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
+                    cv2.polylines(out, [zpts], True, color, 1)
                 cv2.polylines(out, [zpts], True, color, 1)
                 # label
                 lx, ly = tf.to_image(cx, cy)
