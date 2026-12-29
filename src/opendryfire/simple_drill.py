@@ -84,8 +84,8 @@ class SimpleDrill:
     requirements: tuple[DrillRequirement, ...]
     ordered: bool = False
     repeat: bool = False
-    delay_min_s: float = 5.0
-    delay_max_s: float = 10.0
+    delay_min_s: float = 3.0
+    delay_max_s: float = 6.0
     label: str = ""
 
     def __post_init__(self) -> None:
@@ -156,7 +156,7 @@ def parse_drill(
     *,
     ordered: bool = False,
     repeat: bool = False,
-    delay_min_s: float = 5.0,
+    delay_min_s: float = 3.0,
     delay_max_s: float = 6.0,
     target_key: str = "uspsa",
 ) -> SimpleDrill:
