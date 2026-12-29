@@ -65,6 +65,8 @@ class SimpleTrainState:
     show_hits: bool = True
     # Persistent hit markers (image pixels) until cleared.
     hit_pixels: list[tuple[float, float]] = field(default_factory=list)
+    miss_pixels: list[tuple[float, float]] = field(default_factory=list)
+    show_misses: bool = True
     # Wall-clock times for the beep-to-last-hit clock.
     beep_wall: float | None = None
     last_hit_wall: float | None = None
@@ -369,6 +371,7 @@ class SimpleTrainController:
         self._detector = self._load_detector()
         self._flashes.clear()
         self.state.hit_pixels = []
+        self.state.miss_pixels = []
         self.state.beep_wall = time.time()
         self.state.last_hit_wall = None
         self.state.progress = DrillProgress(self.state.drill)
@@ -502,9 +505,12 @@ class SimpleTrainController:
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         self._flashes.append((t, x_in, y_in, drift, frames))
-        self.state.hit_pixels.append((x_px, y_px))
         self.state.last_hit_wall = time.time()
         zone, _pts = self.target().score(x_in, y_in)
+        if zone == "-5":
+            self.state.miss_pixels.append((x_px, y_px))
+        else:
+            self.state.hit_pixels.append((x_px, y_px))
         # Provisional — final accept after click fusion at end of window.
         self.state.status = (
             f"Seen {zone} ({x_in:+.1f},{y_in:+.1f}) — "
@@ -612,6 +618,8 @@ def build_train_panel(parent):
     show_overlay = QCheckBox("Show overlay", panel)
     show_overlay.setChecked(True)
     show_hits = QCheckBox("Show hits", panel)
+    show_misses = QCheckBox("Show misses", panel)
+    show_misses.setChecked(True)
     show_hits.setChecked(True)
 
     row = QHBoxLayout()
@@ -637,7 +645,7 @@ def build_train_panel(parent):
     layout.addWidget(QLabel("Drill", panel))
     layout.addWidget(drill_edit)
     opts = QHBoxLayout()
-    for w in (ordered, repeat, show_overlay, show_hits):
+    for w in (ordered, repeat, show_overlay, show_hits, show_misses):
         opts.addWidget(w)
     layout.addLayout(opts)
     layout.addLayout(row)
@@ -716,6 +724,12 @@ def build_train_panel(parent):
             if hasattr(window, "preview") and getattr(window.preview, "update", None):
                 window.preview.update()
 
+        def on_show_misses(checked: bool) -> None:
+            controller.state.show_misses = bool(checked)
+            controller._emit()
+            if hasattr(window, "preview") and getattr(window.preview, "update", None):
+                window.preview.update()
+
         def on_clear_hits() -> None:
             controller.state.hit_pixels = []
             controller.state.hits = []
@@ -734,6 +748,7 @@ def build_train_panel(parent):
         start_drill.clicked.connect(on_start_hide)
         show_overlay.toggled.connect(on_overlay)
         show_hits.toggled.connect(on_show_hits)
+        show_misses.toggled.connect(on_show_misses)
         clear_hits.clicked.connect(on_clear_hits)
 
         timer = QTimer(panel)
