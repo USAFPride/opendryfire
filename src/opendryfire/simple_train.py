@@ -294,7 +294,7 @@ class SimpleTrainController:
         *,
         ordered: bool = False,
         repeat: bool = False,
-        delay_min_s: float = 5.0,
+        delay_min_s: float = 3.0,
         delay_max_s: float = 6.0,
     ) -> str | None:
         import re as _re
@@ -361,7 +361,9 @@ class SimpleTrainController:
             self._begin_collect()
             return
         if self.state.phase == TrainPhase.COLLECTING and self._collect_started is not None:
-            if now - self._collect_started >= self._listen_s:
+            # End 3 seconds after the last shot, or after the max window.
+            last = getattr(self, "_last_shot_wall", None) or self._collect_started
+            if now - last >= 3.0 or now - self._collect_started >= self._listen_s:
                 self._finish_collect()
 
     def _load_detector(self) -> LaserDetector:
@@ -713,6 +715,7 @@ class SimpleTrainController:
                 if not ok:
                     pts = -5
                     reason = "miss (-5): " + reason
+            self._last_shot_wall = t
             hits.append(
                 TrainHit(
                     zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason,
