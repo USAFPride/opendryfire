@@ -720,6 +720,9 @@ class SimpleTrainController:
             if zone == "-5":
                 ok, reason = False, "miss (-5)"
                 pts = -5
+                # A miss still spends a round in limited mode.
+                if progress.drill.limited:
+                    progress._fired = getattr(progress, "_fired", 0) + 1
             else:
                 ok, reason = progress.accept(drill_zone)
                 if not ok:
