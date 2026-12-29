@@ -419,7 +419,7 @@ class SimpleTrainController:
         total_pts = sum(h.points for h in self.state.hits)
         record = {
             "when": datetime.now(timezone.utc).isoformat(),
-            "drill": self.state.drill.text if self.state.drill else "",
+            "drill": getattr(self.state.drill, "label", "") if self.state.drill else "",
             "draw_s": round(draw, 3),
             "time_s": round(total_time, 3),
             "points": total_pts,
