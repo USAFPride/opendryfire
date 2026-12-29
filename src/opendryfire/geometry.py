@@ -325,6 +325,30 @@ def outer_corners(target: ScaledTarget) -> list[tuple[float, float]]:
     return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
 
 
+def head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
+    """Four corners of the head box, clockwise from top-left, in printed inches.
+
+    The IDPA head is a true rectangle. Using it as the lock reference avoids
+    the distortion that comes from mapping the angled outer silhouette onto a
+    rectangle.
+    """
+    head = None
+    for z in target.spec.zones:
+        if z.name == "head" and z.kind == "rect":
+            head = z
+            break
+    if head is None:
+        return outer_corners(target)
+    cx, cy = head.cx * target.scale, head.cy * target.scale
+    hw, hh = (head.w / 2) * target.scale, (head.h / 2) * target.scale
+    return [
+        (cx - hw, cy + hh),
+        (cx + hw, cy + hh),
+        (cx + hw, cy - hh),
+        (cx - hw, cy - hh),
+    ]
+
+
 def calibrate_from_points(
     image_points: list[tuple[float, float]],
     target: ScaledTarget,
@@ -388,6 +412,34 @@ def detect_aruco(frame: np.ndarray) -> dict[int, np.ndarray]:
     if ids is None:
         return {}
     return {int(i): c.reshape(4, 2) for i, c in zip(ids.ravel(), corners)}
+
+
+
+def calibrate_from_head_box(
+    image_points: list[tuple[float, float]],
+    target: ScaledTarget,
+    image_size: tuple[int, int],
+    reference: str = "head box corners",
+) -> TargetFrame:
+    """Build a TargetFrame from the four corners of the head box.
+
+    Preferred for IDPA: the head is a true rectangle, so the homography does
+    not have to force angled outer corners into a rectangle.
+    """
+    tgt = head_box_corners(target)
+    if len(image_points) != len(tgt):
+        raise ValueError(f"expected {len(tgt)} points, got {len(image_points)}")
+    H = build_homography(image_points, tgt)
+    return TargetFrame(
+        homography=H,
+        reference=reference,
+        image_size=image_size,
+        target_key=target.spec.key,
+        scale=target.scale,
+        stand_distance_ft=target.stand_distance_ft,
+        image_points=tuple(image_points),
+        target_points=tuple(tgt),
+    )
 
 
 def calibrate_from_aruco(
