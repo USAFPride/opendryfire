@@ -1285,7 +1285,7 @@ class ArtworkEditor(QWidget):
             self._show_status("Select exactly one shape to redraw.")
             return
         key = next(iter(keys))
-        shape = next((s for s in self._shapes if s.key == key), None)
+        shape = next((s for s in self._geometry if s.key == key), None)
         if shape is None:
             return
         self._redraw_key = key
