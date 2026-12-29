@@ -111,6 +111,7 @@ class SimpleTrainController:
         self._timed_rep = None
         self._delay_deadline: float | None = None
         self._listen_s = 8.0
+        self._after_last_s = 5.0
         self._collect_started: float | None = None
         self._frame_size: tuple[int, int] | None = None
         self._camera_name = ""
@@ -325,6 +326,14 @@ class SimpleTrainController:
             self.state.status = "Finish camera + lock first."
             self._emit()
             return
+        # Apply timing and scoring settings if the GUI set them.
+        if hasattr(self, "_timing"):
+            t = self._timing
+            if self.state.drill is not None:
+                self.state.drill.delay_min_s = t.get("min", 3.0)
+                self.state.drill.delay_max_s = t.get("max", 6.0)
+                self.state.drill.limited = t.get("limited", True)
+            self._after_last_s = t.get("after", 5.0)
         if self.state.lock is None or self.state.lock_problems:
             self.state.phase = TrainPhase.NEED_LOCK
             self.state.status = "Need a valid target lock before starting."
@@ -363,7 +372,8 @@ class SimpleTrainController:
         if self.state.phase == TrainPhase.COLLECTING and self._collect_started is not None:
             # End 3 seconds after the last shot, or after the max window.
             last = getattr(self, "_last_shot_wall", None) or self._collect_started
-            if now - last >= 5.0 or now - self._collect_started >= self._listen_s:
+            after = getattr(self, "_after_last_s", 5.0)
+            if now - last >= after or now - self._collect_started >= self._listen_s:
                 self._finish_collect()
 
     def _load_detector(self) -> LaserDetector:
