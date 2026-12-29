@@ -759,15 +759,16 @@ class ArtworkEditor(QWidget):
         redraw = getattr(self, "_redraw_key", None)
         if redraw:
             # Replace the points of the existing shape.
+            new_kind = "poly" if len(self._drawing_points) > 2 else kind
             self._geometry = tuple(
-                replace(s, points_px=tuple(self._drawing_points))
+                replace(s, points_px=tuple(self._drawing_points), kind=new_kind)
                 if s.key == redraw else s
                 for s in self._geometry
             )
             self._redraw_key = None
             self._drawing_kind = None
             self._drawing_points = []
-            self._refresh_scene()
+            self._set_geometry(self._geometry)
             self._show_status("Shape redrawn.")
             return
         key = uuid.uuid4().hex
@@ -806,7 +807,7 @@ class ArtworkEditor(QWidget):
                 for child in children:
                     hole = parent_inverse.map(self._shape_transform(child).map(self._shape_path(child)))
                     path = path.subtracted(hole)
-            if shape.kind == "rect":
+            if shape.kind == "rect" and len(points) == 2:
                 a, b = points
                 rect = QRectF(QPointF(*a), QPointF(*b)).normalized()
                 vertices = ((rect.left(), rect.top()), (rect.right(), rect.top()),
