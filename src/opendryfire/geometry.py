@@ -333,9 +333,12 @@ def head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
     rectangle.
     """
     head = None
-    for z in target.spec.zones:
-        if z.name == "head" and z.kind == "rect":
-            head = z
+    for name in ("head-1", "head"):
+        for z in target.spec.zones:
+            if z.name == name and z.kind == "rect":
+                head = z
+                break
+        if head is not None:
             break
     if head is None:
         return outer_corners(target)
