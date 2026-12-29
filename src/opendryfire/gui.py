@@ -3243,12 +3243,19 @@ class MainWindow(QMainWindow):
         render_started = time.perf_counter() if metrics is not None else 0.0
         markers = list(self._calibration_points)
         ctrl = getattr(self, "_simple_train", None)
+        display_frame = frame
         if ctrl is not None:
             laser = getattr(ctrl, "last_laser_pixel", None)
             if laser is not None:
                 markers.append(laser)
+            # Project the locked IDPA zones onto the live view so alignment is visible.
+            if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
+                try:
+                    display_frame = ctrl.draw_overlay(frame)
+                except Exception:
+                    display_frame = frame
         self.preview.set_frame(
-            frame, markers,
+            display_frame, markers,
             self._calibration_source_size if markers else None,
         )
         if self._live_events_active:
