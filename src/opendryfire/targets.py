@@ -136,16 +136,15 @@ USPSA_METRIC = TargetSpec(
 
 # -- IDPA ---------------------------------------------------------------------
 
-# Official IDPA target: overall ~18" x 30", head box 6" x 6".
-# Scoring (best first): head -0, upper-body circle -0, then -1, then -3.
+# Official IDPA target from the rule book (inches).
+# Overall 18 1/8" x 30 3/4", 3/8" border. Head box 6" x 6".
+# Head -0 circle is 4" diameter. Body -0 circle is 8" diameter.
 # Origin is the center of the overall bounding rectangle.
-_IDPA_W, _IDPA_H = 18.0, 30.0
+_IDPA_W, _IDPA_H = 18.125, 30.75
 _IDPA_HEAD_W, _IDPA_HEAD_H = 6.0, 6.0
-# Head box sits on top; its center is near the top of the target.
-_IDPA_HEAD_CY = 12.0  # 30/2 - 6/2 = 12" above center
-# Upper-body -0 circle is roughly 8" diameter, centered in the upper chest.
-_IDPA_BODY0_R = 4.0
-_IDPA_BODY0_CY = 4.0
+_IDPA_HEAD_CY = _IDPA_H / 2 - _IDPA_HEAD_H / 2  # head box centered in the top 6"
+_IDPA_BODY0_R = 4.0  # 8" diameter
+_IDPA_BODY0_CY = 2.0
 
 IDPA = TargetSpec(
     key="idpa",
@@ -155,7 +154,7 @@ IDPA = TargetSpec(
     primary_zone="-0",
     zones=(
         # Head circle is 0. Checked first so it wins over the square.
-        Zone("head", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.5),
+        Zone("head", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.0),  # 4" diameter
         # Rest of the head box (outside the circle) is -1.
         Zone("head-1", -1, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
         # Upper-body circle is also -0.
