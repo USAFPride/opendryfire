@@ -353,8 +353,8 @@ class SimpleTrainController:
                 pass
         # Sensitivity slider: 0 = strict, 100 = very sensitive.
         s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
-        bright = int(240 - s * 0.8)          # 240 .. 160
-        margin = 40.0 - s * 0.30             # 40 .. 10
+        bright = int(245 - s * 0.7)          # 245 .. 175
+        margin = 45.0 - s * 0.30             # 45 .. 15
         cfg = DetectorConfig(
             bright_threshold=bright,
             red_margin=margin,
@@ -561,18 +561,9 @@ class SimpleTrainController:
             if problem:
                 self.state.status = problem
         shot = self._detector.push(frame, timestamp)
-        if shot is not None:
-            self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
+        if shot is None:
             return
-        # Scoring detector missed it. If the live tracker sees an in-region
-        # laser, record it directly so off-target misses still count.
-        if self.last_laser_pixel is not None and self._in_target_region(*self.last_laser_pixel):
-            x, y = self.last_laser_pixel
-            # Debounce: only record if we haven't just recorded this spot.
-            last = getattr(self, "_last_fallback_t", 0.0)
-            if timestamp - last > 0.12:
-                self._last_fallback_t = timestamp
-                self._record_flash(timestamp, x, y, 0.0, 1)
+        self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
 
     def _record_flash(
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
@@ -824,6 +815,7 @@ def build_train_panel(parent):
 
         def on_clear_hits() -> None:
             controller.state.hit_pixels = []
+            controller.state.miss_pixels = []
             controller.state.hits = []
             controller.state.last_hit_wall = None
             controller._emit()
