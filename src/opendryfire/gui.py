@@ -1599,8 +1599,17 @@ class MainWindow(QMainWindow):
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
             if title == "Train":
-                train_panel, train_binder = build_train_panel(page)
-                page_layout.addWidget(train_panel)
+                from PySide6.QtWidgets import QHBoxLayout as _HB
+                split = QWidget(page)
+                split_lay = _HB(split)
+                split_lay.setContentsMargins(0, 0, 0, 0)
+                self.train_preview_host = QWidget(split)
+                self.train_preview_host.setLayout(QVBoxLayout())
+                self.train_preview_host.layout().setContentsMargins(0, 0, 0, 0)
+                train_panel, train_binder = build_train_panel(split)
+                split_lay.addWidget(self.train_preview_host, 1)
+                split_lay.addWidget(train_panel)
+                page_layout.addWidget(split, 1)
                 self._train_binder = train_binder
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
@@ -1680,11 +1689,15 @@ class MainWindow(QMainWindow):
 
     def _preview_page_changed(self, row: int) -> None:
         """Move the one preview widget without touching capture or session state."""
-        if row == PAGE_IDS["home"]:
+        if row == PAGE_IDS.get("train"):
+            host = getattr(self, "train_preview_host", None)
+        elif row == PAGE_IDS["home"]:
             host = self.home_preview_host
         elif row == PAGE_IDS["play"]:
             host = self.play_preview_host
         else:
+            return
+        if host is None:
             return
         if self.preview.parentWidget() is not host:
             host.layout().addWidget(self.preview)
