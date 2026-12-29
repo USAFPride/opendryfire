@@ -838,6 +838,13 @@ def build_train_panel(parent):
                 clock.setText(f"{time.time() - s.beep_wall:.2f}s")
             else:
                 clock.setText("")
+            # Running score while collecting.
+            if s.phase == TrainPhase.COLLECTING and s.hits:
+                pts = sum(h.points for h in s.hits)
+                status.setText(f"{s.status}  ·  {pts}")
+            table.setVisible(bool(s.hits))
+            if not s.hits and s.phase in (TrainPhase.NEED_CAMERA, TrainPhase.NEED_LOCK):
+                status.setText("Start camera, lock the head box, press Start.")
             table.setColumnCount(4)
             table.setHorizontalHeaderLabels(["Zone", "Score", "Draw", "Time"])
             table.verticalHeader().setVisible(False)
