@@ -258,3 +258,60 @@ def delete_preset(name: str, root: Path | None = None) -> None:
         preset_path(name, root).with_suffix(".endpoints.json").unlink(missing_ok=True)
     except OSError:
         pass
+
+def seed_uspsa_preset(root: Path | None = None) -> None:
+    """Create a USPSA artwork preset if one is not already saved.
+
+    Writes a reference image and a preset with the official zone rectangles so
+    the Target Library can duplicate and edit it like the IDPA preset.
+    """
+    import hashlib
+    base = root if root is not None else Path.home() / ".dryfire"
+    if preset_path("USPSA", base).exists():
+        return
+    images = base / "artwork-images"
+    images.mkdir(parents=True, exist_ok=True)
+    image_path = images / "uspsa.png"
+    # 100 px per inch. Overall 17.72 x 29.53 in.
+    ppi = 40
+    W, H = int(17.72 * ppi), int(29.53 * ppi)
+    import numpy as np
+    img = np.full((H, W, 3), 245, np.uint8)
+    import cv2
+    cv2.rectangle(img, (0, 0), (W - 1, H - 1), (196, 154, 108), -1)
+    # Head box
+    head_w, head_h = int(5.91 * ppi), int(5.91 * ppi)
+    hx = (W - head_w) // 2
+    cv2.rectangle(img, (hx, 0), (hx + head_w, head_h), (210, 170, 120), 2)
+    image_path.write_bytes(cv2.imencode(".png", img)[1].tobytes())
+    digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+
+    def rect(name, cx_in, cy_in, w_in, h_in, points):
+        cx, cy = cx_in * ppi, (29.53 / 2 - cy_in) * ppi
+        hw, hh = w_in * ppi / 2, h_in * ppi / 2
+        return {
+            "key": name, "kind": "rect",
+            "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
+                          [cx + hw, cy + hh], [cx - hw, cy + hh]],
+            "area_name": name, "default_arcade_points": points,
+            "visible": True, "locked": False,
+        }
+    geometry = [
+        rect("head", 0, 29.53 / 2 - 2.955, 5.91, 5.91, 5),
+        rect("A-head", 0, 29.53 / 2 - 2.955, 3.94, 4.0, 5),
+        rect("A", 0, 2.0, 5.91, 11.02, 5),
+        rect("C", 0, 0.0, 11.81, 17.72, 3),
+        rect("D", 0, -1.0, 17.72, 24.0, 1),
+    ]
+    preset = {
+        "version": 3, "name": "USPSA",
+        "source_path": str(image_path.resolve()),
+        "fingerprint": digest,
+        "image_size": [W, H],
+        "not_to_scale": False,
+        "horizontal": {"text": '17.72"', "span_px": float(W), "confirmed": True},
+        "vertical": {"text": '29.53"', "span_px": float(H), "confirmed": True},
+        "geometry": geometry,
+    }
+    presets_dir(base).mkdir(parents=True, exist_ok=True)
+    preset_path("USPSA", base).write_text(json.dumps(preset, indent=2), encoding="utf-8")
