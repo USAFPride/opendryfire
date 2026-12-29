@@ -67,6 +67,7 @@ class SimpleTrainState:
     hit_pixels: list[tuple[float, float]] = field(default_factory=list)
     miss_pixels: list[tuple[float, float]] = field(default_factory=list)
     show_misses: bool = True
+    sensitivity: int = 40
     # Wall-clock times for the beep-to-last-hit clock.
     beep_wall: float | None = None
     last_hit_wall: float | None = None
@@ -350,19 +351,21 @@ class SimpleTrainController:
                 cfg = DetectorConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
-        # More permissive for darker rooms and short SIRT pulses.
-        if cfg.bright_threshold >= 240:
-            cfg = DetectorConfig(
-                bright_threshold=max(160, cfg.bright_threshold - 70),
-                red_margin=max(12.0, cfg.red_margin - 40.0),
-                min_area=max(1, cfg.min_area - 1),
-                max_area=cfg.max_area,
-                dilate_px=cfg.dilate_px,
-                gap_frames=max(1, cfg.gap_frames - 1),
-                link_radius_px=cfg.link_radius_px,
-                max_pulse_s=cfg.max_pulse_s,
-                refractory_s=min(0.05, cfg.refractory_s),
-            )
+        # Sensitivity slider: 0 = strict, 100 = very sensitive.
+        s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
+        bright = int(250 - s * 0.9)          # 250 .. 160
+        margin = 60.0 - s * 0.45             # 60 .. 15
+        cfg = DetectorConfig(
+            bright_threshold=bright,
+            red_margin=margin,
+            min_area=1 if s > 60 else 2,
+            max_area=cfg.max_area,
+            dilate_px=cfg.dilate_px,
+            gap_frames=1,
+            link_radius_px=cfg.link_radius_px,
+            max_pulse_s=0.25,
+            refractory_s=0.03,
+        )
         return LaserDetector(cfg)
 
     def _begin_collect(self) -> None:
@@ -620,6 +623,19 @@ def build_train_panel(parent):
     show_hits = QCheckBox("Show hits", panel)
     show_misses = QCheckBox("Show misses", panel)
     show_misses.setChecked(True)
+
+    from PySide6.QtWidgets import QSlider
+    from PySide6.QtCore import Qt as _Qt
+    sens_row = QHBoxLayout()
+    sens_label = QLabel("Sensitivity", panel)
+    sens = QSlider(_Qt.Horizontal, panel)
+    sens.setRange(0, 100)
+    sens.setValue(40)
+    sens.setObjectName("simpleTrainSensitivity")
+    sens_val = QLabel("40", panel)
+    sens_row.addWidget(sens_label)
+    sens_row.addWidget(sens)
+    sens_row.addWidget(sens_val)
     show_hits.setChecked(True)
 
     row = QHBoxLayout()
@@ -648,6 +664,7 @@ def build_train_panel(parent):
     for w in (ordered, repeat, show_overlay, show_hits, show_misses):
         opts.addWidget(w)
     layout.addLayout(opts)
+    layout.addLayout(sens_row)
     layout.addLayout(row)
     layout.addWidget(clock)
     layout.addWidget(hits)
@@ -749,6 +766,13 @@ def build_train_panel(parent):
         show_overlay.toggled.connect(on_overlay)
         show_hits.toggled.connect(on_show_hits)
         show_misses.toggled.connect(on_show_misses)
+
+        def on_sens(value: int) -> None:
+            controller.state.sensitivity = int(value)
+            sens_val.setText(str(value))
+            controller._detector = None
+
+        sens.valueChanged.connect(on_sens)
         clear_hits.clicked.connect(on_clear_hits)
 
         timer = QTimer(panel)
