@@ -792,7 +792,10 @@ class ArtworkEditor(QWidget):
         self._geometry_items.clear()
         self._geometry = geometry
         pen = QPen(QColor("#008577"), 1)
+        redrawing = getattr(self, "_redraw_key", None)
         for shape in geometry:
+            if shape.key == redrawing:
+                continue
             points = shape.points_px
             path = self._shape_path(shape)
             children = [child for child in geometry if child.parent_id == shape.key and child.cutout and child.visible]
@@ -1291,6 +1294,7 @@ class ArtworkEditor(QWidget):
         self._redraw_key = key
         self._drawing_kind = shape.kind
         self._drawing_points = []
+        self._set_geometry(self._geometry)
         self._show_status(f"Redrawing {shape.area_name or key}. Click the new points, then Finish.")
 
     def delete_selection(self) -> None:
