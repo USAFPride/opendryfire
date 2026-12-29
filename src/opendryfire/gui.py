@@ -1687,9 +1687,11 @@ class MainWindow(QMainWindow):
         self.refresh_sessions()
         if hasattr(self, "generic_game"):
             self.refresh_generic_games()
-        self.refresh_generic_results()
+        if hasattr(self, "generic_results"):
+            self.refresh_generic_results()
         self.refresh_calibration_profiles()
-        self.refresh_home_references(restore=True)
+        if hasattr(self, "home_reference"):
+            self.refresh_home_references(restore=True)
         self.refresh_camera_devices()
         self._initializing_interface = False
         if getattr(self, "_migration_needed", False):
@@ -1795,6 +1797,8 @@ class MainWindow(QMainWindow):
 
     def refresh_home_references(self, *, restore: bool = False,
                                 selected: str | None = None) -> None:
+        if not hasattr(self, "home_reference"):
+            return
         choice = selected or self.home_reference.currentData()
         if restore:
             choice = self._gui_preferences.target
@@ -2244,6 +2248,8 @@ class MainWindow(QMainWindow):
         self.generic_status.setText("No generic session active.")
 
     def refresh_generic_results(self, selected: str | None = None) -> None:
+        if not hasattr(self, "generic_results"):
+            return
         choice = selected or (self.generic_results.currentItem().data(Qt.ItemDataRole.UserRole)
                               if self.generic_results.currentItem() else None)
         self.generic_results.clear()
