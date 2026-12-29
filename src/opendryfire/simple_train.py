@@ -636,8 +636,12 @@ class SimpleTrainController:
             # does not satisfy a body or head requirement.
             if zone == "-5":
                 ok, reason = False, "miss (-5)"
+                pts = -5
             else:
                 ok, reason = progress.accept(zone)
+                if not ok:
+                    pts = -5
+                    reason = "miss (-5): " + reason
             hits.append(
                 TrainHit(
                     zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason,
@@ -727,8 +731,13 @@ def build_train_panel(parent):
     cancel_btn = QPushButton("Cancel lock", panel)
     cancel_btn.setEnabled(False)
     clear_hits = QPushButton("Clear", panel)
-    for b in (start_cam, lock_btn, cancel_btn, start_drill, clear_hits):
-        layout.addWidget(b)
+    layout.addWidget(start_cam)
+    lock_row = QHBoxLayout()
+    lock_row.addWidget(lock_btn)
+    lock_row.addWidget(cancel_btn)
+    layout.addLayout(lock_row)
+    layout.addWidget(start_drill)
+    layout.addWidget(clear_hits)
 
     # View group
     view = QGroupBox("View", panel)
@@ -789,6 +798,9 @@ def build_train_panel(parent):
                 clock.setText(f"{time.time() - s.beep_wall:.2f}s")
             else:
                 clock.setText("")
+            table.setColumnCount(3)
+            table.setHorizontalHeaderLabels(["Zone", "Score", "Time"])
+            table.verticalHeader().setVisible(False)
             table.setRowCount(len(s.hits) + (1 if s.hits else 0))
             total_pts = 0
             total_time = 0.0
@@ -796,15 +808,13 @@ def build_train_panel(parent):
                 table.setItem(i, 0, QTableWidgetItem(h.zone))
                 table.setItem(i, 1, QTableWidgetItem(str(h.points)))
                 table.setItem(i, 2, QTableWidgetItem(f"{h.time_s:.2f}"))
-                table.setItem(i, 3, QTableWidgetItem(f"{h.x:+.1f},{h.y:+.1f}"))
                 total_pts += h.points
                 total_time = max(total_time, h.time_s)
             if s.hits:
                 combined = total_time + abs(total_pts)
                 table.setItem(len(s.hits), 0, QTableWidgetItem("Total"))
-                table.setItem(len(s.hits), 1, QTableWidgetItem(str(total_pts)))
+                table.setItem(len(s.hits), 1, QTableWidgetItem(f"{total_pts}  ({combined:.2f})"))
                 table.setItem(len(s.hits), 2, QTableWidgetItem(f"{total_time:.2f}"))
-                table.setItem(len(s.hits), 3, QTableWidgetItem(f"{combined:.2f}"))
 
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
