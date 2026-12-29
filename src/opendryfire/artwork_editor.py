@@ -142,7 +142,7 @@ class GeometryHandle(QGraphicsPathItem):
         owner_colors = ("#136fbb", "#7a39a8", "#b54b24", "#267754")
         owner_color = QColor(owner_colors[sum(key.encode("utf-8")) % len(owner_colors)])
         self.setBrush(QColor("#f6a623") if index == -1 else QColor("white"))
-        self.setPen(QPen(owner_color, 2))
+        self.setPen(QPen(owner_color, 1))
         self.setFlag(self.GraphicsItemFlag.ItemIsMovable, True)
         self.setFlag(self.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setCursor(Qt.CursorShape.CrossCursor if index == -1 else
@@ -173,7 +173,7 @@ class ArtworkEditor(QWidget):
         toolbar = QWidget(root)
         toolbar.setObjectName("topToolbar")
         bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(4, 2, 4, 2)
+        bar.setContentsMargins(4, 1, 4, 1)
         self.open_button = QPushButton("Open reference…", toolbar)
         self.preset_selector = QComboBox(toolbar)
         self.preset_selector.setObjectName("presetSelector")
@@ -611,7 +611,7 @@ class ArtworkEditor(QWidget):
             self.scene.removeItem(item)
         self._measurement_items.clear()
         for axis, (start, end) in self._endpoints.items():
-            pen = QPen(QColor("#d32f2f" if axis == "horizontal" else "#1565c0"), 2)
+            pen = QPen(QColor("#d32f2f" if axis == "horizontal" else "#1565c0"), 1)
             line = self.scene.addLine(*start, *end, pen)
             line.setZValue(10)
             self._measurement_items.append(line)
@@ -713,7 +713,7 @@ class ArtworkEditor(QWidget):
         self._draft_items.clear()
         if not self._drawing_points:
             return
-        pen = QPen(QColor("#e65100"), 2, Qt.PenStyle.DashLine)
+        pen = QPen(QColor("#e65100"), 1, Qt.PenStyle.DashLine)
         points = self._drawing_points
         for x, y in points:
             marker = self.scene.addEllipse(x - 4, y - 4, 8, 8, pen)
@@ -816,7 +816,7 @@ class ArtworkEditor(QWidget):
             item.setVisible(shape.visible)
             item.setBrush(Qt.BrushStyle.NoBrush if shape.cutout else QColor(0, 133, 119, 30))
             if shape.cutout:
-                item.setPen(QPen(QColor("#b54335"), 2, Qt.PenStyle.DashLine))
+                item.setPen(QPen(QColor("#b54335"), 1, Qt.PenStyle.DashLine))
             item.setFlag(item.GraphicsItemFlag.ItemIsSelectable, True)
             item.setFlag(item.GraphicsItemFlag.ItemIsMovable, not shape.locked)
             item.setCursor(Qt.CursorShape.SizeAllCursor if not shape.locked else Qt.CursorShape.ArrowCursor)
@@ -1000,7 +1000,7 @@ class ArtworkEditor(QWidget):
                 continue
             selected = key in keys
             color = QColor("#e46b00") if selected else QColor("#b54335" if shape.cutout else "#008577")
-            item.setPen(QPen(color, 2 if selected else 1,
+            item.setPen(QPen(color, 1,
                              Qt.PenStyle.DashLine if shape.cutout else Qt.PenStyle.SolidLine))
             for child in item.childItems():
                 if isinstance(child, GeometryHandle) or child.data(1) == "rotationConnector":
