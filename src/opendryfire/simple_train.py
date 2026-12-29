@@ -546,7 +546,12 @@ class SimpleTrainController:
                 continue
             _t, x_in, y_in, _d, _f = flash
             zone, _pts = self.target().score(x_in, y_in)
-            ok, reason = progress.accept(zone)
+            # Off-target (-5) is recorded and keeps the clock running, but
+            # does not satisfy a body or head requirement.
+            if zone == "-5":
+                ok, reason = False, "miss (-5)"
+            else:
+                ok, reason = progress.accept(zone)
             hits.append(
                 TrainHit(zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason)
             )
