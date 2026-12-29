@@ -479,6 +479,10 @@ class SimpleTrainController:
             "-0": (0, 200, 0),
             "-1": (0, 165, 255),
             "-3": (0, 80, 255),
+            "A": (0, 255, 0),
+            "A-head": (0, 255, 0),
+            "C": (0, 165, 255),
+            "D": (0, 80, 255),
         }
         for zone in target.spec.zones:
             color = colors.get(zone.name, (200, 200, 200))
