@@ -341,18 +341,18 @@ class SimpleTrainController:
                 cfg = DetectorConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
-        # Slightly more permissive ceiling for darker rooms; never below autocal floor.
-        if cfg.bright_threshold >= 248:
+        # More permissive for darker rooms and short SIRT pulses.
+        if cfg.bright_threshold >= 240:
             cfg = DetectorConfig(
-                bright_threshold=max(220, cfg.bright_threshold - 20),
-                red_margin=max(40.0, cfg.red_margin - 10.0),
-                min_area=cfg.min_area,
+                bright_threshold=max(200, cfg.bright_threshold - 40),
+                red_margin=max(30.0, cfg.red_margin - 20.0),
+                min_area=max(1, cfg.min_area - 1),
                 max_area=cfg.max_area,
                 dilate_px=cfg.dilate_px,
-                gap_frames=cfg.gap_frames,
+                gap_frames=max(1, cfg.gap_frames - 1),
                 link_radius_px=cfg.link_radius_px,
                 max_pulse_s=cfg.max_pulse_s,
-                refractory_s=cfg.refractory_s,
+                refractory_s=min(0.05, cfg.refractory_s),
             )
         return LaserDetector(cfg)
 
