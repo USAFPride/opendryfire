@@ -1,0 +1,212 @@
+"""Simple drill language for the MVP run loop.
+
+Examples accepted:
+
+    3 body + 1 head
+    3 body, 1 head
+    2 body 1 head
+    3A + 1 head
+
+Order is optional. When ordered=True, hits must land in the listed sequence;
+otherwise any order is fine as long as counts are met.
+
+Zone aliases map onto the built-in USPSA-style names used by targets.py:
+body → A, head → A-head.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# User-facing tokens → TargetSpec zone names.
+ZONE_ALIASES: dict[str, str] = {
+    "body": "A",
+    "a": "A",
+    "azone": "A",
+    "a-zone": "A",
+    "head": "A-head",
+    "a-head": "A-head",
+    "ahead": "A-head",
+    "headbox": "A-head",
+    "head-box": "A-head",
+}
+
+_TOKEN = re.compile(
+    r"(\d+)\s*(body|head|a-zone|azone|a-head|ahead|headbox|head-box|a)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class DrillRequirement:
+    """How many hits are required in a named scoring zone."""
+
+    zone: str  # TargetSpec zone name, e.g. "A" or "A-head"
+    count: int
+    label: str  # original user-facing label, e.g. "body"
+
+
+@dataclass
+class SimpleDrill:
+    """A compact drill definition."""
+
+    requirements: tuple[DrillRequirement, ...]
+    ordered: bool = False
+    repeat: bool = False
+    delay_min_s: float = 5.0
+    delay_max_s: float = 10.0
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.requirements:
+            raise ValueError("drill needs at least one zone requirement")
+        if self.delay_min_s < 0 or self.delay_max_s < self.delay_min_s:
+            raise ValueError("delay window must satisfy 0 <= min <= max")
+        for req in self.requirements:
+            if req.count <= 0:
+                raise ValueError(f"requirement count must be positive, got {req.count}")
+
+    @property
+    def total_hits(self) -> int:
+        return sum(r.count for r in self.requirements)
+
+    def describe(self) -> str:
+        parts = [f"{r.count} {r.label}" for r in self.requirements]
+        text = " + ".join(parts)
+        if self.ordered:
+            text += " (ordered)"
+        if self.repeat:
+            text += " (repeat)"
+        return text
+
+    def to_dict(self) -> dict:
+        return {
+            "requirements": [
+                {"zone": r.zone, "count": r.count, "label": r.label}
+                for r in self.requirements
+            ],
+            "ordered": self.ordered,
+            "repeat": self.repeat,
+            "delay_min_s": self.delay_min_s,
+            "delay_max_s": self.delay_max_s,
+            "label": self.label,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> "SimpleDrill":
+        if not isinstance(data, dict):
+            raise ValueError("drill must be a JSON object")
+        raw = data.get("requirements")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("drill requirements must be a non-empty list")
+        reqs = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ValueError("each requirement must be an object")
+            reqs.append(
+                DrillRequirement(
+                    zone=str(item["zone"]),
+                    count=int(item["count"]),
+                    label=str(item.get("label", item["zone"])),
+                )
+            )
+        return cls(
+            requirements=tuple(reqs),
+            ordered=bool(data.get("ordered", False)),
+            repeat=bool(data.get("repeat", False)),
+            delay_min_s=float(data.get("delay_min_s", 5.0)),
+            delay_max_s=float(data.get("delay_max_s", 10.0)),
+            label=str(data.get("label", "")),
+        )
+
+
+def parse_drill(
+    text: str,
+    *,
+    ordered: bool = False,
+    repeat: bool = False,
+    delay_min_s: float = 5.0,
+    delay_max_s: float = 10.0,
+) -> SimpleDrill:
+    """Parse a short drill string into a SimpleDrill."""
+    if type(text) is not str or not text.strip():
+        raise ValueError("drill text is required, e.g. '3 body + 1 head'")
+    matches = list(_TOKEN.finditer(text))
+    if not matches:
+        raise ValueError(
+            f"could not parse drill {text!r}; try e.g. '3 body + 1 head'"
+        )
+    # Reject leftover alphabetic tokens that look like zone words we missed.
+    residual = _TOKEN.sub(" ", text)
+    residual = re.sub(r"[+,/&]|and\b", " ", residual, flags=re.IGNORECASE)
+    leftover = residual.strip()
+    if re.search(r"[A-Za-z]", leftover):
+        raise ValueError(
+            f"unrecognized tokens in drill {text!r}: {leftover!r}"
+        )
+
+    requirements: list[DrillRequirement] = []
+    for match in matches:
+        count = int(match.group(1))
+        label = match.group(2).lower()
+        zone = ZONE_ALIASES.get(label)
+        if zone is None:
+            raise ValueError(f"unknown zone label {label!r}")
+        requirements.append(DrillRequirement(zone=zone, count=count, label=label))
+
+    return SimpleDrill(
+        requirements=tuple(requirements),
+        ordered=ordered,
+        repeat=repeat,
+        delay_min_s=delay_min_s,
+        delay_max_s=delay_max_s,
+        label=text.strip(),
+    )
+
+
+@dataclass
+class DrillProgress:
+    """Live progress against a SimpleDrill."""
+
+    drill: SimpleDrill
+    hits: list[str] = field(default_factory=list)  # zone names in arrival order
+
+    def remaining(self) -> dict[str, int]:
+        need = {r.zone: r.count for r in self.drill.requirements}
+        for zone in self.hits:
+            if zone in need and need[zone] > 0:
+                need[zone] -= 1
+        return {z: n for z, n in need.items() if n > 0}
+
+    @property
+    def complete(self) -> bool:
+        return not self.remaining()
+
+    def accept(self, zone: str) -> tuple[bool, str]:
+        """Record a hit. Returns (accepted, reason)."""
+        if self.complete:
+            return False, "drill already complete"
+
+        if self.drill.ordered:
+            # Next required zone in sequence (expanding counts).
+            sequence: list[str] = []
+            for req in self.drill.requirements:
+                sequence.extend([req.zone] * req.count)
+            expected = sequence[len(self.hits)]
+            if zone != expected:
+                return False, f"expected {expected}, got {zone}"
+            self.hits.append(zone)
+            return True, "ok"
+
+        remaining = self.remaining()
+        if zone not in remaining:
+            return False, f"{zone} not required (still need {remaining})"
+        self.hits.append(zone)
+        return True, "ok"
+
+    def status_line(self) -> str:
+        if self.complete:
+            return f"complete ({len(self.hits)}/{self.drill.total_hits})"
+        parts = [f"{n} {z}" for z, n in self.remaining().items()]
+        return f"need {', '.join(parts)} ({len(self.hits)}/{self.drill.total_hits})"
