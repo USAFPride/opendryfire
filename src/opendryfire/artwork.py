@@ -315,3 +315,68 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
     }
     presets_dir(base).mkdir(parents=True, exist_ok=True)
     preset_path("USPSA", base).write_text(json.dumps(preset, indent=2), encoding="utf-8")
+
+def seed_idpa_preset(root: Path | None = None) -> None:
+    """Write the official IDPA artwork preset, replacing any existing one.
+
+    Dimensions from the IDPA rule book: 18 1/8" x 30 3/4", head box 6" x 6",
+    head -0 circle 4" diameter, body -0 circle 8" diameter.
+    """
+    import hashlib
+    base = root if root is not None else Path.home() / ".dryfire"
+    images = base / "artwork-images"
+    images.mkdir(parents=True, exist_ok=True)
+    image_path = images / "idpa.png"
+    ppi = 40
+    W_in, H_in = 18.125, 30.75
+    W, H = int(W_in * ppi), int(H_in * ppi)
+    import numpy as np
+    import cv2
+    img = np.full((H, W, 3), 245, np.uint8)
+    cv2.rectangle(img, (0, 0), (W - 1, H - 1), (196, 154, 108), -1)
+    image_path.write_bytes(cv2.imencode(".png", img)[1].tobytes())
+    digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+
+    def rect(name, cx_in, cy_in, w_in, h_in):
+        cx = (cx_in + W_in / 2) * ppi
+        cy = (H_in / 2 - cy_in) * ppi
+        hw, hh = w_in * ppi / 2, h_in * ppi / 2
+        return {
+            "key": name, "kind": "rect",
+            "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
+                          [cx + hw, cy + hh], [cx - hw, cy + hh]],
+            "area_name": name, "default_arcade_points": 0,
+            "visible": True, "locked": False,
+        }
+
+    def circle(name, cx_in, cy_in, r_in):
+        cx = (cx_in + W_in / 2) * ppi
+        cy = (H_in / 2 - cy_in) * ppi
+        r = r_in * ppi
+        return {
+            "key": name, "kind": "circle",
+            "points_px": [[cx, cy], [cx + r, cy]],
+            "area_name": name, "default_arcade_points": 0,
+            "visible": True, "locked": False,
+        }
+
+    head_cy = H_in / 2 - 3.0
+    geometry = [
+        rect("head-box", 0, head_cy, 6.0, 6.0),
+        circle("head-0", 0, head_cy, 2.0),
+        circle("body-0", 0, 2.0, 4.0),
+        rect("body-1", 0, 0.0, 12.0, 16.0),
+        rect("outer-3", 0, -1.0, 17.375, 24.0),
+    ]
+    preset = {
+        "version": 3, "name": "IDPA",
+        "source_path": str(image_path.resolve()),
+        "fingerprint": digest,
+        "image_size": [W, H],
+        "not_to_scale": False,
+        "horizontal": {"text": '18 1/8"', "span_px": float(W), "confirmed": True},
+        "vertical": {"text": '30 3/4"', "span_px": float(H), "confirmed": True},
+        "geometry": geometry,
+    }
+    presets_dir(base).mkdir(parents=True, exist_ok=True)
+    preset_path("IDPA", base).write_text(json.dumps(preset, indent=2), encoding="utf-8")
