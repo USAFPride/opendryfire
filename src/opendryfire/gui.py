@@ -2153,8 +2153,8 @@ class MainWindow(QMainWindow):
             self._home_reference_changed(self.home_reference.currentIndex())
         if hasattr(self, "game_editor"):
             self.game_editor.refresh_artworks()
-        if self.game_editor.current is not None:
-            self.game_editor.load_selected(self.game_editor.current.name)
+            if self.game_editor.current is not None:
+                self.game_editor.load_selected(self.game_editor.current.name)
 
     def _update_calibration_compatibility(self) -> None:
         frame = self._loaded_calibration
