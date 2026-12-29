@@ -24,7 +24,7 @@ IDPA_5X5 = (
     {"name": "String 1", "text": "5 body", "note": "both hands, body center"},
     {"name": "String 2", "text": "5 body", "note": "dominant hand only, body center"},
     {"name": "String 3", "text": "5 body, reload, 5 body", "note": "slide-lock reload"},
-    {"name": "String 4", "text": "4 body + 1 head", "note": "4 body then 1 head"},
+    {"name": "String 4", "text": "4 body + 1 head", "ordered": True, "note": "4 body then 1 head, order mandatory"},
 )
 
 
