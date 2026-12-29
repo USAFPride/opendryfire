@@ -3483,13 +3483,12 @@ class MainWindow(QMainWindow):
             if laser is not None:
                 markers.append(laser)
             # Shots in fire order so the numbers match the string.
-            shots = getattr(ctrl.state, "shot_pixels", None) or []
-            if shots:
-                markers.extend(shots)
-            else:
-                if getattr(ctrl.state, "show_hits", True) and getattr(ctrl.state, "hit_pixels", None):
-                    markers.extend(ctrl.state.hit_pixels)
-                if getattr(ctrl.state, "show_misses", True) and getattr(ctrl.state, "miss_pixels", None):
+            show_hits = getattr(ctrl.state, "show_hits", True)
+            show_misses = getattr(ctrl.state, "show_misses", True)
+            if show_hits and getattr(ctrl.state, "hit_pixels", None):
+                markers.extend(ctrl.state.hit_pixels)
+            if show_misses and getattr(ctrl.state, "miss_pixels", None):
+                markers.extend(ctrl.state.miss_pixels)
                     markers.extend(ctrl.state.miss_pixels)
             # Project the locked IDPA zones onto the live view so alignment is visible.
             if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
