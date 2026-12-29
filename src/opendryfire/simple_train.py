@@ -741,6 +741,13 @@ def build_train_panel(parent):
     status.setObjectName("simpleTrainStatus")
     layout.addWidget(status)
 
+    # Target
+    target_pick = QComboBox(panel)
+    target_pick.addItem("IDPA", "idpa")
+    target_pick.addItem("USPSA", "uspsa")
+    target_pick.setObjectName("simpleTrainTarget")
+    layout.addWidget(target_pick)
+
     # Stage
     stage = QComboBox(panel)
     stage.addItem("Warmup", {"text": WARMUP, "ordered": False, "note": "4 body + 2 head, any order; reload is a separator"})
@@ -925,6 +932,13 @@ def build_train_panel(parent):
             controller.state.last_hit_wall = None
             controller._emit()
 
+        def on_target(index: int) -> None:
+            key = target_pick.itemData(index)
+            if key:
+                controller.target_key = key
+                controller._emit()
+
+        target_pick.currentIndexChanged.connect(on_target)
         start_cam.clicked.connect(on_start_cam)
         lock_btn.clicked.connect(on_lock)
         cancel_btn.clicked.connect(controller.cancel_lock)
