@@ -1636,6 +1636,8 @@ class MainWindow(QMainWindow):
                     runs_layout.addWidget(self.train_runs_table, 1)
                     self.results_tabs.addTab(runs_page, "Train runs")
                     self.refresh_train_runs()
+                    self.generic_results_group.hide()
+                    training_page.hide()
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
