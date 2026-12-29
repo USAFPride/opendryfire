@@ -236,6 +236,7 @@ class ArtworkEditor(QWidget):
         self.draw_poly_button = QPushButton("Polygon", self.properties)
         self.finish_poly_button = QPushButton("Finish Polygon", self.properties)
         self.cancel_draw_button = QPushButton("Cancel Drawing", self.properties)
+        self.redraw_button = QPushButton("Redraw", self.properties)
         self.delete_shape_button = QPushButton("Delete Selection", self.properties)
         self.undo_button = QPushButton("Undo", self.properties)
         self.redo_button = QPushButton("Redo", self.properties)
@@ -368,6 +369,7 @@ class ArtworkEditor(QWidget):
         self.draw_poly_button.clicked.connect(lambda: self.start_drawing("poly"))
         self.finish_poly_button.clicked.connect(self.finish_polygon)
         self.cancel_draw_button.clicked.connect(self.cancel_drawing)
+        self.redraw_button.clicked.connect(self.redraw_selected)
         self.delete_shape_button.clicked.connect(self.delete_selection)
         self.undo_button.clicked.connect(self.undo_stack.undo)
         self.redo_button.clicked.connect(self.undo_stack.redo)
@@ -774,7 +776,7 @@ class ArtworkEditor(QWidget):
             self.scene.removeItem(item)
         self._geometry_items.clear()
         self._geometry = geometry
-        pen = QPen(QColor("#008577"), 2)
+        pen = QPen(QColor("#008577"), 1)
         for shape in geometry:
             points = shape.points_px
             path = self._shape_path(shape)
@@ -983,7 +985,7 @@ class ArtworkEditor(QWidget):
                 continue
             selected = key in keys
             color = QColor("#e46b00") if selected else QColor("#b54335" if shape.cutout else "#008577")
-            item.setPen(QPen(color, 3 if selected else 2,
+            item.setPen(QPen(color, 2 if selected else 1,
                              Qt.PenStyle.DashLine if shape.cutout else Qt.PenStyle.SolidLine))
             for child in item.childItems():
                 if isinstance(child, GeometryHandle) or child.data(1) == "rotationConnector":
@@ -1259,6 +1261,22 @@ class ArtworkEditor(QWidget):
         else:
             after = tuple(replacement if shape.key == key else shape for shape in self._geometry)
         self.undo_stack.push(GeometryChange(self, self._geometry, after, "Edit shape"))
+
+
+    def redraw_selected(self) -> None:
+        """Re-enter the points of the selected shape, keeping its name."""
+        keys = self._selected_keys()
+        if len(keys) != 1:
+            self._show_status("Select exactly one shape to redraw.")
+            return
+        key = next(iter(keys))
+        shape = next((s for s in self._shapes if s.key == key), None)
+        if shape is None:
+            return
+        self._redraw_key = key
+        self._drawing_kind = shape.kind
+        self._drawing_points = []
+        self._show_status(f"Redrawing {shape.area_name or key}. Click the new points, then Finish.")
 
     def delete_selection(self) -> None:
         keys = {item.data(0) for item in self.scene.selectedItems() if item.data(0)}
