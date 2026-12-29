@@ -651,6 +651,9 @@ class SimpleTrainController:
             return
         if progress.drill.limited:
             progress._fired = getattr(progress, "_fired", 0) + 1
+        # A miss spends the current ordered slot.
+        if progress.drill.ordered:
+            progress.accept("-5")
         beep = self.state.beep_wall or t
         self.state.miss_pixels.append((x_px, y_px))
         self.state.shot_pixels.append((x_px, y_px))
