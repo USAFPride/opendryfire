@@ -867,10 +867,8 @@ def _thread_identity() -> str:
 
 PAGES = (
     ("Train", "Lock the target and shoot the drill."),
-    ("Home", "Select a target and camera, then confirm the live preview."),
-    ("Play", "Record events and manage the general session."),
     ("Target Library", "Create and edit artwork presets. Calibration profiles are in Settings."),
-    ("Game Library", "Configure neutral arcade objectives using existing artwork."),
+    ("Drills", "Configure neutral arcade objectives using existing artwork."),
     ("Results", "Browse saved session records."),
     ("Settings", "Camera options, preferences and diagnostics."),
 )
@@ -1710,10 +1708,6 @@ class MainWindow(QMainWindow):
         """Move the one preview widget without touching capture or session state."""
         if row == PAGE_IDS.get("train"):
             host = getattr(self, "train_preview_host", None)
-        elif row == PAGE_IDS["home"]:
-            host = self.home_preview_host
-        elif row == PAGE_IDS["play"]:
-            host = self.play_preview_host
         else:
             return
         if host is None:
