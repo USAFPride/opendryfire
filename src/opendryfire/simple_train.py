@@ -280,6 +280,7 @@ class SimpleTrainController:
                 repeat=repeat,
                 delay_min_s=delay_min_s,
                 delay_max_s=delay_max_s,
+                target_key=self.target_key,
             )
             return None
         except ValueError as exc:
