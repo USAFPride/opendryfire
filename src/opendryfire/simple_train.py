@@ -295,7 +295,7 @@ class SimpleTrainController:
         ordered: bool = False,
         repeat: bool = False,
         delay_min_s: float = 5.0,
-        delay_max_s: float = 10.0,
+        delay_max_s: float = 6.0,
     ) -> str | None:
         import re as _re
         # Shots required before each reload, so we can time the reload.
@@ -691,13 +691,17 @@ class SimpleTrainController:
                 continue
             t, x_in, y_in, _d, _f = flash
             zone, pts = self.target().score(x_in, y_in)
-            # Map artwork zone names to drill zones.
+            # Map artwork zone names to the names the drill expects.
+            # Body zones (-0/-1/-3) all satisfy a body requirement ("-0").
+            # Head circle/box satisfies "head"; head-1 satisfies "head-1".
             drill_zone = zone
             low = zone.lower()
             if low.startswith("body") or low in ("-0", "-1", "-3"):
-                drill_zone = "body"
-            elif low.startswith("head") or low == "a-head":
+                drill_zone = "-0"
+            elif low in ("head-0", "head-box", "head", "a-head"):
                 drill_zone = "head"
+            elif low == "head-1":
+                drill_zone = "head-1"
             beep = self.state.beep_wall or t
             # Off-target (-5) is recorded and keeps the clock running, but
             # does not satisfy a body or head requirement.
