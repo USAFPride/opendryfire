@@ -385,10 +385,13 @@ class SimpleTrainController:
         """Draw the locked target zones onto the camera frame so alignment is visible.
 
         Returns a new frame with the IDPA zones projected through the current lock.
+        Overlay is suppressed once the drill is running so shots are visible on the real target.
         """
         import cv2
         import numpy as np
 
+        if self.state.phase in (TrainPhase.COLLECTING, TrainPhase.DONE):
+            return frame
         if self.state.lock is None or self.state.lock.frame is None:
             return frame
         out = frame.copy()
