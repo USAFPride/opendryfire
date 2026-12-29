@@ -200,9 +200,8 @@ class SimpleTrainController:
             self.state.status = "Start the camera first."
             self._emit()
             return
-        # Clear any existing lock so the overlay disappears while re-locking.
-        self.state.lock = None
-        self.state.lock_problems = []
+        # Keep the previous lock so Cancel can restore it and the overlay stays available.
+        self._lock_backup = self.state.lock
         self.state.corners.clear()
         self.state.phase = TrainPhase.LOCKING
         self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the head box (1/4)."
@@ -223,6 +222,10 @@ class SimpleTrainController:
 
     def cancel_lock(self) -> None:
         self.state.corners.clear()
+        backup = getattr(self, "_lock_backup", None)
+        if backup is not None:
+            self.state.lock = backup
+            self._lock_backup = None
         if self.state.lock is not None and not self.state.lock_problems:
             self.state.phase = TrainPhase.READY
             self.state.status = "Lock cancelled; previous lock still in use."
