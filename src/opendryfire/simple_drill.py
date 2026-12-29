@@ -43,10 +43,13 @@ IDPA_ALIASES: dict[str, str] = {
     "ahead": "head",
     "headbox": "head",
     "head-box": "head",
+    "target": "any",
+    "any": "any",
+    "ontarget": "any",
 }
 
 _TOKEN = re.compile(
-    r"(\d+)\s*(body|head|a-zone|azone|a-head|ahead|headbox|head-box|a)\b",
+    r"(\d+)\s*(body|head|target|any|ontarget|a-zone|azone|a-head|ahead|headbox|head-box|a)\b",
     re.IGNORECASE,
 )
 
@@ -222,6 +225,8 @@ class DrillProgress:
             match = "-0"
         elif zone in ("head", "head-1") and "head" in remaining:
             match = "head"
+        elif zone != "-5" and "any" in remaining:
+            match = "any"
         if match not in remaining:
             return False, f"{zone} not required (still need {remaining})"
         self.hits.append(match)
