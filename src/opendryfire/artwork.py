@@ -311,6 +311,8 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
         "not_to_scale": False,
         "horizontal": {"text": '17.72"', "span_px": float(W), "confirmed": True},
         "vertical": {"text": '29.53"', "span_px": float(H), "confirmed": True},
+        "horizontal_points": None,
+        "vertical_points": None,
         "geometry": geometry,
     }
     presets_dir(base).mkdir(parents=True, exist_ok=True)
@@ -376,6 +378,8 @@ def seed_idpa_preset(root: Path | None = None) -> None:
         "not_to_scale": False,
         "horizontal": {"text": '18 1/8"', "span_px": float(W), "confirmed": True},
         "vertical": {"text": '30 3/4"', "span_px": float(H), "confirmed": True},
+        "horizontal_points": None,
+        "vertical_points": None,
         "geometry": geometry,
     }
     presets_dir(base).mkdir(parents=True, exist_ok=True)
