@@ -1538,6 +1538,20 @@ class MainWindow(QMainWindow):
                     ):
                         if _w is not None:
                             _w.hide()
+
+                    for _name in (
+                        "open_preview_button", "diagnostics_open_preview_button",
+                        "calibration_profile", "load_calibration_button",
+                        "save_calibration_button", "begin_calibration_button",
+                        "confirm_calibration_button", "cancel_calibration_button",
+                        "calibration_status", "calibration_detail",
+                        "calibration_compatibility", "verification_group",
+                        "backup_preferences_button", "restore_backup_button",
+                        "open_profiles_button",
+                    ):
+                        _w = getattr(self, _name, None)
+                        if _w is not None:
+                            _w.hide()
                 elif title == "Results":
                     self.results_tabs = QTabWidget(page)
                     page_layout.addWidget(self.results_tabs, 1)
@@ -1578,7 +1592,7 @@ class MainWindow(QMainWindow):
                                     self.generic_result_export):
                         generic_actions.addWidget(control)
                     generic_results_layout.addLayout(generic_actions)
-                    self.results_tabs.addTab(self.generic_results_group, "Generic sessions")
+                    pass  # generic sessions removed
                     self.generic_results.currentItemChanged.connect(self.open_generic_result)
                     self.generic_result_refresh.clicked.connect(self.refresh_generic_results)
                     self.generic_result_delete.clicked.connect(self.delete_generic_result)
@@ -1605,7 +1619,7 @@ class MainWindow(QMainWindow):
                     training_layout.addLayout(session_controls)
                     training_layout.addWidget(self.session_detail, 2)
                     training_layout.addWidget(self.session_report, 1)
-                    self.results_tabs.addTab(training_page, "Training sessions")
+                    pass  # training sessions removed
                     runs_page = QWidget(self.results_tabs)
                     runs_layout = QVBoxLayout(runs_page)
                     self.train_runs_table = QTableWidget(0, 6, runs_page)
