@@ -691,6 +691,13 @@ class SimpleTrainController:
                 continue
             t, x_in, y_in, _d, _f = flash
             zone, pts = self.target().score(x_in, y_in)
+            # Map artwork zone names to drill zones.
+            drill_zone = zone
+            low = zone.lower()
+            if low.startswith("body") or low in ("-0", "-1", "-3"):
+                drill_zone = "body"
+            elif low.startswith("head") or low == "a-head":
+                drill_zone = "head"
             beep = self.state.beep_wall or t
             # Off-target (-5) is recorded and keeps the clock running, but
             # does not satisfy a body or head requirement.
@@ -698,7 +705,7 @@ class SimpleTrainController:
                 ok, reason = False, "miss (-5)"
                 pts = -5
             else:
-                ok, reason = progress.accept(zone)
+                ok, reason = progress.accept(drill_zone)
                 if not ok:
                     pts = -5
                     reason = "miss (-5): " + reason
