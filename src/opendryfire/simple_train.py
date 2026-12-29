@@ -363,7 +363,7 @@ class SimpleTrainController:
         if self.state.phase == TrainPhase.COLLECTING and self._collect_started is not None:
             # End 3 seconds after the last shot, or after the max window.
             last = getattr(self, "_last_shot_wall", None) or self._collect_started
-            if now - last >= 3.0 or now - self._collect_started >= self._listen_s:
+            if now - last >= 5.0 or now - self._collect_started >= self._listen_s:
                 self._finish_collect()
 
     def _load_detector(self) -> LaserDetector:
