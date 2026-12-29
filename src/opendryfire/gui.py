@@ -1237,7 +1237,7 @@ class MainWindow(QMainWindow):
                 home_preview_layout = QVBoxLayout(self.home_preview_host)
                 home_preview_layout.setContentsMargins(0, 0, 0, 0)
                 home_preview_layout.addWidget(self.preview)
-                page_layout.insertWidget(camera_controls_position + 1,
+                None and page_layout.insertWidget(camera_controls_position + 1,
                                          self.home_preview_host, 3)
                 zoom_controls = QHBoxLayout()
                 zoom_controls.setSpacing(0)
@@ -1258,7 +1258,7 @@ class MainWindow(QMainWindow):
                 self.zoom_out_button.clicked.connect(lambda: self.preview.zoom_by(0.8))
                 self.zoom_reset_button.clicked.connect(self.preview.reset_view)
                 self.pan_mode_button.toggled.connect(self.preview.set_pan_mode)
-                page_layout.insertLayout(camera_controls_position + 2, zoom_controls)
+                pass  # zoom_controls stays off the train page
                 pass  # page_layout.addWidget(self.verify_preview_button)
                 self.start_button.clicked.connect(self.start_preview)
                 self.stop_button.clicked.connect(self.stop_preview)
