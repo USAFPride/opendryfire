@@ -1628,6 +1628,10 @@ class MainWindow(QMainWindow):
                 split_lay.addWidget(train_panel)
                 page_layout.addWidget(split, 1)
                 self._train_binder = train_binder
+                self.train_zoom_in.clicked.connect(lambda: self.preview.zoom_by(1.25))
+                self.train_zoom_out.clicked.connect(lambda: self.preview.zoom_by(0.8))
+                self.train_zoom_reset.clicked.connect(self.preview.reset_view)
+                self.train_pan.toggled.connect(self.preview.set_pan_mode)
                 for w in (
                     getattr(self, "home_reference", None),
                     getattr(self, "home_reference_status", None),
