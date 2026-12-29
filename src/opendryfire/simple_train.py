@@ -103,6 +103,7 @@ class SimpleTrainController:
         self._camera_index: int | None = None
         self._backend = ""
         self._last_frame = None
+        self.last_laser_pixel: tuple[float, float] | None = None
         self.try_load_lock()
 
     def _emit(self) -> None:
@@ -378,6 +379,14 @@ class SimpleTrainController:
     def on_frame(self, frame, timestamp: float) -> None:
         """Feed a live BGR frame. Call from the preview path."""
         self._last_frame = frame
+        # Always look for the laser so the preview can show where it is.
+        det = self._detector or self._load_detector()
+        blobs = det.find_blobs(frame, timestamp)
+        if blobs:
+            best = max(blobs, key=lambda b: b.area)
+            self.last_laser_pixel = (best.x, best.y)
+        else:
+            self.last_laser_pixel = None
         if self.state.phase != TrainPhase.COLLECTING or self._detector is None:
             return
         if self.state.lock is not None:
