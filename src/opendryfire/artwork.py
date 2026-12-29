@@ -259,124 +259,120 @@ def delete_preset(name: str, root: Path | None = None) -> None:
     except OSError:
         pass
 
-def seed_uspsa_preset(root: Path | None = None) -> None:
-    """Create a USPSA artwork preset if one is not already saved.
 
-    Writes a reference image and a preset with the official zone rectangles so
-    the Target Library can duplicate and edit it like the IDPA preset.
-    """
+def _bundled_image(name: str) -> Path:
+    """Path to a diagram shipped with the package."""
+    return Path(__file__).parent / "data" / name
+
+
+def _copy_diagram(name: str, dest: Path) -> str:
+    """Copy a bundled diagram to dest and return its SHA-256."""
     import hashlib
+    import shutil
+    src = _bundled_image(name)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
+def _geom(key, kind, points, points_val=0):
+    return {
+        "key": key, "kind": kind, "points_px": points,
+        "area_name": key, "default_arcade_points": points_val,
+        "parent_id": None, "symmetry": "none", "rotation_deg": 0.0,
+        "cutout": False, "group_id": None, "visible": True, "locked": False,
+    }
+
+
+def seed_uspsa_preset(root: Path | None = None) -> None:
+    """Write the USPSA preset using the official diagram as the background.
+
+    Zone rectangles are placed from the published dimensions onto the
+    diagram's target silhouette (approximately 10.6 px/in).
+    """
     base = root if root is not None else Path.home() / ".dryfire"
     images = base / "artwork-images"
-    images.mkdir(parents=True, exist_ok=True)
     image_path = images / "uspsa.png"
-    # 100 px per inch. Overall 17.72 x 29.53 in.
-    ppi = 40
-    W, H = int(17.72 * ppi), int(29.53 * ppi)
-    import numpy as np
-    img = np.full((H, W, 3), 245, np.uint8)
-    import cv2
-    cv2.rectangle(img, (0, 0), (W - 1, H - 1), (196, 154, 108), -1)
-    # Head box
-    head_w, head_h = int(5.91 * ppi), int(5.91 * ppi)
-    hx = (W - head_w) // 2
-    cv2.rectangle(img, (hx, 0), (hx + head_w, head_h), (210, 170, 120), 2)
-    image_path.write_bytes(cv2.imencode(".png", img)[1].tobytes())
-    digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+    digest = _copy_diagram("uspsa.png", image_path)
+    # Diagram is 498x540. Brown silhouette: cols 125-312, rows 110-420.
+    # 17.72" wide -> ~10.6 px/in.
+    left, top, ppi = 125.0, 110.0, 10.6
+    cx = left + 17.72 * ppi / 2  # center x of the silhouette
 
-    def rect(name, cx_in, cy_in, w_in, h_in, points):
-        cx = (cx_in + 17.72 / 2) * ppi
-        cy = (29.53 / 2 - cy_in) * ppi
-        hw, hh = w_in * ppi / 2, h_in * ppi / 2
-        return {
-            "key": name, "kind": "rect",
-            "points_px": [[cx - hw, cy - hh], [cx + hw, cy + hh]],
-            "area_name": name, "default_arcade_points": points,
-            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
-        }
+    def rect(name, cx_off, cy_from_top, w, h, pts):
+        x = cx + cx_off * ppi
+        y = top + cy_from_top * ppi
+        hw, hh = w * ppi / 2, h * ppi / 2
+        return _geom(name, "rect", [[x - hw, y - hh], [x + hw, y + hh]], pts)
+
     geometry = [
-        rect("head", 0, 29.53 / 2 - 2.955, 5.91, 5.91, 5),
-        rect("A-head", 0, 29.53 / 2 - 2.955, 3.94, 4.0, 5),
-        rect("A", 0, 2.0, 5.91, 11.02, 5),
-        rect("C", 0, 0.0, 11.81, 17.72, 3),
-        rect("D", 0, -1.0, 17.72, 24.0, 1),
+        # Head box at the top, 5.91" wide, centered.
+        rect("head", 0, 2.955, 5.91, 5.91, 5),
+        # Head A inside it, 3.94" wide.
+        rect("A-head", 0, 2.955, 3.94, 4.0, 5),
+        # Body A: 5.91 x 11.02, upper chest.
+        rect("A", 0, 11.0, 5.91, 11.02, 5),
+        # C flanks the A.
+        rect("C", 0, 12.0, 11.81, 16.0, 3),
+        # D is the outer cardboard.
+        rect("D", 0, 14.0, 17.72, 22.0, 1),
     ]
     preset = {
         "version": 3, "name": "USPSA",
         "source_path": str(image_path.resolve()),
         "fingerprint": digest,
-        "image_size": [W, H],
+        "image_size": [498, 540],
         "not_to_scale": False,
-        "horizontal": {"text": '17.72"', "span_px": float(W), "confirmed": True},
-        "vertical": {"text": '29.53"', "span_px": float(H), "confirmed": True},
-        "horizontal_points": None,
-        "vertical_points": None,
+        "horizontal": {"text": '17.72"', "span_px": 17.72 * ppi, "confirmed": True},
+        "vertical": {"text": '29.53"', "span_px": 29.53 * ppi, "confirmed": True},
+        "horizontal_points": None, "vertical_points": None,
         "geometry": geometry,
     }
     presets_dir(base).mkdir(parents=True, exist_ok=True)
     preset_path("USPSA", base).write_text(json.dumps(preset, indent=2), encoding="utf-8")
 
-def seed_idpa_preset(root: Path | None = None) -> None:
-    """Write the official IDPA artwork preset, replacing any existing one.
 
-    Dimensions from the IDPA rule book: 18 1/8" x 30 3/4", head box 6" x 6",
-    head -0 circle 4" diameter, body -0 circle 8" diameter.
+def seed_idpa_preset(root: Path | None = None) -> None:
+    """Write the IDPA preset using the official rule-book diagram.
+
+    Head -0 is a 4" circle, body -0 is an 8" circle, per the rule book.
     """
-    import hashlib
     base = root if root is not None else Path.home() / ".dryfire"
     images = base / "artwork-images"
-    images.mkdir(parents=True, exist_ok=True)
     image_path = images / "idpa.png"
-    ppi = 40
-    W_in, H_in = 18.125, 30.75
-    W, H = int(W_in * ppi), int(H_in * ppi)
-    import numpy as np
-    import cv2
-    img = np.full((H, W, 3), 245, np.uint8)
-    cv2.rectangle(img, (0, 0), (W - 1, H - 1), (196, 154, 108), -1)
-    image_path.write_bytes(cv2.imencode(".png", img)[1].tobytes())
-    digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+    digest = _copy_diagram("idpa.png", image_path)
+    # Diagram is 565x771. Target outline roughly cols 140-400, rows 90-680.
+    # 18.125" wide -> ~14.3 px/in.
+    left, top, ppi = 140.0, 90.0, 14.3
+    cx = left + 18.125 * ppi / 2
 
-    def rect(name, cx_in, cy_in, w_in, h_in):
-        cx = (cx_in + W_in / 2) * ppi
-        cy = (H_in / 2 - cy_in) * ppi
-        hw, hh = w_in * ppi / 2, h_in * ppi / 2
-        return {
-            "key": name, "kind": "rect",
-            "points_px": [[cx - hw, cy - hh], [cx + hw, cy + hh]],
-            "area_name": name, "default_arcade_points": 0,
-            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
-        }
+    def rect(name, cx_off, cy_from_top, w, h):
+        x = cx + cx_off * ppi
+        y = top + cy_from_top * ppi
+        hw, hh = w * ppi / 2, h * ppi / 2
+        return _geom(name, "rect", [[x - hw, y - hh], [x + hw, y + hh]])
 
-    def circle(name, cx_in, cy_in, r_in):
-        cx = (cx_in + W_in / 2) * ppi
-        cy = (H_in / 2 - cy_in) * ppi
-        r = r_in * ppi
-        return {
-            "key": name, "kind": "circle",
-            "points_px": [[cx, cy], [cx + r, cy]],
-            "area_name": name, "default_arcade_points": 0,
-            "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
-        }
+    def circle(name, cx_off, cy_from_top, r):
+        x = cx + cx_off * ppi
+        y = top + cy_from_top * ppi
+        return _geom(name, "circle", [[x, y], [x + r * ppi, y]])
 
-    head_cy = H_in / 2 - 3.0
     geometry = [
-        rect("head-box", 0, head_cy, 6.0, 6.0),
-        circle("head-0", 0, head_cy, 2.0),
-        circle("body-0", 0, 2.0, 4.0),
-        rect("body-1", 0, 0.0, 12.0, 16.0),
-        rect("outer-3", 0, -1.0, 17.375, 24.0),
+        rect("head-box", 0, 3.0, 6.0, 6.0),
+        circle("head-0", 0, 3.0, 2.0),
+        circle("body-0", 0, 14.0, 4.0),
+        rect("body-1", 0, 15.0, 12.0, 16.0),
+        rect("outer-3", 0, 16.0, 17.375, 24.0),
     ]
     preset = {
         "version": 3, "name": "IDPA",
         "source_path": str(image_path.resolve()),
         "fingerprint": digest,
-        "image_size": [W, H],
+        "image_size": [565, 771],
         "not_to_scale": False,
-        "horizontal": {"text": '18 1/8"', "span_px": float(W), "confirmed": True},
-        "vertical": {"text": '30 3/4"', "span_px": float(H), "confirmed": True},
-        "horizontal_points": None,
-        "vertical_points": None,
+        "horizontal": {"text": '18 1/8"', "span_px": 18.125 * ppi, "confirmed": True},
+        "vertical": {"text": '30 3/4"', "span_px": 30.75 * ppi, "confirmed": True},
+        "horizontal_points": None, "vertical_points": None,
         "geometry": geometry,
     }
     presets_dir(base).mkdir(parents=True, exist_ok=True)
