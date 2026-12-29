@@ -215,9 +215,13 @@ class DrillProgress:
             return True, "ok"
 
         remaining = self.remaining()
-        if zone not in remaining:
+        # IDPA body can be -0, -1, or -3. A "body" requirement is stored as "-0".
+        match = zone
+        if zone in ("-0", "-1", "-3") and "-0" in remaining:
+            match = "-0"
+        if match not in remaining:
             return False, f"{zone} not required (still need {remaining})"
-        self.hits.append(zone)
+        self.hits.append(match)
         return True, "ok"
 
     def status_line(self) -> str:
