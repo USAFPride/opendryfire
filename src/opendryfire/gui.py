@@ -523,8 +523,8 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         if self._markers:
             painter = QPainter(pixmap)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QPen(QColor(255, 220, 0), 3))
-            radius = max(7, round(min(pixmap.width(), pixmap.height()) * 0.018))
+            painter.setPen(QPen(QColor(255, 220, 0), 1))
+            radius = max(5, round(min(pixmap.width(), pixmap.height()) * 0.012))
             marker_width, marker_height = self._marker_source_size or self.source_size
             if marker_width <= 0 or marker_height <= 0:
                 painter.end()
@@ -3304,12 +3304,15 @@ class MainWindow(QMainWindow):
             laser = getattr(ctrl, "last_laser_pixel", None)
             if laser is not None:
                 markers.append(laser)
-            # On-target hits.
-            if getattr(ctrl.state, "show_hits", True) and getattr(ctrl.state, "hit_pixels", None):
-                markers.extend(ctrl.state.hit_pixels)
-            # Off-target misses.
-            if getattr(ctrl.state, "show_misses", True) and getattr(ctrl.state, "miss_pixels", None):
-                markers.extend(ctrl.state.miss_pixels)
+            # Shots in fire order so the numbers match the string.
+            shots = getattr(ctrl.state, "shot_pixels", None) or []
+            if shots:
+                markers.extend(shots)
+            else:
+                if getattr(ctrl.state, "show_hits", True) and getattr(ctrl.state, "hit_pixels", None):
+                    markers.extend(ctrl.state.hit_pixels)
+                if getattr(ctrl.state, "show_misses", True) and getattr(ctrl.state, "miss_pixels", None):
+                    markers.extend(ctrl.state.miss_pixels)
             # Project the locked IDPA zones onto the live view so alignment is visible.
             if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
                 try:
