@@ -62,6 +62,7 @@ class SimpleTrainState:
     status: str = "Start the camera, then lock the target."
     delay_remaining: float = 0.0
     show_overlay: bool = True
+    show_hits: bool = True
     # Persistent hit markers (image pixels) until cleared.
     hit_pixels: list[tuple[float, float]] = field(default_factory=list)
     # Wall-clock times for the beep-to-last-hit clock.
@@ -610,8 +611,8 @@ def build_train_panel(parent):
     repeat = QCheckBox("Repeat after each string", panel)
     show_overlay = QCheckBox("Show overlay", panel)
     show_overlay.setChecked(True)
-    keep_hits = QCheckBox("Keep hits on target", panel)
-    keep_hits.setChecked(True)
+    show_hits = QCheckBox("Show hits", panel)
+    show_hits.setChecked(True)
 
     row = QHBoxLayout()
     start_cam = QPushButton("Start camera", panel)
@@ -636,7 +637,7 @@ def build_train_panel(parent):
     layout.addWidget(QLabel("Drill", panel))
     layout.addWidget(drill_edit)
     opts = QHBoxLayout()
-    for w in (ordered, repeat, show_overlay, keep_hits):
+    for w in (ordered, repeat, show_overlay, show_hits):
         opts.addWidget(w)
     layout.addLayout(opts)
     layout.addLayout(row)
@@ -706,7 +707,12 @@ def build_train_panel(parent):
         def on_overlay(checked: bool) -> None:
             controller.state.show_overlay = bool(checked)
             controller._emit()
-            # Force the preview to redraw so the change is immediate.
+            if hasattr(window, "preview") and getattr(window.preview, "update", None):
+                window.preview.update()
+
+        def on_show_hits(checked: bool) -> None:
+            controller.state.show_hits = bool(checked)
+            controller._emit()
             if hasattr(window, "preview") and getattr(window.preview, "update", None):
                 window.preview.update()
 
@@ -727,6 +733,7 @@ def build_train_panel(parent):
         cancel_btn.clicked.connect(on_cancel)
         start_drill.clicked.connect(on_start_hide)
         show_overlay.toggled.connect(on_overlay)
+        show_hits.toggled.connect(on_show_hits)
         clear_hits.clicked.connect(on_clear_hits)
 
         timer = QTimer(panel)
