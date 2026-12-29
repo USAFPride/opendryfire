@@ -267,8 +267,6 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
     """
     import hashlib
     base = root if root is not None else Path.home() / ".dryfire"
-    if preset_path("USPSA", base).exists():
-        return
     images = base / "artwork-images"
     images.mkdir(parents=True, exist_ok=True)
     image_path = images / "uspsa.png"
