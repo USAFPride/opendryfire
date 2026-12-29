@@ -952,10 +952,18 @@ def build_train_panel(parent):
                     row += 1
             if s.hits:
                 combined = total_time + abs(total_pts)
-                table.setItem(row, 0, QTableWidgetItem("Total"))
-                table.setItem(row, 1, QTableWidgetItem(f"{total_pts}  ({combined:.2f})"))
-                table.setItem(row, 2, QTableWidgetItem(f"{draw:.2f}"))
-                table.setItem(row, 3, QTableWidgetItem(f"{total_time:.2f}"))
+                item = QTableWidgetItem(f"{total_pts}")
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                table.setItem(row, 0, QTableWidgetItem(""))
+                table.setItem(row, 1, item)
+                table.setItem(row, 2, QTableWidgetItem(""))
+                time_item = QTableWidgetItem(f"{combined:.2f}")
+                time_item.setFont(font)
+                time_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                table.setItem(row, 3, time_item)
 
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
