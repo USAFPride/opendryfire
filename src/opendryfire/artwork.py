@@ -289,8 +289,7 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
         hw, hh = w_in * ppi / 2, h_in * ppi / 2
         return {
             "key": name, "kind": "rect",
-            "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
-                          [cx + hw, cy + hh], [cx - hw, cy + hh]],
+            "points_px": [[cx - hw, cy - hh], [cx + hw, cy + hh]],
             "area_name": name, "default_arcade_points": points,
             "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
         }
@@ -343,8 +342,7 @@ def seed_idpa_preset(root: Path | None = None) -> None:
         hw, hh = w_in * ppi / 2, h_in * ppi / 2
         return {
             "key": name, "kind": "rect",
-            "points_px": [[cx - hw, cy - hh], [cx + hw, cy - hh],
-                          [cx + hw, cy + hh], [cx - hw, cy + hh]],
+            "points_px": [[cx - hw, cy - hh], [cx + hw, cy + hh]],
             "area_name": name, "default_arcade_points": 0,
             "parent_id": None, "symmetry": "none", "rotation_deg": 0.0, "cutout": False, "group_id": None, "visible": True, "locked": False,
         }
