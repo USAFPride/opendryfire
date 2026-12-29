@@ -1437,6 +1437,18 @@ class MainWindow(QMainWindow):
                     timing_layout.addWidget(self.after_last, 1, 1)
                     timing_layout.addWidget(self.limited, 1, 2, 1, 2)
                     page_layout.addWidget(timing)
+                    def _push_timing():
+                        ctrl = getattr(self, "_simple_train", None)
+                        if ctrl is not None:
+                            ctrl._timing = {
+                                "min": self.delay_min.value(),
+                                "max": self.delay_max.value(),
+                                "after": self.after_last.value(),
+                                "limited": self.limited.isChecked(),
+                            }
+                    for box in (self.delay_min, self.delay_max, self.after_last):
+                        box.valueChanged.connect(lambda _: _push_timing())
+                    self.limited.toggled.connect(lambda _: _push_timing())
                     self.setup_steps = QLabel(
                         "Pick the camera and options. Lock the target on Train; no calibration save is needed.", page)
                     self.setup_steps.setWordWrap(True)
