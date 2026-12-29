@@ -1685,7 +1685,8 @@ class MainWindow(QMainWindow):
             self._train_binder(self)
         self._load_camera_selection()
         self.refresh_sessions()
-        self.refresh_generic_games()
+        if hasattr(self, "generic_game"):
+            self.refresh_generic_games()
         self.refresh_generic_results()
         self.refresh_calibration_profiles()
         self.refresh_home_references(restore=True)
@@ -2185,6 +2186,8 @@ class MainWindow(QMainWindow):
         self.verification_results.setPlainText("\n".join(lines))
 
     def refresh_generic_games(self) -> None:
+        if not hasattr(self, "generic_game"):
+            return
         choice = self.generic_game.currentText()
         self.generic_game.clear()
         self.generic_game.addItems(game_config.list_games())
