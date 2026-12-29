@@ -232,14 +232,18 @@ class DrillProgress:
             self._fired = fired + 1
 
         if self.drill.ordered:
-            # Next required zone in sequence (expanding counts).
+            # Next required zone in sequence. A miss still spends the slot.
             sequence: list[str] = []
             for req in self.drill.requirements:
                 sequence.extend([req.zone] * req.count)
-            expected = sequence[len(self.hits)]
-            if zone != expected:
+            slot = len(self.hits)
+            if slot >= len(sequence):
+                return False, "sequence complete"
+            expected = sequence[slot]
+            # Always advance. A wrong zone or miss is a -5 for that slot.
+            self.hits.append(expected if zone == expected else zone)
+            if zone != expected and zone != "-5":
                 return False, f"expected {expected}, got {zone}"
-            self.hits.append(zone)
             return True, "ok"
 
         remaining = self.remaining()
