@@ -482,19 +482,22 @@ class SimpleTrainController:
     def on_frame(self, frame, timestamp: float) -> None:
         """Feed a live BGR frame. Call from the preview path."""
         self._last_frame = frame
-        # Live circle: more permissive than shot scoring so the marker
-        # follows the laser anywhere in the frame, including off the target.
+        # Live circle follows the laser anywhere. Thresholds come from the
+        # sensitivity slider so 0 is strict and 100 is permissive.
+        s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
         tracker = getattr(self, "_tracker", None)
-        if tracker is None:
+        tracker_s = getattr(self, "_tracker_s", None)
+        if tracker is None or tracker_s != s:
             tracker = LaserDetector(DetectorConfig(
-                bright_threshold=180,
-                red_margin=8.0,
-                min_area=1,
+                bright_threshold=int(250 - s * 0.9),   # 250 .. 160
+                red_margin=50.0 - s * 0.4,             # 50 .. 10
+                min_area=2 if s < 70 else 1,
                 max_area=4000,
                 dilate_px=3,
                 gap_frames=1,
             ))
             self._tracker = tracker
+            self._tracker_s = s
         blobs = tracker.find_blobs(frame, timestamp)
         if blobs:
             best = max(blobs, key=lambda b: b.area)
