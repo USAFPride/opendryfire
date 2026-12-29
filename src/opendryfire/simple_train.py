@@ -69,6 +69,7 @@ class SimpleTrainState:
     hit_pixels: list[tuple[float, float]] = field(default_factory=list)
     miss_pixels: list[tuple[float, float]] = field(default_factory=list)
     shot_pixels: list[tuple[float, float]] = field(default_factory=list)
+    reload_after: list[int] = field(default_factory=list)
     show_misses: bool = True
     sensitivity: int = 40
     # Wall-clock times for the beep-to-last-hit clock.
@@ -290,6 +291,15 @@ class SimpleTrainController:
         delay_min_s: float = 5.0,
         delay_max_s: float = 10.0,
     ) -> str | None:
+        import re as _re
+        # Shots required before each reload, so we can time the reload.
+        before = 0
+        self.state.reload_after = []
+        for part in _re.split(r"\breloads?\b", text, flags=_re.IGNORECASE):
+            self.state.reload_after.append(before)
+            nums = [int(n) for n in _re.findall(r"(\d+)", part)]
+            before += sum(nums)
+        self.state.reload_after = [n for n in self.state.reload_after if n > 0]
         try:
             self.state.drill = parse_drill(
                 text,
@@ -831,23 +841,34 @@ def build_train_panel(parent):
             table.setColumnCount(4)
             table.setHorizontalHeaderLabels(["Zone", "Score", "Draw", "Time"])
             table.verticalHeader().setVisible(False)
-            table.setRowCount(len(s.hits) + (1 if s.hits else 0))
+            reloads = getattr(s, "reload_after", []) or []
+            extra = 1 if s.hits else 0
+            table.setRowCount(len(s.hits) + extra + len(reloads))
             total_pts = 0
             total_time = 0.0
             draw = s.hits[0].time_s if s.hits else 0.0
+            row = 0
             for i, h in enumerate(s.hits):
-                table.setItem(i, 0, QTableWidgetItem(h.zone))
-                table.setItem(i, 1, QTableWidgetItem(str(h.points)))
-                table.setItem(i, 2, QTableWidgetItem(f"{draw:.2f}" if i == 0 else ""))
-                table.setItem(i, 3, QTableWidgetItem(f"{h.time_s:.2f}"))
+                table.setItem(row, 0, QTableWidgetItem(h.zone))
+                table.setItem(row, 1, QTableWidgetItem(str(h.points)))
+                table.setItem(row, 2, QTableWidgetItem(f"{draw:.2f}" if i == 0 else ""))
+                table.setItem(row, 3, QTableWidgetItem(f"{h.time_s:.2f}"))
                 total_pts += h.points
                 total_time = max(total_time, h.time_s)
+                row += 1
+                if (i + 1) in reloads and i + 1 < len(s.hits):
+                    gap = s.hits[i + 1].time_s - h.time_s
+                    table.setItem(row, 0, QTableWidgetItem("reload"))
+                    table.setItem(row, 1, QTableWidgetItem(""))
+                    table.setItem(row, 2, QTableWidgetItem(""))
+                    table.setItem(row, 3, QTableWidgetItem(f"{gap:.2f}"))
+                    row += 1
             if s.hits:
                 combined = total_time + abs(total_pts)
-                table.setItem(len(s.hits), 0, QTableWidgetItem("Total"))
-                table.setItem(len(s.hits), 1, QTableWidgetItem(f"{total_pts}  ({combined:.2f})"))
-                table.setItem(len(s.hits), 2, QTableWidgetItem(f"{draw:.2f}"))
-                table.setItem(len(s.hits), 3, QTableWidgetItem(f"{total_time:.2f}"))
+                table.setItem(row, 0, QTableWidgetItem("Total"))
+                table.setItem(row, 1, QTableWidgetItem(f"{total_pts}  ({combined:.2f})"))
+                table.setItem(row, 2, QTableWidgetItem(f"{draw:.2f}"))
+                table.setItem(row, 3, QTableWidgetItem(f"{total_time:.2f}"))
 
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
