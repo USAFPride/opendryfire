@@ -376,6 +376,83 @@ class SimpleTrainController:
         self._timer_thread.start()
         self._emit()
 
+
+    def draw_overlay(self, frame):
+        """Draw the locked target zones onto the camera frame so alignment is visible.
+
+        Returns a new frame with the IDPA zones projected through the current lock.
+        """
+        import cv2
+        import numpy as np
+
+        if self.state.lock is None or self.state.lock.frame is None:
+            return frame
+        out = frame.copy()
+        tf = self.state.lock.frame
+        target = self.target()
+        # Outer bounding rectangle of the full target
+        hw = target.printed_width / 2
+        hh = target.printed_height / 2
+        outer = [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
+        pts = []
+        for x, y in outer:
+            ix, iy = tf.to_image(x, y)
+            pts.append([int(round(ix)), int(round(iy))])
+        pts = np.array(pts, dtype=np.int32)
+        cv2.polylines(out, [pts], True, (0, 255, 255), 2)  # cyan outer
+
+        # Zones
+        colors = {
+            "head": (0, 255, 0),
+            "-0": (0, 200, 0),
+            "-1": (0, 165, 255),
+            "-3": (0, 80, 255),
+        }
+        for zone in target.spec.zones:
+            color = colors.get(zone.name, (200, 200, 200))
+            if zone.kind == "rect":
+                cx, cy = zone.cx * target.scale, zone.cy * target.scale
+                w, h = zone.w * target.scale, zone.h * target.scale
+                corners = [
+                    (cx - w / 2, cy + h / 2),
+                    (cx + w / 2, cy + h / 2),
+                    (cx + w / 2, cy - h / 2),
+                    (cx - w / 2, cy - h / 2),
+                ]
+                zpts = []
+                for x, y in corners:
+                    ix, iy = tf.to_image(x, y)
+                    zpts.append([int(round(ix)), int(round(iy))])
+                zpts = np.array(zpts, dtype=np.int32)
+                overlay = out.copy()
+                cv2.fillPoly(overlay, [zpts], color)
+                cv2.addWeighted(overlay, 0.35, out, 0.65, 0, out)
+                cv2.polylines(out, [zpts], True, color, 2)
+                # label
+                lx, ly = tf.to_image(cx, cy)
+                cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+            elif zone.kind == "circle":
+                cx, cy = zone.cx * target.scale, zone.cy * target.scale
+                # approximate circle with polygon
+                r = zone.r * target.scale
+                zpts = []
+                for a in range(0, 360, 15):
+                    rad = np.deg2rad(a)
+                    x = cx + r * np.cos(rad)
+                    y = cy + r * np.sin(rad)
+                    ix, iy = tf.to_image(x, y)
+                    zpts.append([int(round(ix)), int(round(iy))])
+                zpts = np.array(zpts, dtype=np.int32)
+                overlay = out.copy()
+                cv2.fillPoly(overlay, [zpts], color)
+                cv2.addWeighted(overlay, 0.35, out, 0.65, 0, out)
+                cv2.polylines(out, [zpts], True, color, 2)
+                lx, ly = tf.to_image(cx, cy)
+                cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+        return out
+
     def on_frame(self, frame, timestamp: float) -> None:
         """Feed a live BGR frame. Call from the preview path."""
         self._last_frame = frame
