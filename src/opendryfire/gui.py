@@ -1334,7 +1334,7 @@ class MainWindow(QMainWindow):
                 self.session_cancel_button.clicked.connect(self.cancel_general_session)
                 self.session_reset_button.clicked.connect(self.reset_general_session)
                 self.session_copy_button.clicked.connect(self.copy_session_summary)
-            else:
+            elif title != "Train":
                 label = QLabel(description, page)
                 label.setObjectName("pageDescription")
                 label.setWordWrap(True)
