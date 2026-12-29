@@ -211,6 +211,7 @@ dependencies = [
 
 [package.optional-dependencies]
 gui = [
+    { name = "pyside6-addons" },
     { name = "pyside6-essentials" },
 ]
 
@@ -224,7 +225,8 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.2" },
     { name = "opencv-python", specifier = ">=5.0.0.93" },
     { name = "pyobjc-framework-avfoundation", marker = "sys_platform == 'darwin'", specifier = ">=12.2.2" },
-    { name = "pyside6-essentials", marker = "extra == 'gui'", specifier = ">=6.8" },
+    { name = "pyside6-addons", marker = "extra == 'gui'", specifier = "==6.12.1" },
+    { name = "pyside6-essentials", marker = "extra == 'gui'", specifier = "==6.12.1" },
     { name = "scipy", specifier = ">=1.18.0" },
     { name = "sounddevice", specifier = ">=0.5.6" },
 ]
@@ -379,6 +381,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/25/eb/7482fdd384521916e98a6164be220494b1f7794792b1d60fa3f5207d84a4/pyobjc_framework_quartz-12.2.2-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:ebf8167ca2096cf3a05199decfa517be0df4c56048f49cf132bd6b1a6ab9c086", size = 224726, upload-time = "2026-08-11T19:40:28.718Z" },
     { url = "https://files.pythonhosted.org/packages/33/67/b4b0ffc486b08492bfef4b33731d044b295f1696c8fb7d119c8367079139/pyobjc_framework_quartz-12.2.2-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:cee63b891c2b6b7ccf98f233175411529f3e80286f58438793b3634af79858f1", size = 219827, upload-time = "2026-08-11T19:40:29.764Z" },
     { url = "https://files.pythonhosted.org/packages/aa/eb/5fb627c2457046883c6fd12d25c44db40c12bcde4622dc0f30851108e106/pyobjc_framework_quartz-12.2.2-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:8f58c589b5a76ba98f186b1f3b19fb1c8b730e82351f81fb62e6194f64a71622", size = 224767, upload-time = "2026-08-11T19:40:30.991Z" },
+]
+
+[[package]]
+name = "pyside6-addons"
+version = "6.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyside6-essentials" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/15/63e78771d28f34a36652be0289a4969dd2f9172d51fe46e3527242393e62/pyside6_addons-6.12.1-cp310-abi3-macosx_14_0_universal2.whl", hash = "sha256:347dced5ab927f49c2411570d05e96beb0b6f1a8877dc0e2e1f304169a70ef75", size = 90738389, upload-time = "2026-12-01T07:43:19.322Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/de/e479c2f6debdb365029c5e7270636732900d12fcecbe0d6ffb9b1cb0e511/pyside6_addons-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:c6a0f5f9a0b20ee3e90f0213ad91502d42d7537e462aa4f60b5ea4cd0c71acd3", size = 59355089, upload-time = "2026-12-01T07:43:29.748Z" },
+    { url = "https://files.pythonhosted.org/packages/19/fc/17d4c2c1e839ba4178ff2dcf110c6347a97d9467caaba1691109f2ffce70/pyside6_addons-6.12.1-cp310-abi3-manylinux_2_39_aarch64.whl", hash = "sha256:ef4a007254f95fb880a08f68cfe954a9aeb189e0c3483f0f5f0cd6fbea509369", size = 63854034, upload-time = "2026-12-01T07:43:37.065Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/26/fcf4afdbba5c9594b3dab24891363561ef1aafbcbd966914ab834923315e/pyside6_addons-6.12.1-cp310-abi3-win_amd64.whl", hash = "sha256:14c5264550e47d0a0647cee989bb1568021c37c8cec976c39a492a14e9ca2bb7", size = 40544147, upload-time = "2026-12-01T07:43:43.13Z" },
+    { url = "https://files.pythonhosted.org/packages/00/e8/70cb2826b0dbf920c0e2a30b8b972356e36fd99026f6ee38572f262a190e/pyside6_addons-6.12.1-cp310-abi3-win_arm64.whl", hash = "sha256:dc18518ab46ee42508df1e4ac708897c7e4e72f7408d5bca0d4328826f980963", size = 36026978, upload-time = "2026-12-01T07:43:49.014Z" },
 ]
 
 [[package]]

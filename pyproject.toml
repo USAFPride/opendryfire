@@ -37,7 +37,7 @@ dryfire = "opendryfire.cli:main"
 dryfire-gui = "opendryfire.gui:main"
 
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.8"]
+gui = ["PySide6-Essentials==6.12.1", "PySide6-Addons==6.12.1"]
 
 [dependency-groups]
 dev = [

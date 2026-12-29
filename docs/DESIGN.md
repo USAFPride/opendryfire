@@ -1434,3 +1434,129 @@ rectangle. Qt reports these rectangles in logical coordinates, so display
 scaling and taskbar reservations remain with the platform. GUI preferences
 retain maximized state and the normal window geometry; older preferences
 default to a normal window. Valid onscreen positions and sizes are preserved.
+
+## P6A. Qt Multimedia camera feasibility gate
+
+The accepted production camera path remains `WebcamCaptureWorker` plus
+`camera.Camera` or `DirectShowPreviewCamera`. Its single-slot queue passes owned
+NumPy BGR frames to the shared Home/Play preview and diagnostics. Windows
+`devices.list_devices()` supplies native descriptions and stable interface IDs,
+but cannot prove a SetupAPI enumeration position is an OpenCV index. Any future
+Qt backend must select by `QCameraDevice.id()`, never by list position or name,
+and must preserve the same downstream BGR frame contract. Qt Multimedia creates
+camera, capture session and sink objects in the Qt main thread in this probe;
+cross-thread transfer and production ownership remain unproven.
+
+`tools/qt_multimedia_probe.py` is an isolated experiment using Addons,
+Essentials and Shiboken 6.12.1. It enumerates `QMediaDevices`, selects an exact
+device ID, starts `QCamera` through `QMediaCaptureSession` and `QVideoSink`,
+converts `QVideoFrame.toImage()` to a copied BGR array, and keeps only the latest
+frame for display. The raw device ID is never written to diagnostics; a hash is
+used to compare runs. A device absent from enumeration is rejected. The C270
+was seen by Qt and Windows SetupAPI, while the C922 was unavailable. Qt exposed
+the C270 description and 312 camera format records across 19 sizes, 5-30 fps,
+and YUYV, NV12 and JPEG formats. It did not expose a separate manufacturer
+field. The hashed ID was stable in repeated processes. The Qt default loaded
+`ffmpegmediaplugin.dll`; `QT_MEDIA_BACKEND=windows` loaded
+`windowsmediaplugin.dll`. Both delivered frames on this C270.
+
+| C270 request and path | First frame | First display | Capture FPS | BGR conversion mean | Process CPU / elapsed | Working set start → end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 640×480/30 Qt native, first 4.3 s cycle | 524 ms | 730 ms | 29.5 | 3.29 ms | 0.69 / 4.28 s | 70.5 → 118.7 MB |
+| 640×480/30 OpenCV DirectShow/MJPG, 6.0 s | 1727 ms | 1730 ms | about 30 after first frame | not applicable | 1.11 / 6.03 s | 65.8 → 102.3 MB |
+| 1280×720/30 Qt native, 4.3 s | 1133 ms | 1332 ms | 29.8 | 4.82 ms | 0.92 / 4.27 s | 70.3 → 133.6 MB |
+| 1280×720/30 OpenCV DirectShow/MJPG, 6.0 s | 1640 ms | 1644 ms | about 30 after first frame | not applicable | 2.11 / 6.01 s | 66.1 → 117.3 MB |
+
+These are small, separate subprocess runs rather than controlled statistical
+samples. Qt's timer displayed 71 of 104 captured 640×480 frames in the first
+native cycle; the OpenCV loop displayed each of 129 captured frames after its
+later first frame. The paths have different preview scheduling, so CPU and
+display counts are indicative, not proof of a better backend. First-frame Qt
+conversion reached 206 ms in the native cycle; later-cycle maximum was 6.3 ms.
+Qt start/stop repeated twice in one process with `QCamera.isActive()` false
+after each stop. Physical disconnect and switch between different cameras were
+not testable. The sandbox hid all cameras from Qt enumeration; hardware runs
+required a separate unsandboxed subprocess and were checked for normal exit.
+
+**P6B gate: hold.** One C270 cannot establish duplicate-device behavior,
+disconnect recovery, switching between the C270 and C922, or stable production
+Home/Play ownership. Display cadence and higher working-set use need direct
+desktop review. No Qt camera code, backend choice or dependency was added to
+production; OpenCV defaults and saved preferences remain unchanged. The Addons
+6.12.1 Windows wheel is 40.5 MB. Qt for Python offers LGPLv3/GPL/commercial
+licensing and a distribution would require review of the applicable Qt module,
+FFmpeg and plugin notices and LGPL replacement rights. Its ARM64 Linux wheel
+requires glibc 2.39; current Raspberry Pi OS Trixie uses Debian 13 (glibc
+2.41), while legacy Bookworm (glibc 2.36) cannot use that wheel. Pi camera
+enumeration, GStreamer/FFmpeg backend availability and hardware performance
+remain untested. The isolated tool is the continuation point; it does not
+imply an ARM64 port or a change to existing capture.
+
+To repeat the isolated Windows probe without touching the production virtual
+environment or lockfile:
+
+```powershell
+.\.venv\Scripts\python.exe -m venv .qtmm-env
+.\.qtmm-env\Scripts\python.exe -m pip install PySide6-Addons==6.12.1 PySide6-Essentials==6.12.1 shiboken6==6.12.1 numpy==2.5.2 opencv-python==5.0.0.93
+.\.qtmm-env\Scripts\python.exe -X faulthandler -m unittest discover -s tools -p test_qt_multimedia_probe.py -v
+.\.qtmm-env\Scripts\python.exe -X faulthandler tools\qt_multimedia_probe.py enumerate
+.\.qtmm-env\Scripts\python.exe -X faulthandler tools\qt_multimedia_probe.py qt --id-hash YOUR_HASH --width 640 --height 480 --fps 30 --seconds 6 --cycles 2
+```
+
+Run the hardware commands from a normal Windows desktop session with camera
+permission. Use `QT_MEDIA_BACKEND=windows` in that process to test the native
+plugin; leaving it unset tests the Qt default. The probe records no images or
+raw device IDs. It never writes application preferences.
+
+### P6A continuation: two-camera hardware gate
+
+The follow-up probe saw both `Logi C270 HD WebCam` and `Logitech C922 Pro Stream
+Webcam`. Their hashed native IDs stayed stable across processes, C922 unplug and
+reconnect, and moving the C922 to a rear USB port. Qt advertised 312 C270 and
+338 C922 formats. The OpenCV DirectShow indices were 0 for C922 and 1 for C270
+when both were connected, but the C270 became index 0 when the C922 was removed.
+The Qt ID therefore must remain separate from OpenCV index selection. Missing
+Qt IDs fail explicitly. In-process C270/C922 switching and repeated starts and
+stops returned inactive cameras and normal subprocess exits. A physical C922
+unplug during FFmpeg preview emitted a device-removed notification and camera
+error, then stopped normally.
+
+`tools/qt_multimedia_benchmark.py` compares each backend with a 33 ms render
+timer and a one-frame replaceable buffer. Sustained 60-second runs at C270
+640x480 and 1280x720 and C922 1280x720 and 1920x1080 delivered approximately
+30 capture fps on both Qt plugins and OpenCV DirectShow/MJPG when the C922 used
+a rear USB port. The shared renderer displayed approximately 21 fps, replacing
+about 510-535 frames per minute. Thus capture throughput and preview cadence
+are distinct measurements; neither backend is shown to improve display rate.
+Qt NV12 conversion cost about 5.3-5.5 ms at 1280x720 and 10.3 ms at 1920x1080.
+Qt YUYV conversion cost about 2.6 ms at 640x480. Working set stabilized after
+startup, release took roughly 0.25-0.41 seconds, and all required rear-port
+benchmark processes exited normally. The native Windows plugin is deprecated;
+FFmpeg remains the Qt default in the isolated probe.
+
+The front USB connection was materially unstable: the C922 delivered about
+12.5 fps through OpenCV at 1920x1080 and about 8 fps through Qt FFmpeg NV12;
+some JPEG frames could not be decoded. A wrong OpenCV index also delivered an
+unexpected size/format, so the benchmark now rejects format mismatch rather
+than treating such output as a valid comparison. The rear-port improvement
+identifies a connection-sensitive failure, but a production backend must still
+prove resource ownership and recovery under the accepted Home/Play lifecycle.
+**P6B remains gated.** No production backend, dependency, default or camera
+preference changes follow from this experiment. The existing OpenCV path and
+saved camera selection remain intact. See the engineering audit for measured
+per-format results and remaining Windows acceptance work.
+
+### P6B optional Qt FFmpeg acquisition
+
+P6B implements the previously gated optional path after acceptance of the P6A
+measurements and native identification. OpenCV remains the default. A separate
+Qt camera source implements the preview worker's one-frame owned NumPy BGR
+contract on the GUI thread, where Qt creates and releases `QCamera`, capture
+session and video sink. The existing Home/Play preview, diagnostics and
+start/stop controls consume that contract. Settings enumerates native Qt camera
+descriptions; selection persists the exact encoded `QCameraDevice.id()` plus
+the existing requested resolution and frame rate. A missing ID or unsupported
+format fails explicitly. Delivered frame size, pixel format and image conversion
+are checked before a copied frame enters the buffer. The FFmpeg Qt plugin is
+selected for this path; native Windows plugin qualification remains deferred.
+Physical Windows Home/Play acceptance remains outstanding.

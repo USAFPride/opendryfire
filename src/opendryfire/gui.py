@@ -69,7 +69,9 @@ from .targets import TARGETS
 
 _LOG = logging.getLogger(__name__)
 _DSHOW_MJPG = "dshow_mjpg"
-_BACKEND_NAMES = {"MSMF", "DSHOW", "AVFOUNDATION", "V4L2", "GSTREAMER", "FFMPEG"}
+_QT_FFMPEG = "qt_ffmpeg"
+_BACKEND_NAMES = {"MSMF", "DSHOW", "AVFOUNDATION", "V4L2", "GSTREAMER", "FFMPEG",
+                  "QT FFMPEG"}
 _INIT_STAGES = {"VideoCapture opening", "property configuration and frame retries",
                 "identity verification"}
 
@@ -1141,7 +1143,8 @@ class MainWindow(QMainWindow):
                 self.refresh_cameras_button.clicked.connect(self.refresh_camera_devices)
                 self.camera_choice.currentIndexChanged.connect(
                     lambda: self.camera_index.setEnabled(
-                        self._worker is None and self.camera_choice.currentData() in (None, "missing")))
+                        self._worker is None and self.backend_selector.currentData() != _QT_FFMPEG
+                        and self.camera_choice.currentData() in (None, "missing")))
                 device_controls = QVBoxLayout()
                 device_select = QHBoxLayout()
                 device_select.addWidget(self.camera_choice, 1)
@@ -1213,7 +1216,8 @@ class MainWindow(QMainWindow):
                 self.backend_selector.addItem("Default (MSMF on Windows)", "default")
                 if platform.system() == "Windows":
                     self.backend_selector.addItem("DirectShow (MJPEG)", _DSHOW_MJPG)
-                    self.backend_selector.currentIndexChanged.connect(self._backend_changed)
+                self.backend_selector.addItem("Qt Multimedia (FFmpeg)", _QT_FFMPEG)
+                self.backend_selector.currentIndexChanged.connect(self._backend_changed)
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
                 self.stop_button.setEnabled(False)
@@ -1681,6 +1685,11 @@ class MainWindow(QMainWindow):
             return
         if self.camera_choice.currentData() == "missing":
             return
+        if (self.backend_selector.currentData() == _QT_FFMPEG
+                and self.camera_choice.currentData() is None):
+            self._camera_selection_blocked = True
+            self.start_button.setEnabled(False)
+            return
         self._camera_selection_blocked = False
         self.start_button.setEnabled(True)
         self._setup_needed = True
@@ -1811,6 +1820,10 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             self.discovered_devices.setText("Stop the active preview before refreshing camera devices.")
             return
+        if self.backend_selector.currentData() == _QT_FFMPEG:
+            self._refresh_qt_camera_devices()
+            return
+        self._camera_list_backend = "opencv"
         previous = self.camera_choice.currentData()
         previous_label = self.camera_choice.currentText()
         previous_stable_id = self.camera_choice.currentData(
@@ -1903,6 +1916,47 @@ class MainWindow(QMainWindow):
         self._update_numeric_camera_label()
         self.camera_index.setEnabled(self.camera_choice.currentData() in (None, "missing"))
         self.start_button.setEnabled(not missing)
+        self._set_capture_state(self._capture_state)
+
+    def _refresh_qt_camera_devices(self) -> None:
+        """Resolve Qt devices by persistent ID, never by OpenCV index."""
+        from .qt_camera import available_cameras
+
+        previous = (self.camera_choice.currentData()
+                    if getattr(self, "_camera_list_backend", None) == _QT_FFMPEG
+                    else None)
+        if previous in (None, "missing") and self._gui_preferences.backend == _QT_FFMPEG:
+            previous = self._gui_preferences.qt_device_id
+        self._camera_list_backend = _QT_FFMPEG
+        self._pending_camera_identity = None
+        self.camera_choice.blockSignals(True)
+        self.camera_choice.clear()
+        self.camera_choice.addItem("Choose a Qt camera", None)
+        try:
+            devices = available_cameras()
+            counts: dict[str, int] = {}
+            totals: dict[str, int] = {}
+            for name, _device_id in devices:
+                totals[name] = totals.get(name, 0) + 1
+            for name, device_id in devices:
+                counts[name] = counts.get(name, 0) + 1
+                label = f"{name} ({counts[name]})" if totals[name] > 1 else name
+                self.camera_choice.addItem(label, device_id)
+            self.discovered_devices.setText(
+                "Select a native camera and confirm its live image."
+                if devices else "No Qt cameras found; reconnect the selected camera and refresh.")
+        except Exception:
+            self.discovered_devices.setText("Qt camera discovery unavailable.")
+        index = self.camera_choice.findData(previous) if isinstance(previous, str) else 0
+        missing = isinstance(previous, str) and previous not in ("missing", "") and index < 0
+        if missing:
+            self.camera_choice.insertItem(0, "Saved Qt camera unavailable — choose camera", "missing")
+            index = 0
+        self.camera_choice.setCurrentIndex(max(0, index))
+        self.camera_choice.blockSignals(False)
+        self._camera_selection_blocked = missing or self.camera_choice.currentData() is None
+        self.camera_index.setEnabled(False)
+        self.start_button.setEnabled(not self._camera_selection_blocked)
         self._set_capture_state(self._capture_state)
 
     def refresh_calibration_profiles(self, selected: str | None = None) -> None:
@@ -2793,9 +2847,10 @@ class MainWindow(QMainWindow):
                           f"{_display_nonnegative_int(worker.height)}"
                           if hasattr(worker, "width") and hasattr(worker, "height")
                           else "unknown")
+        camera_identity = ("Native Qt camera selected" if backend == "QT FFMPEG" else
+                           f"Camera index: {_display_nonnegative_int(getattr(worker, 'index', None))}")
         self._last_capture_diagnostics = (
-            f"Status: {self._capture_state} | Camera index: "
-            f"{_display_nonnegative_int(getattr(worker, 'index', None))} "
+            f"Status: {self._capture_state} | {camera_identity} "
             f"| Backend: {backend}\n"
             f"Requested: {requested_size} at {requested_fps} FPS | "
             f"Delivered resolution: {size} | Measured capture FPS: {rate}\n"
@@ -2809,11 +2864,15 @@ class MainWindow(QMainWindow):
         if not self._measure_preview:
             self._preview_metrics = None
         else:
-            selection = ("verified name/index mapping at selection"
-                         if self.camera_choice.currentData() is not None else
-                         "explicit numeric index")
-            self._preview_metrics = PreviewMetrics(
-                f"{selection}; runtime identity unverified (camera opened by index {index})")
+            if self.backend_selector.currentData() == _QT_FFMPEG:
+                identity = "native Qt camera ID selected; runtime format checked"
+            else:
+                selection = ("verified name/index mapping at selection"
+                             if self.camera_choice.currentData() is not None else
+                             "explicit numeric index")
+                identity = (f"{selection}; runtime identity unverified "
+                            f"(camera opened by index {index})")
+            self._preview_metrics = PreviewMetrics(identity)
             if self._live_events_active:
                 self._preview_metrics.set_phase("recording")
         self.preview.metrics = self._preview_metrics
@@ -2881,7 +2940,7 @@ class MainWindow(QMainWindow):
         self.camera_index.setValue(prefs.camera_index)
         self._pending_camera_identity = (
             prefs.camera_index, prefs.camera_label, prefs.camera_stable_id
-        ) if prefs.camera_label is not None else None
+        ) if prefs.camera_label is not None and prefs.backend != _QT_FFMPEG else None
         self.backend_selector.setCurrentIndex(self.backend_selector.findData(prefs.backend))
         for row in range(self.resolution_selector.count()):
             if tuple(self.resolution_selector.itemData(row)) == (prefs.width, prefs.height):
@@ -2929,7 +2988,8 @@ class MainWindow(QMainWindow):
         window_rect = self.normalGeometry() if self.isMaximized() else QRect(
             self.x(), self.y(), self.width(), self.height())
         prefs = GuiPreferences(
-            camera_index=(self.camera_index.value() if self.camera_choice.currentData() in (None, "missing")
+            camera_index=(self.camera_index.value() if self.backend_selector.currentData() == _QT_FFMPEG
+                          or self.camera_choice.currentData() in (None, "missing")
                           else self.camera_choice.currentData()),
             backend=self.backend_selector.currentData(), width=width, height=height,
             fps=self.fps_selector.currentData(),
@@ -2941,13 +3001,19 @@ class MainWindow(QMainWindow):
             camera_label=(self._gui_preferences.camera_label
                           if self.camera_choice.currentData() == "missing" else
                           self.camera_choice.currentText()
-                          if type(self.camera_choice.currentData()) is int else None),
+                          if type(self.camera_choice.currentData()) is int
+                          or (self.backend_selector.currentData() == _QT_FFMPEG
+                              and isinstance(self.camera_choice.currentData(), str)) else None),
             camera_stable_id=(self._gui_preferences.camera_stable_id
                               if self.camera_choice.currentData() == "missing" else
                               self.camera_choice.currentData(
                                   Qt.ItemDataRole.UserRole.value + 1)),
             setup_confirmed=confirm_setup or (
                 self._gui_preferences.setup_confirmed and not self._setup_needed),
+            qt_device_id=(self._gui_preferences.qt_device_id
+                          if self.camera_choice.currentData() == "missing" else
+                          self.camera_choice.currentData()
+                          if self.backend_selector.currentData() == _QT_FFMPEG else None),
         )
         return GuiPreferences.from_dict(prefs.to_dict())
 
@@ -3033,6 +3099,7 @@ class MainWindow(QMainWindow):
         if self.backend_selector.currentData() == _DSHOW_MJPG:
             self.resolution_selector.setCurrentIndex(2)
             self.fps_selector.setCurrentIndex(0)
+        self.refresh_camera_devices()
 
     def start_preview(self) -> None:
         if self._worker is not None:
@@ -3060,7 +3127,11 @@ class MainWindow(QMainWindow):
         backend = selection.backend
         index = selection.camera_index
         width, height, fps = selection.width, selection.height, selection.fps
-        if (backend, width, height, fps) == ("default", 1280, 720, 60):
+        if backend == _QT_FFMPEG:
+            from .qt_camera import QtMultimediaCaptureWorker
+            self._worker = QtMultimediaCaptureWorker(
+                selection.qt_device_id, self, width=width, height=height, fps=fps)
+        elif (backend, width, height, fps) == ("default", 1280, 720, 60):
             self._worker = WebcamCaptureWorker(index, self)
         else:
             self._worker = WebcamCaptureWorker(
@@ -3127,7 +3198,8 @@ class MainWindow(QMainWindow):
         self.backend_selector.setEnabled(True)
         self.camera_choice.setEnabled(True)
         self.refresh_cameras_button.setEnabled(True)
-        self.camera_index.setEnabled(self.camera_choice.currentData() is None)
+        self.camera_index.setEnabled(self.backend_selector.currentData() != _QT_FFMPEG
+                                     and self.camera_choice.currentData() is None)
         self.resolution_selector.setEnabled(True)
         self.fps_selector.setEnabled(True)
         self.save_preferences_button.setEnabled(True)
@@ -3283,7 +3355,8 @@ class MainWindow(QMainWindow):
         self.backend_selector.setEnabled(True)
         self.camera_choice.setEnabled(True)
         self.refresh_cameras_button.setEnabled(True)
-        self.camera_index.setEnabled(self.camera_choice.currentData() is None)
+        self.camera_index.setEnabled(self.backend_selector.currentData() != _QT_FFMPEG
+                                     and self.camera_choice.currentData() is None)
         self.resolution_selector.setEnabled(True)
         self.fps_selector.setEnabled(True)
         self.save_preferences_button.setEnabled(True)

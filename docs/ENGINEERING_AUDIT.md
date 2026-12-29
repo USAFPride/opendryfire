@@ -1583,3 +1583,170 @@ for taskbar reservations and uses logical coordinates for display scaling;
 physical Windows multi-monitor placement still needs desktop acceptance.
 Focused configuration, GUI and preference tests passed (115). The full
 faulthandler-enabled regression passed (416 passed, 2 skipped), normal exit.
+
+### P6A Qt Multimedia isolation and conditional P6B decision
+
+Baseline: the tracked tree was clean at the start of the batch. Existing
+untracked audit files and screenshots were left alone. The accepted production
+path uses OpenCV capture on a `QThread`, a bounded one-frame queue, shared
+Home/Play preview and separate GUI preference validation. No production camera,
+preference, GUI, package or lockfile change was made.
+
+An isolated virtual environment installed PySide6 Addons, Essentials and
+Shiboken 6.12.1, matching the existing Essentials/Shiboken versions. Only the
+isolated environment received NumPy and OpenCV for the comparison. A normal
+sandbox run of `QMediaDevices.videoInputs()` returned zero cameras while
+SetupAPI saw one C270; rerunning the same probe outside the sandbox returned
+one C270. This access difference is why zero-camera sandbox results were not
+treated as a Qt enumeration failure. The C922 was absent throughout.
+
+Qt reported one `Logi C270 HD WebCam` with a 95-byte device ID (only its hash
+was logged), 312 advertised formats across 19 resolutions and YUYV/NV12/JPEG.
+The hashed ID was identical on subsequent process launches. A separate
+manufacturer property was not available. Duplicate names and missing IDs were
+tested with synthetic device records; native duplicate-name behavior and
+physical unplug were not observed. Default Qt loaded `ffmpegmediaplugin.dll`;
+explicit `QT_MEDIA_BACKEND=windows` loaded `windowsmediaplugin.dll`, verified
+from loaded process modules. Qt's Windows native media backend is deprecated in
+the current Qt documentation, making it a poor unreviewed default.
+
+The probe used `QCamera`, `QMediaCaptureSession`, `QVideoSink` and main-thread
+callbacks. `QVideoFrame.toImage()` was converted to BGR888 and copied into
+NumPy-owned memory before the Qt image could be reused. Four isolated synthetic
+tests passed for ownership, padded stride, duplicate IDs, missing IDs and the
+single-frame buffer. Live C270 output delivered 640×480 YUYV/30 and 1280×720
+NV12/30, matching requested sizes. Two 640×480 native start/stop cycles in one
+process both exited normally with `camera.isActive() == False` and no camera
+errors. The default FFmpeg backend also completed two 640×480 cycles normally.
+This does not establish unplug recovery, device switching or sustained use.
+
+Measured subprocess runs used the same C270-visible machine and faulthandler.
+For native Qt at 640×480, first frame was 524 ms, first display 730 ms, frame
+delivery 29.5 fps, conversion mean 3.29 ms, CPU 0.69 s in 4.28 s, and working
+set 70.5→118.7 MB. A second cycle started in 522 ms and finished inactive.
+At 1280×720, first frame was 1133 ms, first display 1332 ms, 29.8 fps, 4.82 ms
+mean conversion, CPU 0.92 s in 4.27 s, and working set 70.3→133.6 MB. The
+OpenCV DirectShow/MJPG comparison at 640×480 opened in 697 ms, first frame
+arrived at 1727 ms, first display at 1730 ms, CPU was 1.11 s in 6.03 s, and
+working set 65.8→102.3 MB. At 1280×720 the corresponding values were 607 ms,
+1640 ms, 1644 ms, 2.11 s in 6.01 s, and 66.1→117.3 MB. DirectShow delivered
+the requested dimensions and MJPG FOURCC; its FPS readback was -1. The native
+Qt timer displayed 71/104 first-cycle 640×480 frames; the synchronous OpenCV
+preview displayed 129/129 after a later first frame. These distinct scheduling
+methods and unequal durations prevent a definitive CPU or responsiveness rank.
+No hardware measurement was inferred for the unavailable C922.
+
+The P6B gate is **not passed**: different-device switching, physical
+disconnect/reconnect, C922 behavior, production thread/lifetime integration,
+and a fair sustained preview comparison remain open. Production OpenCV stays
+the default and the isolated probe is retained. The Addons 6.12.1 Windows
+wheel is 40.5 MB; ARM64 Linux wheels require glibc 2.39, so Trixie is a
+candidate while legacy Bookworm is incompatible with this wheel. Qt licensing,
+plugin and FFmpeg redistribution terms require packaging review before a
+production dependency is introduced. Offscreen Home, Play and Settings captures
+at 1200×850 and 1920×1080 were inspected without changing production widgets;
+the offscreen renderer showed square placeholder glyphs, so native text
+rendering still needs desktop review.
+
+Verification: isolated `unittest` probe checks passed (4); focused production
+camera, discovery, preference and GUI checks passed (165). The full production
+suite with faulthandler enabled passed 416 tests with 2 skips and a normal
+subprocess exit. Hardware probe subprocesses reported normal exits; no native
+crash was hidden by the test results. Syntax and whitespace checks completed
+after the batch.
+
+### P6A follow-up: C922/C270 hardware and rear USB comparison
+
+The user connected, unplugged and reconnected the C922 during this follow-up,
+then moved it to a rear USB port. The isolated probe enumerated both cameras.
+Hashed native IDs were stable across processes and reconnects, including the
+port move. The C270 offered 312 formats and the C922 338, including YUYV, NV12
+and JPEG. Exact-ID selection rejected a missing C922 with an explicit error;
+there was no silent fallback. With both cameras connected, OpenCV DirectShow
+index 0 was C922 and index 1 C270; after C922 removal, index 0 became C270.
+OpenCV indices must not be inferred from Qt enumeration order. In-process
+C270-to-C922 switching and repeated starts/stops passed for FFmpeg and native
+Windows plugins, with inactive camera objects after stop and normal exits.
+A physical C922 unplug during active FFmpeg preview generated a removal signal
+and camera error, then exited normally. Native-plugin physical unplug and
+production Home/Play recovery still need desktop acceptance.
+
+The benchmark used the same 33 ms render timer and latest-frame buffer for
+Qt FFmpeg, Qt native Windows and OpenCV DirectShow/MJPG. Values below are
+60-second rear-port runs (the C270 640 Qt runs preceded the C922 port move).
+FPS values distinguish capture from rendered frames; CPU is process CPU seconds
+per approximately 61 wall seconds. All listed processes exited normally.
+
+| Device and request | Backend | Capture / rendered fps | First displayed | Mean BGR conversion | CPU seconds | Stable working set |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| C270 640x480/30 | Qt FFmpeg YUYV | 29.74 / 21.15 | 854 ms | 2.59 ms | 8.59 | 125-129 MB |
+| C270 640x480/30 | Qt Windows YUYV | 29.73 / 21.19 | 803 ms | 2.58 ms | 8.42 | 124-128 MB |
+| C270 640x480/30 | OpenCV MJPG | 29.79 / 21.20 | 1691 ms | not separate | 6.62 | 102-104 MB |
+| C270 1280x720/30 | Qt FFmpeg NV12 | 29.88 / 21.18 | 1431 ms | 5.29 ms | 22.52 | 138-142 MB |
+| C270 1280x720/30 | Qt Windows NV12 | 29.88 / 21.12 | 1438 ms | 5.36 ms | 22.47 | 136-140 MB |
+| C270 1280x720/30 | OpenCV MJPG | 29.78 / 21.23 | 1683 ms | not separate | 18.19 | 118-120 MB |
+| C922 1280x720/30 | Qt FFmpeg NV12 | 30.08 / 21.25 | 655 ms | 5.46 ms | 22.98 | 138-141 MB |
+| C922 1280x720/30 | Qt Windows NV12 | 30.08 / 21.20 | 643 ms | 5.42 ms | 21.72 | 136-141 MB |
+| C922 1280x720/30 | OpenCV MJPG | 29.99 / 21.21 | 975 ms | not separate | 20.70 | 128-130 MB |
+| C922 1920x1080/30 | Qt FFmpeg NV12 | 29.92 / 21.23 | 718 ms | 10.37 ms | 44.97 | about 163 MB |
+| C922 1920x1080/30 | Qt Windows NV12 | 30.09 / 21.23 | 665 ms | 10.30 ms | 49.31 | 154-163 MB |
+| C922 1920x1080/30 | OpenCV MJPG | 30.00 / 21.16 | 984 ms | not separate | 42.45 | 166-168 MB |
+
+Each healthy run replaced about 510-535 frames in the bounded display buffer.
+Only the C922 1080 FFmpeg NV12 run recorded one capture gap above 250 ms
+(371 ms); no display gap exceeded 250 ms. All releases completed within about
+250-410 ms. No progressive memory growth appeared after the first five seconds.
+The C922 1080 FFmpeg JPEG path also completed 60 seconds at 30.01 capture and
+21.19 rendered fps, but used 58.62 CPU seconds with 19.73 ms mean conversion.
+An optional native Windows JPEG comparison did not produce a retained exit
+result and is excluded from passing evidence.
+
+The initial front USB port was unstable across backends. At 1920x1080 the C922
+gave only 12.53 fps on OpenCV MJPG and 7.98 fps on Qt FFmpeg NV12; Qt JPEG
+conversion saw undecodable frame data, and one native run exited with an error.
+After the move to a rear port, all required format/backend combinations above
+delivered approximately 30 capture fps. A wrong OpenCV index delivered 1280x960
+at 7.38 fps for a 1920x1080 request; this was rejected, not counted as a valid
+performance comparison. The benchmark now fails on size/FOURCC mismatch or
+invalid frames. It does not silently mask abnormal exits.
+
+**Gate decision: hold P6B.** Rear-port sustained throughput and device identity
+are promising, but the connection-sensitive corruption and unverified native
+disconnect/production ownership leave significant reliability questions. No
+production camera code or dependency changed; OpenCV remains the default. Next
+desktop acceptance should repeat C922 unplug during native preview, verify
+Home/Play navigation and camera resource release under the prospective Qt
+worker, and confirm robust rejection of corrupt/incorrect delivered formats on
+both USB connections. The isolated benchmark is retained for that work.
+
+Final follow-up verification: six isolated probe unit tests passed. Focused
+camera, device, preference and GUI regression passed 165 tests after setting
+pytest's temporary directory inside the workspace. The first focused attempt
+produced 127 setup errors because the sandbox denied access to the user-profile
+pytest temporary directory; it was not counted as a product failure. The full
+faulthandler-enabled production suite then passed **416 tests, 2 skipped**, with
+normal subprocess exit. Probe and benchmark syntax checks and `git diff --check`
+passed. Since P6B did not proceed, Home, Play and Settings widgets were not
+changed; prior offscreen 1200x850 and 1920x1080 baseline captures remain the
+applicable GUI inspection, and live desktop review remains outstanding.
+
+### P6B optional Qt FFmpeg integration
+
+The accepted P6A performance and identity evidence was reused without another
+benchmark. The optional Qt source now selects a camera by its exact native ID,
+validates the requested format and every delivered frame, and hands owned BGR
+arrays to the existing bounded preview consumer. The GUI preserves OpenCV as
+default and persists the Qt ID and existing size/FPS preferences. Missing IDs
+remain visibly unavailable rather than selecting another device. Qt camera
+objects stay on the GUI thread; completion is deferred after resource release
+to preserve Home/Play shutdown ownership. Matching PySide6 Addons 6.12.1 was
+added to the GUI optional dependencies and lockfile. Native Windows plugin
+qualification and physical desktop acceptance remain deferred.
+
+Verification: a focused run found that a second startup refresh hid the missing
+Qt-device warning; the refresh was corrected and its regression passed. The
+final focused camera/GUI run passed 109 tests. The final full faulthandler run
+passed **422 tests, 2 skipped**, with normal subprocess exit, versus the
+accepted 416-test baseline. These tests use synthetic devices and frames; the
+user will perform physical Windows Home/Play acceptance. `uv lock --check`,
+syntax checks and `git diff --check` passed.

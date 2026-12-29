@@ -30,6 +30,7 @@ class GuiPreferences:
     camera_stable_id: str | None = None
     setup_confirmed: bool = False
     window_maximized: bool = False
+    qt_device_id: str | None = None
 
     @classmethod
     def from_dict(cls, data: object) -> "GuiPreferences":
@@ -37,14 +38,15 @@ class GuiPreferences:
             "camera_index", "backend", "width", "height", "fps", "window_geometry"
         }
         optional = {"target", "camera_label", "camera_stable_id", "setup_confirmed",
-                    "window_maximized"}
+                    "window_maximized", "qt_device_id"}
         if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
             raise ValueError("gui.json must contain exactly the supported settings")
         for field_name in optional:
             if field_name in {"setup_confirmed", "window_maximized"}:
                 continue
             value = data.get(field_name)
-            if value is not None and (not isinstance(value, str) or len(value) > 256):
+            limit = 2048 if field_name == "qt_device_id" else 256
+            if value is not None and (not isinstance(value, str) or len(value) > limit):
                 raise ValueError(f"gui.json {field_name} is invalid")
         confirmed = data.get("setup_confirmed", True)
         if type(confirmed) is not bool:
@@ -57,8 +59,10 @@ class GuiPreferences:
         geometry = data["window_geometry"]
         if type(index) is not int or not 0 <= index <= 99:
             raise ValueError("gui.json camera_index must be between 0 and 99")
-        if backend not in ("default", "dshow_mjpg"):
+        if backend not in ("default", "dshow_mjpg", "qt_ffmpeg"):
             raise ValueError("gui.json backend is unsupported")
+        if backend == "qt_ffmpeg" and not data.get("qt_device_id"):
+            raise ValueError("gui.json Qt camera identifier is missing")
         if type(width) is not int or type(height) is not int or (width, height) not in RESOLUTIONS:
             raise ValueError("gui.json resolution is unsupported")
         if type(fps) is not int or fps not in FRAME_RATES:
@@ -74,7 +78,8 @@ class GuiPreferences:
             geometry = tuple(geometry)
         return cls(index, backend, width, height, fps, geometry,
                    data.get("target"), data.get("camera_label"),
-                   data.get("camera_stable_id"), confirmed, maximized)
+                   data.get("camera_stable_id"), confirmed, maximized,
+                   data.get("qt_device_id"))
 
     def to_dict(self) -> dict:
         return {
@@ -89,6 +94,7 @@ class GuiPreferences:
             "camera_stable_id": self.camera_stable_id,
             "setup_confirmed": self.setup_confirmed,
             "window_maximized": self.window_maximized,
+            "qt_device_id": self.qt_device_id,
         }
 
 
