@@ -3241,9 +3241,15 @@ class MainWindow(QMainWindow):
             self._delivered_frame_size = delivered_size
             self._update_calibration_compatibility()
         render_started = time.perf_counter() if metrics is not None else 0.0
+        markers = list(self._calibration_points)
+        ctrl = getattr(self, "_simple_train", None)
+        if ctrl is not None:
+            laser = getattr(ctrl, "last_laser_pixel", None)
+            if laser is not None:
+                markers.append(laser)
         self.preview.set_frame(
-            frame, self._calibration_points,
-            self._calibration_source_size if self._calibration_points else None,
+            frame, markers,
+            self._calibration_source_size if markers else None,
         )
         if self._live_events_active:
             if metrics is not None:
