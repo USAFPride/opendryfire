@@ -2151,7 +2151,8 @@ class MainWindow(QMainWindow):
         current = self.home_reference.currentData()
         if event == "deleted" and previous == f"preset:{name}" and current != previous:
             self._home_reference_changed(self.home_reference.currentIndex())
-        self.game_editor.refresh_artworks()
+        if hasattr(self, "game_editor"):
+            self.game_editor.refresh_artworks()
         if self.game_editor.current is not None:
             self.game_editor.load_selected(self.game_editor.current.name)
 
