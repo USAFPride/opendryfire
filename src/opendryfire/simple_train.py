@@ -343,9 +343,11 @@ class SimpleTrainController:
                 red_margin=max(40.0, cfg.red_margin - 10.0),
                 min_area=cfg.min_area,
                 max_area=cfg.max_area,
-                min_frames=cfg.min_frames,
-                max_gap=cfg.max_gap,
-                max_drift=cfg.max_drift,
+                dilate_px=cfg.dilate_px,
+                gap_frames=cfg.gap_frames,
+                link_radius_px=cfg.link_radius_px,
+                max_pulse_s=cfg.max_pulse_s,
+                refractory_s=cfg.refractory_s,
             )
         return LaserDetector(cfg)
 
