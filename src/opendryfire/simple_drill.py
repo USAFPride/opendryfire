@@ -157,7 +157,7 @@ def parse_drill(
     ordered: bool = False,
     repeat: bool = False,
     delay_min_s: float = 5.0,
-    delay_max_s: float = 10.0,
+    delay_max_s: float = 6.0,
     target_key: str = "uspsa",
 ) -> SimpleDrill:
     """Parse a short drill string into a SimpleDrill."""
