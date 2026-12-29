@@ -238,13 +238,14 @@ class ArtworkEditor(QWidget):
         self.finish_poly_button = QPushButton("Finish Polygon", self.properties)
         self.cancel_draw_button = QPushButton("Cancel Drawing", self.properties)
         self.redraw_button = QPushButton("Redraw", self.properties)
+        self.add_vertex_button = QPushButton("Add vertex", self.properties)
         self.delete_shape_button = QPushButton("Delete Selection", self.properties)
         self.undo_button = QPushButton("Undo", self.properties)
         self.redo_button = QPushButton("Redo", self.properties)
         drawing_actions = QGridLayout()
         for index, button in enumerate((self.draw_rect_button, self.draw_circle_button,
                                         self.draw_poly_button, self.finish_poly_button,
-                                        self.cancel_draw_button, self.redraw_button, self.delete_shape_button,
+                                        self.cancel_draw_button, self.redraw_button, self.add_vertex_button, self.delete_shape_button,
                                         self.undo_button, self.redo_button)):
             drawing_actions.addWidget(button, index // 2, index % 2)
         properties_layout.addLayout(drawing_actions)
@@ -371,6 +372,7 @@ class ArtworkEditor(QWidget):
         self.finish_poly_button.clicked.connect(self.finish_polygon)
         self.cancel_draw_button.clicked.connect(self.cancel_drawing)
         self.redraw_button.clicked.connect(self.redraw_selected)
+        self.add_vertex_button.clicked.connect(self.add_vertex)
         self.delete_shape_button.clicked.connect(self.delete_selection)
         self.undo_button.clicked.connect(self.undo_stack.undo)
         self.redo_button.clicked.connect(self.undo_stack.redo)
@@ -1280,6 +1282,36 @@ class ArtworkEditor(QWidget):
             after = tuple(replacement if shape.key == key else shape for shape in self._geometry)
         self.undo_stack.push(GeometryChange(self, self._geometry, after, "Edit shape"))
 
+
+
+    def add_vertex(self) -> None:
+        """Insert a new point at the midpoint of the longest edge of the selected polygon."""
+        keys = self._selected_keys()
+        if len(keys) != 1:
+            self._show_status("Select one polygon to add a vertex.")
+            return
+        key = next(iter(keys))
+        shape = next((s for s in self._geometry if s.key == key), None)
+        if shape is None or shape.kind != "poly" or len(shape.points_px) < 3:
+            self._show_status("Add vertex works on polygons with at least 3 points.")
+            return
+        pts = list(shape.points_px)
+        # Find the longest edge and insert a midpoint.
+        best, best_len = 0, -1.0
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            length = ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+            if length > best_len:
+                best, best_len = i, length
+        a, b = pts[best], pts[(best + 1) % len(pts)]
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        pts.insert(best + 1, mid)
+        self._geometry = tuple(
+            replace(s, points_px=tuple(pts)) if s.key == key else s
+            for s in self._geometry
+        )
+        self._set_geometry(self._geometry)
+        self._show_status("Vertex added. Drag it into place.")
 
     def redraw_selected(self) -> None:
         """Re-enter the points of the selected shape, keeping its name."""
