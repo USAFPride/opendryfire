@@ -284,6 +284,8 @@ def _geom(key, kind, points, pts=0):
 def seed_uspsa_preset(root: Path | None = None) -> None:
     """USPSA preset on the official diagram, zones from measured silhouette."""
     base = root if root is not None else Path.home() / ".dryfire"
+    if preset_path("USPSA", base).exists():
+        return
     image_path = base / "artwork-images" / "uspsa.png"
     digest = _copy_diagram("uspsa.png", image_path)
     # Measured from the diagram: silhouette x=125-312, y=110-420.
@@ -329,6 +331,8 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
 def seed_idpa_preset(root: Path | None = None) -> None:
     """IDPA preset on the rule-book diagram."""
     base = root if root is not None else Path.home() / ".dryfire"
+    if preset_path("IDPA", base).exists():
+        return
     image_path = base / "artwork-images" / "idpa.png"
     digest = _copy_diagram("idpa.png", image_path)
     # Diagram 565x771. Target roughly centered.
