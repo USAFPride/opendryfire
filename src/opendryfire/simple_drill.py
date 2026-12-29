@@ -84,6 +84,7 @@ class SimpleDrill:
     requirements: tuple[DrillRequirement, ...]
     ordered: bool = False
     repeat: bool = False
+    limited: bool = True
     delay_min_s: float = 3.0
     delay_max_s: float = 6.0
     label: str = ""
@@ -250,6 +251,10 @@ class DrillProgress:
         elif zone != "-5" and "any" in remaining:
             match = "any"
         if match not in remaining:
+            # Unlimited: extra hits in a required zone are kept and can replace worse scores.
+            if not self.drill.limited and match in {r.zone for r in self.drill.requirements}:
+                self.hits.append(match)
+                return True, "extra (unlimited)"
             return False, f"{zone} not required (still need {remaining})"
         self.hits.append(match)
         return True, "ok"
