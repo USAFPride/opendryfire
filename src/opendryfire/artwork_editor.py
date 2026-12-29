@@ -244,7 +244,7 @@ class ArtworkEditor(QWidget):
         drawing_actions = QGridLayout()
         for index, button in enumerate((self.draw_rect_button, self.draw_circle_button,
                                         self.draw_poly_button, self.finish_poly_button,
-                                        self.cancel_draw_button, self.delete_shape_button,
+                                        self.cancel_draw_button, self.redraw_button, self.delete_shape_button,
                                         self.undo_button, self.redo_button)):
             drawing_actions.addWidget(button, index // 2, index % 2)
         properties_layout.addLayout(drawing_actions)
