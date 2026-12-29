@@ -3519,7 +3519,13 @@ class MainWindow(QMainWindow):
                 markers.append(laser)
             # Shots in fire order so the numbers match the string.
             # Chronological order so the numbers match the string.
-            shots = getattr(ctrl.state, "shot_pixels", None) or []
+            # Freeze once the drill is done so the numbers don't jump.
+            if getattr(ctrl.state, "phase", None) == "done" and hasattr(ctrl, "_frozen_shots"):
+                shots = ctrl._frozen_shots
+            else:
+                shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
+                if getattr(ctrl.state, "phase", None) == "done":
+                    ctrl._frozen_shots = shots
             show_hits = getattr(ctrl.state, "show_hits", True)
             show_misses = getattr(ctrl.state, "show_misses", True)
             if shots and (show_hits or show_misses):
