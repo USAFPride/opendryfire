@@ -651,122 +651,126 @@ class SimpleTrainController:
 
 
 def build_train_panel(parent):
-    """Build the Simple Train Qt controls. Returns (widget, binder).
-
-    binder(main_window) connects buttons to a SimpleTrainController stored on
-    the window as ``_simple_train``.
-    """
-    from PySide6.QtCore import QTimer
+    """Compact Train page. Returns (widget, binder)."""
+    from PySide6.QtCore import QTimer, Qt as _Qt
     from PySide6.QtWidgets import (
-        QCheckBox,
-        QHBoxLayout,
-        QLabel,
-        QLineEdit,
-        QPushButton,
-        QVBoxLayout,
-        QWidget,
+        QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+        QVBoxLayout, QWidget, QSlider, QComboBox, QToolButton, QMenu,
     )
+    from .simple_drill import IDPA_5X5
 
     panel = QWidget(parent)
     layout = QVBoxLayout(panel)
-    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setContentsMargins(4, 4, 4, 4)
+    layout.setSpacing(4)
 
-    title = QLabel("Train — camera, lock target, shoot the drill", panel)
-    title.setWordWrap(True)
-    status = QLabel("Start the camera on this page (or Home), then lock the target.", panel)
-    status.setObjectName("simpleTrainStatus")
-    status.setWordWrap(True)
-
-    drill_edit = QLineEdit(panel)
-    drill_edit.setPlaceholderText("3 body + 1 head")
-    drill_edit.setText("3 body + 1 head")
-    drill_edit.setObjectName("simpleTrainDrill")
-
-    ordered = QCheckBox("Require listed order", panel)
-    repeat = QCheckBox("Repeat after each string", panel)
-    show_overlay = QCheckBox("Show overlay", panel)
-    show_overlay.setChecked(True)
-    show_hits = QCheckBox("Show hits", panel)
-    show_misses = QCheckBox("Show misses", panel)
-    show_misses.setChecked(True)
-
-    from PySide6.QtWidgets import QSlider
-    from PySide6.QtCore import Qt as _Qt
-    sens_row = QHBoxLayout()
-    sens_label = QLabel("Sensitivity", panel)
-    sens = QSlider(_Qt.Horizontal, panel)
-    sens.setRange(0, 100)
-    sens.setValue(40)
-    sens.setObjectName("simpleTrainSensitivity")
-    sens_val = QLabel("40", panel)
-    sens_row.addWidget(sens_label)
-    sens_row.addWidget(sens)
-    sens_row.addWidget(sens_val)
-    show_hits.setChecked(True)
-
-    row = QHBoxLayout()
+    # --- compact bar ---
+    bar = QHBoxLayout()
     start_cam = QPushButton("Start camera", panel)
     lock_btn = QPushButton("Lock target", panel)
     start_drill = QPushButton("Start", panel)
     start_drill.setDefault(True)
-    cancel_btn = QPushButton("Cancel lock", panel)
+    cancel_btn = QPushButton("Cancel", panel)
     cancel_btn.setEnabled(False)
-    clear_hits = QPushButton("Clear hits", panel)
+    clear_hits = QPushButton("Clear", panel)
     for b in (start_cam, lock_btn, start_drill, cancel_btn, clear_hits):
-        row.addWidget(b)
+        bar.addWidget(b)
 
+    string_pick = QComboBox(panel)
+    string_pick.setObjectName("simpleTrainString")
+    for s in IDPA_5X5:
+        string_pick.addItem(s["name"], s)
+    string_pick.addItem("Custom", None)
+    bar.addWidget(string_pick)
+
+    drill_edit = QLineEdit(panel)
+    drill_edit.setText(IDPA_5X5[0]["text"])
+    drill_edit.setObjectName("simpleTrainDrill")
+    bar.addWidget(drill_edit, 1)
+
+    ordered = QCheckBox("Ordered", panel)
+    ordered.setChecked(bool(IDPA_5X5[0].get("ordered")))
+    bar.addWidget(ordered)
+
+    # View menu
+    view_btn = QToolButton(panel)
+    view_btn.setText("View")
+    view_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    view_menu = QMenu(view_btn)
+    show_overlay = QCheckBox("Show overlay", view_menu)
+    show_hits = QCheckBox("Show hits", view_menu)
+    show_hits.setChecked(True)
+    show_misses = QCheckBox("Show misses", view_menu)
+    show_misses.setChecked(True)
+    # Embed checkboxes via widget actions
+    from PySide6.QtWidgets import QWidgetAction
+    for cb in (show_overlay, show_hits, show_misses):
+        act = QWidgetAction(view_menu)
+        act.setDefaultWidget(cb)
+        view_menu.addAction(act)
+    view_menu.addSeparator()
+    sens_wrap = QWidget(view_menu)
+    sens_lay = QHBoxLayout(sens_wrap)
+    sens_lay.setContentsMargins(8, 2, 8, 2)
+    sens_lay.addWidget(QLabel("Sensitivity", sens_wrap))
+    sens = QSlider(_Qt.Horizontal, sens_wrap)
+    sens.setRange(0, 100)
+    sens.setValue(40)
+    sens.setFixedWidth(120)
+    sens_val = QLabel("40", sens_wrap)
+    sens_lay.addWidget(sens)
+    sens_lay.addWidget(sens_val)
+    sens_act = QWidgetAction(view_menu)
+    sens_act.setDefaultWidget(sens_wrap)
+    view_menu.addAction(sens_act)
+    view_btn.setMenu(view_menu)
+    bar.addWidget(view_btn)
+    layout.addLayout(bar)
+
+    status = QLabel("Start the camera, lock the head box, then Start.", panel)
+    status.setObjectName("simpleTrainStatus")
     clock = QLabel("", panel)
     clock.setObjectName("simpleTrainClock")
+    info_row = QHBoxLayout()
+    info_row.addWidget(status, 1)
+    info_row.addWidget(clock)
+    layout.addLayout(info_row)
 
     hits = QLabel("", panel)
     hits.setObjectName("simpleTrainHits")
     hits.setWordWrap(True)
-
-    layout.addWidget(title)
-    layout.addWidget(status)
-    layout.addWidget(QLabel("Drill", panel))
-    layout.addWidget(drill_edit)
-    opts = QHBoxLayout()
-    for w in (ordered, repeat, show_overlay, show_hits, show_misses):
-        opts.addWidget(w)
-    layout.addLayout(opts)
-    layout.addLayout(sens_row)
-    layout.addLayout(row)
-    layout.addWidget(clock)
     layout.addWidget(hits)
+
+    note = QLabel(IDPA_5X5[0].get("note", ""), panel)
+    note.setObjectName("simpleTrainNote")
+    layout.addWidget(note)
 
     def binder(window) -> SimpleTrainController:
         def _refresh(s: SimpleTrainState) -> None:
             status.setText(s.status)
             locking = s.phase == TrainPhase.LOCKING
             cancel_btn.setEnabled(locking)
-            lock_btn.setEnabled(
-                s.phase not in (TrainPhase.DELAYING, TrainPhase.COLLECTING)
-            )
+            lock_btn.setEnabled(s.phase not in (TrainPhase.DELAYING, TrainPhase.COLLECTING))
             start_drill.setEnabled(
                 s.phase in (TrainPhase.READY, TrainPhase.DONE)
-                and s.lock is not None
-                and not s.lock_problems
+                and s.lock is not None and not s.lock_problems
             )
             if s.beep_wall is not None and s.last_hit_wall is not None:
-                clock.setText(f"Beep → last hit: {s.last_hit_wall - s.beep_wall:.2f}s")
+                clock.setText(f"Beep → last: {s.last_hit_wall - s.beep_wall:.2f}s")
             elif s.beep_wall is not None and s.phase == TrainPhase.COLLECTING:
                 clock.setText(f"Beep → … {time.time() - s.beep_wall:.2f}s")
             else:
                 clock.setText("")
             if s.hits:
-                lines = [
-                    f"{'OK' if h.accepted else '—'}  {h.zone:7s}  "
-                    f"({h.x:+.2f}, {h.y:+.2f})  {h.reason}"
+                hits.setText("\n".join(
+                    f"{'OK' if h.accepted else '—'}  {h.zone:7s}  ({h.x:+.2f}, {h.y:+.2f})  {h.reason}"
                     for h in s.hits
-                ]
-                hits.setText("\n".join(lines))
+                ))
             elif s.phase == TrainPhase.DONE:
-                hits.setText("No paired hits (need laser + click together).")
+                hits.setText("No hits.")
             else:
                 hits.setText("")
 
-        # Build controller only after _refresh exists — __init__ emits via try_load_lock.
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
 
@@ -786,68 +790,64 @@ def build_train_panel(parent):
 
         def on_start() -> None:
             err = controller.set_drill_text(
-                drill_edit.text(),
-                ordered=ordered.isChecked(),
-                repeat=repeat.isChecked(),
+                drill_edit.text(), ordered=ordered.isChecked(), repeat=False,
             )
             if err:
                 status.setText(err)
                 return
+            controller.state.show_overlay = False
+            show_overlay.setChecked(False)
             controller.start_drill()
+
+        def on_string(index: int) -> None:
+            data = string_pick.itemData(index)
+            if not data:
+                return
+            drill_edit.setText(data["text"])
+            ordered.setChecked(bool(data.get("ordered")))
+            note.setText(data.get("note", ""))
 
         def on_overlay(checked: bool) -> None:
             controller.state.show_overlay = bool(checked)
             controller._emit()
-            if hasattr(window, "preview") and getattr(window.preview, "update", None):
-                window.preview.update()
 
         def on_show_hits(checked: bool) -> None:
             controller.state.show_hits = bool(checked)
             controller._emit()
-            if hasattr(window, "preview") and getattr(window.preview, "update", None):
-                window.preview.update()
 
         def on_show_misses(checked: bool) -> None:
             controller.state.show_misses = bool(checked)
             controller._emit()
-            if hasattr(window, "preview") and getattr(window.preview, "update", None):
-                window.preview.update()
 
-        def on_clear_hits() -> None:
+        def on_sens(value: int) -> None:
+            controller.state.sensitivity = int(value)
+            sens_val.setText(str(value))
+            controller._detector = None
+            controller._tracker = None
+
+        def on_clear() -> None:
             controller.state.hit_pixels = []
             controller.state.miss_pixels = []
             controller.state.hits = []
             controller.state.last_hit_wall = None
             controller._emit()
 
-        def on_start_hide() -> None:
-            # Overlay vanishes the moment Start is clicked.
-            controller.state.show_overlay = False
-            show_overlay.setChecked(False)
-            on_start()
-
         start_cam.clicked.connect(on_start_cam)
         lock_btn.clicked.connect(on_lock)
         cancel_btn.clicked.connect(on_cancel)
-        start_drill.clicked.connect(on_start_hide)
+        start_drill.clicked.connect(on_start)
+        clear_hits.clicked.connect(on_clear)
+        string_pick.currentIndexChanged.connect(on_string)
         show_overlay.toggled.connect(on_overlay)
         show_hits.toggled.connect(on_show_hits)
         show_misses.toggled.connect(on_show_misses)
-
-        def on_sens(value: int) -> None:
-            controller.state.sensitivity = int(value)
-            sens_val.setText(str(value))
-            controller._detector = None
-
         sens.valueChanged.connect(on_sens)
-        clear_hits.clicked.connect(on_clear_hits)
 
         timer = QTimer(panel)
         timer.setInterval(100)
         timer.timeout.connect(lambda: controller.tick())
         timer.start()
         window._simple_train_timer = timer
-
         _refresh(controller.state)
         return controller
 
