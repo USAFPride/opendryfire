@@ -236,7 +236,8 @@ class DrillProgress:
         # ("head", 0) or the rest of the square ("head-1", -1).
         match = zone
         # Head still required and the hit landed in the body: full -5, not a body hit.
-        if zone in ("-0", "-1", "-3", "head-1") and "head" in remaining and "-0" not in remaining:
+        # head-1 is the rest of the head box; it satisfies a head requirement.
+        if zone in ("-0", "-1", "-3") and "head" in remaining and "-0" not in remaining:
             return False, "miss (-5): head required, hit body"
         if zone in ("-0", "-1", "-3") and "-0" in remaining:
             match = "-0"
