@@ -32,6 +32,19 @@ ZONE_ALIASES: dict[str, str] = {
     "head-box": "A-head",
 }
 
+IDPA_ALIASES: dict[str, str] = {
+    "body": "-0",
+    "a": "-0",
+    "azone": "-0",
+    "a-zone": "-0",
+    "-0": "-0",
+    "head": "head",
+    "a-head": "head",
+    "ahead": "head",
+    "headbox": "head",
+    "head-box": "head",
+}
+
 _TOKEN = re.compile(
     r"(\d+)\s*(body|head|a-zone|azone|a-head|ahead|headbox|head-box|a)\b",
     re.IGNORECASE,
@@ -128,6 +141,7 @@ def parse_drill(
     repeat: bool = False,
     delay_min_s: float = 5.0,
     delay_max_s: float = 10.0,
+    target_key: str = "uspsa",
 ) -> SimpleDrill:
     """Parse a short drill string into a SimpleDrill."""
     if type(text) is not str or not text.strip():
@@ -150,7 +164,8 @@ def parse_drill(
     for match in matches:
         count = int(match.group(1))
         label = match.group(2).lower()
-        zone = ZONE_ALIASES.get(label)
+        aliases = IDPA_ALIASES if target_key == "idpa" else ZONE_ALIASES
+        zone = aliases.get(label)
         if zone is None:
             raise ValueError(f"unknown zone label {label!r}")
         requirements.append(DrillRequirement(zone=zone, count=count, label=label))
