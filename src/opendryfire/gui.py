@@ -65,6 +65,7 @@ from . import artwork
 from .artwork_editor import ArtworkEditor
 from .game_editor import GameEditor
 from . import game_config, generic_session
+from .simple_train import build_train_panel
 from .targets import TARGETS
 
 _LOG = logging.getLogger(__name__)
@@ -865,6 +866,7 @@ def _thread_identity() -> str:
 
 
 PAGES = (
+    ("Train", "Lock the target and shoot the drill."),
     ("Home", "Select a target and camera, then confirm the live preview."),
     ("Play", "Record events and manage the general session."),
     ("Target Library", "Create and edit artwork presets. Calibration profiles are in Settings."),
@@ -1094,6 +1096,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget(root)
         self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.page_scroll_areas: dict[str, QScrollArea] = {}
+        self._train_binder = None
         for title, description in PAGES:
             self.navigation.addItem(title)
             self.navigation.item(self.navigation.count() - 1).setSizeHint(QSize(118, 32))
@@ -1366,7 +1369,7 @@ class MainWindow(QMainWindow):
                         "5. Load or save a calibration profile here; check independent points below.", page)
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open Home preview", page)
-                    self.open_preview_button.clicked.connect(lambda: self.navigate("home"))
+                    self.open_preview_button.clicked.connect(lambda: self.navigate("train"))
                     self.calibration_profile = QComboBox(page)
                     self.calibration_profile.setEditable(True)
                     self.calibration_profile.setObjectName("calibrationProfile")
@@ -1595,6 +1598,10 @@ class MainWindow(QMainWindow):
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
                     self.session_list.itemDoubleClicked.connect(self.open_selected_session)
+            if title == "Train":
+                train_panel, train_binder = build_train_panel(page)
+                page_layout.addWidget(train_panel)
+                self._train_binder = train_binder
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._preview_page_changed)
@@ -1648,6 +1655,8 @@ class MainWindow(QMainWindow):
         self._diagnostics_page_changed(self.navigation.currentRow())
         self._initializing_interface = True
         self._load_preferences()
+        if self._train_binder is not None:
+            self._train_binder(self)
         self._load_camera_selection()
         self.refresh_sessions()
         self.refresh_generic_games()
