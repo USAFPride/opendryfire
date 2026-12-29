@@ -3297,7 +3297,7 @@ class MainWindow(QMainWindow):
         display_frame = frame
         if ctrl is not None:
             # Numbered lock guide: corners already clicked.
-            if getattr(ctrl.state, "phase", None) and str(ctrl.state.phase).endswith("locking"):
+            if getattr(ctrl.state, "phase", None) == "locking":
                 markers.extend(ctrl.state.corners)
             laser = getattr(ctrl, "last_laser_pixel", None)
             if laser is not None:
