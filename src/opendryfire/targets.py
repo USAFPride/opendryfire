@@ -105,6 +105,12 @@ _USPSA_W, _USPSA_H = 460 / MM_PER_INCH, 760 / MM_PER_INCH  # 18.11" x 29.92"
 # down than up. Offsets below place the A-zone so the outline lands correctly.
 _A_CENTER_FROM_TOP = 11.6  # inches from the top edge to the A-zone center
 
+# Official USPSA/IPSC metric, inches from the published diagram.
+# Overall 17.72 x 29.53. Head box 5.91 wide; head A is 3.94 wide.
+# Body A is 5.91 x 11.02. Origin is the center of the bounding box.
+_USPSA_W, _USPSA_H = 17.72, 29.53
+_USPSA_HEAD_W, _USPSA_HEAD_H = 5.91, 5.91
+_USPSA_HEAD_CY = _USPSA_H / 2 - _USPSA_HEAD_H / 2  # head box centered in the top 5.91"
 USPSA_METRIC = TargetSpec(
     key="uspsa",
     name="USPSA/IPSC Metric",
@@ -112,14 +118,19 @@ USPSA_METRIC = TargetSpec(
     height=_USPSA_H,
     primary_zone="A",
     zones=(
-        Zone("A", 5, "rect", 0.0, 0.0, _A_W, _A_H),
-        # Head A-zone sits above the shoulders.
-        Zone("A-head", 5, "rect", 0.0, 9.06, 3.94, 2.36),
-        Zone("C", 3, "rect", 0.0, 0.0, 11.02, 17.72),
-        Zone("D", 1, "rect", 0.0, -1.5, _USPSA_W, 23.0),
+        # Head A (3.94" wide) inside the head box. Checked first.
+        Zone("A-head", 5, "rect", 0.0, _USPSA_HEAD_CY, 3.94, 4.0),
+        # Rest of the head box.
+        Zone("head", 5, "rect", 0.0, _USPSA_HEAD_CY, _USPSA_HEAD_W, _USPSA_HEAD_H),
+        # Body A: 5.91 x 11.02, upper chest.
+        Zone("A", 5, "rect", 0.0, 2.0, 5.91, 11.02),
+        # C flanks the A.
+        Zone("C", 3, "rect", 0.0, 0.0, 11.81, 17.72),
+        # D is the outer cardboard.
+        Zone("D", 1, "rect", 0.0, -1.0, _USPSA_W, 24.0),
     ),
     max_points=5,
-    notes="A-zone is exact (150x280mm). Outline and C/D are approximate.",
+    notes="Dimensions from the official USPSA diagram (inches).",
 )
 
 
