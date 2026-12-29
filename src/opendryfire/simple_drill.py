@@ -224,6 +224,12 @@ class DrillProgress:
         """Record a hit. Returns (accepted, reason)."""
         if self.complete:
             return False, "drill already complete"
+        # Limited: a fixed number of rounds. Misses spend a round.
+        if self.drill.limited:
+            fired = getattr(self, "_fired", 0)
+            if fired >= self.drill.total_hits:
+                return False, "limited: no rounds left"
+            self._fired = fired + 1
 
         if self.drill.ordered:
             # Next required zone in sequence (expanding counts).
