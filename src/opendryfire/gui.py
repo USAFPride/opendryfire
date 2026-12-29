@@ -3521,7 +3521,8 @@ class MainWindow(QMainWindow):
             # Number from the scored hits so the markers match the table.
             # Freeze once done so they don't jump.
             phase = getattr(ctrl.state, "phase", None)
-            if phase == "done" and hasattr(ctrl, "_frozen_shots"):
+            done = str(phase) == "done" or getattr(phase, "value", None) == "done"
+            if done and hasattr(ctrl, "_frozen_shots"):
                 shots = ctrl._frozen_shots
             else:
                 shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
@@ -3529,7 +3530,7 @@ class MainWindow(QMainWindow):
                 n = len(getattr(ctrl.state, "hits", []) or [])
                 if n and len(shots) > n:
                     shots = shots[:n]
-                if phase == "done":
+                if done:
                     ctrl._frozen_shots = list(shots)
             if shots:
                 markers.extend(shots)
