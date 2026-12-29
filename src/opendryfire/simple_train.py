@@ -354,7 +354,7 @@ class SimpleTrainController:
         # Sensitivity slider: 0 = strict, 100 = very sensitive.
         s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
         bright = int(245 - s * 0.7)          # 245 .. 175
-        margin = 45.0 - s * 0.30             # 45 .. 15
+        margin = 20.0 - s * 0.15             # 20 .. 5  (low enough for washed-out wall dots)
         cfg = DetectorConfig(
             bright_threshold=bright,
             red_margin=margin,
@@ -561,9 +561,21 @@ class SimpleTrainController:
             if problem:
                 self.state.status = problem
         shot = self._detector.push(frame, timestamp)
-        if shot is None:
+        if shot is not None:
+            self._last_scorer_t = timestamp
+            self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
             return
-        self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
+        # Scorer missed it. If the live tracker sees an in-region laser and the
+        # scorer has been quiet, record one miss. Long debounce avoids doubles.
+        if (
+            self.last_laser_pixel is not None
+            and self._in_target_region(*self.last_laser_pixel)
+            and timestamp - getattr(self, "_last_scorer_t", 0.0) > 0.3
+            and timestamp - getattr(self, "_last_fallback_t", 0.0) > 0.35
+        ):
+            self._last_fallback_t = timestamp
+            x, y = self.last_laser_pixel
+            self._record_flash(timestamp, x, y, 0.0, 1)
 
     def _record_flash(
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
