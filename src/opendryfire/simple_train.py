@@ -361,10 +361,10 @@ class SimpleTrainController:
             min_area=1 if s > 60 else 2,
             max_area=cfg.max_area,
             dilate_px=cfg.dilate_px,
-            gap_frames=1,
+            gap_frames=3,
             link_radius_px=cfg.link_radius_px,
-            max_pulse_s=0.25,
-            refractory_s=0.03,
+            max_pulse_s=0.30,
+            refractory_s=0.20,
         )
         return LaserDetector(cfg)
 
@@ -561,21 +561,9 @@ class SimpleTrainController:
             if problem:
                 self.state.status = problem
         shot = self._detector.push(frame, timestamp)
-        if shot is not None:
-            self._last_scorer_t = timestamp
-            self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
+        if shot is None:
             return
-        # Scorer missed it. If the live tracker sees an in-region laser and the
-        # scorer has been quiet, record one miss. Long debounce avoids doubles.
-        if (
-            self.last_laser_pixel is not None
-            and self._in_target_region(*self.last_laser_pixel)
-            and timestamp - getattr(self, "_last_scorer_t", 0.0) > 0.3
-            and timestamp - getattr(self, "_last_fallback_t", 0.0) > 0.35
-        ):
-            self._last_fallback_t = timestamp
-            x, y = self.last_laser_pixel
-            self._record_flash(timestamp, x, y, 0.0, 1)
+        self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
 
     def _record_flash(
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
