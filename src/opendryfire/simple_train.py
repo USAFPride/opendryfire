@@ -16,7 +16,7 @@ from typing import Callable
 
 from .audio import ShotTimer
 from .detect import DetectorConfig, LaserDetector
-from .geometry import TargetFrame, calibrate_from_outer_corners, signature
+from .geometry import TargetFrame, calibrate_from_head_box, signature
 from .session import pair_events
 from .simple_drill import DrillProgress, SimpleDrill, parse_drill
 from .target_lock import (
@@ -129,7 +129,7 @@ class SimpleTrainController:
                 TrainPhase.COLLECTING,
             ):
                 self.state.phase = TrainPhase.NEED_LOCK
-                self.state.status = "No saved lock. Click Lock target, then four outer corners."
+                self.state.status = "No saved lock. Click Lock target, then four corners of the head box."
             self._emit()
             return
         try:
@@ -182,7 +182,7 @@ class SimpleTrainController:
         else:
             if self.state.phase == TrainPhase.NEED_CAMERA:
                 self.state.phase = TrainPhase.NEED_LOCK
-                self.state.status = "Camera live. Click Lock target, then four outer corners."
+                self.state.status = "Camera live. Click Lock target, then four corners of the head box."
         self._emit()
 
     def begin_lock(self) -> None:
@@ -192,7 +192,7 @@ class SimpleTrainController:
             return
         self.state.corners.clear()
         self.state.phase = TrainPhase.LOCKING
-        self.state.status = f"Click {self.CORNER_LABELS[0]} outer corner of the target (1/4)."
+        self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the head box (1/4)."
         self._emit()
 
     def add_corner(self, x: float, y: float) -> None:
@@ -202,7 +202,7 @@ class SimpleTrainController:
         n = len(self.state.corners)
         if n < 4:
             self.state.status = (
-                f"Click {self.CORNER_LABELS[n]} outer corner of the target ({n + 1}/4)."
+                f"Click {self.CORNER_LABELS[n]} corner of the head box ({n + 1}/4)."
             )
             self._emit()
             return
@@ -222,8 +222,8 @@ class SimpleTrainController:
         assert self._frame_size is not None
         target = self.target()
         try:
-            frame = calibrate_from_outer_corners(
-                self.state.corners, target, self._frame_size, reference="outer corners"
+            frame = calibrate_from_head_box(
+                self.state.corners, target, self._frame_size, reference="head box corners"
             )
             if self._last_frame is not None:
                 try:
