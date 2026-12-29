@@ -142,7 +142,7 @@ class GeometryHandle(QGraphicsPathItem):
         owner_colors = ("#136fbb", "#7a39a8", "#b54b24", "#267754")
         owner_color = QColor(owner_colors[sum(key.encode("utf-8")) % len(owner_colors)])
         self.setBrush(QColor(0, 0, 0, 0))
-        self.setPen(QPen(QColor(255, 80, 0, 200), 1))
+        self.setPen(QPen(QColor(255, 60, 0, 230), 2))
         self.setFlag(self.GraphicsItemFlag.ItemIsMovable, True)
         self.setFlag(self.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setCursor(Qt.CursorShape.CrossCursor if index == -1 else
