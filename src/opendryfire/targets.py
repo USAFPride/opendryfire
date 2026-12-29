@@ -27,6 +27,8 @@ while doing so.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import math
 from dataclasses import dataclass, field
 from typing import Literal
@@ -372,3 +374,54 @@ def _point_in_poly(x: float, y: float, poly: tuple[tuple[float, float], ...]) ->
             if x < xint:
                 inside = not inside
     return inside
+
+
+def from_artwork(name: str, root: Path | None = None) -> TargetSpec | None:
+    """Build a scoring target from a saved artwork preset, if one exists.
+
+    Pixel shapes are converted to target-space inches using the preset's
+    dimension spans. Origin is the center of the reference image, +y up.
+    """
+    from . import artwork
+    try:
+        preset = artwork.load_preset(name, root)
+    except (OSError, ValueError):
+        return None
+    if not preset.geometry or preset.horizontal is None or preset.vertical is None:
+        return None
+    ppx = preset.horizontal.span_px / preset.horizontal.millimetres * 25.4
+    ppy = preset.vertical.span_px / preset.vertical.millimetres * 25.4
+    if ppx <= 0 or ppy <= 0:
+        return None
+    img_w, img_h = preset.image_size
+    cx_px, cy_px = img_w / 2, img_h / 2
+
+    def to_in(px, py):
+        return (px - cx_px) / ppx, (cy_px - py) / ppy
+
+    zones = []
+    points_for = {"A": 5, "A-head": 5, "head": 5, "C": 3, "D": 1,
+                  "head-0": 0, "body-0": 0, "-0": 0, "-1": -1, "-3": -3}
+    for shape in preset.geometry:
+        if not shape.visible or shape.area_name.lower() in ("silhouette",):
+            continue
+        pts = [to_in(x, y) for x, y in shape.points_px]
+        name = shape.area_name or shape.key
+        pts_val = points_for.get(name, shape.default_arcade_points)
+        if shape.kind == "circle" and len(pts) == 2:
+            (cx, cy), (ex, ey) = pts
+            zones.append(Zone(name, pts_val, "circle", cx, cy, r=math.hypot(ex - cx, ey - cy)))
+        elif shape.kind == "rect" and len(pts) == 2:
+            (x1, y1), (x2, y2) = pts
+            zones.append(Zone(name, pts_val, "rect", (x1 + x2) / 2, (y1 + y2) / 2,
+                              w=abs(x2 - x1), h=abs(y2 - y1)))
+        elif len(pts) >= 3:
+            zones.append(Zone(name, pts_val, "poly", poly=tuple(pts)))
+    if not zones:
+        return None
+    return TargetSpec(
+        key=name.lower(), name=preset.name,
+        width=preset.horizontal.millimetres / 25.4,
+        height=preset.vertical.millimetres / 25.4,
+        primary_zone=zones[0].name, zones=tuple(zones), max_points=5,
+    )
