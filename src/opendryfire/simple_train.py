@@ -643,12 +643,31 @@ class SimpleTrainController:
             return
         self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
 
+
+    def _record_miss(self, t: float, x_px: float, y_px: float) -> None:
+        """Record an off-target shot as a -5 miss."""
+        progress = self.state.progress
+        if progress is None:
+            return
+        if progress.drill.limited:
+            progress._fired = getattr(progress, "_fired", 0) + 1
+        beep = self.state.beep_wall or t
+        self.state.hits.append(TrainHit(
+            zone="miss", x=0.0, y=0.0, accepted=False, reason="miss (-5)",
+            time_s=t - beep, points=-5,
+        ))
+        self.state.last_hit_wall = time.time()
+        self._emit()
+
     def _record_flash(
         self, t: float, x_px: float, y_px: float, drift: float, frames: int
     ) -> None:
         if self.state.lock is None or self.state.progress is None:
             return
+        # Off the cardboard is a miss. Still record it.
         if not self._in_target_region(x_px, y_px):
+            self.state.miss_pixels.append((x_px, y_px))
+            self._record_miss(t, x_px, y_px)
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         self._flashes.append((t, x_in, y_in, drift, frames))
