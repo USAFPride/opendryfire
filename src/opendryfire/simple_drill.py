@@ -207,7 +207,9 @@ class DrillProgress:
     hits: list[str] = field(default_factory=list)  # zone names in arrival order
 
     def remaining(self) -> dict[str, int]:
-        need = {r.zone: r.count for r in self.drill.requirements}
+        need: dict[str, int] = {}
+        for r in self.drill.requirements:
+            need[r.zone] = need.get(r.zone, 0) + r.count
         for zone in self.hits:
             if zone in need and need[zone] > 0:
                 need[zone] -= 1
