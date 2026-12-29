@@ -1,0 +1,578 @@
+"""Simple Train page: camera → lock target → drill → start.
+
+This is the intentional first-run path. Advanced Home/Play/Settings stay available
+but are not required to complete a string.
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Callable
+
+from .audio import ShotTimer
+from .detect import DetectorConfig, LaserDetector
+from .geometry import TargetFrame, calibrate_from_points, signature
+from .session import pair_events
+from .simple_drill import DrillProgress, SimpleDrill, parse_drill
+from .target_lock import (
+    TargetLock,
+    build_lock,
+    lock_path,
+    validate_lock_against_camera,
+    validate_lock_scene,
+)
+from .targets import TARGETS, ScaledTarget
+
+ROOT = Path.home() / ".dryfire"
+
+
+class TrainPhase(str, Enum):
+    NEED_CAMERA = "need_camera"
+    NEED_LOCK = "need_lock"
+    LOCKING = "locking"  # collecting four corners
+    READY = "ready"
+    DELAYING = "delaying"
+    COLLECTING = "collecting"
+    DONE = "done"
+
+
+@dataclass
+class TrainHit:
+    zone: str
+    x: float
+    y: float
+    accepted: bool
+    reason: str
+
+
+@dataclass
+class SimpleTrainState:
+    phase: TrainPhase = TrainPhase.NEED_CAMERA
+    lock: TargetLock | None = None
+    lock_problems: list[str] = field(default_factory=list)
+    corners: list[tuple[float, float]] = field(default_factory=list)
+    drill: SimpleDrill | None = None
+    progress: DrillProgress | None = None
+    hits: list[TrainHit] = field(default_factory=list)
+    status: str = "Start the camera, then lock the target."
+    delay_remaining: float = 0.0
+
+
+class SimpleTrainController:
+    """State machine for the Simple Train flow. GUI-agnostic."""
+
+    CORNER_LABELS = (
+        "top-left",
+        "top-right",
+        "bottom-right",
+        "bottom-left",
+    )
+
+    def __init__(
+        self,
+        *,
+        root: Path | None = None,
+        profile: str = "default",
+        target_key: str = "uspsa",
+        scale: float = 1.0,
+        stand_distance_ft: float = 15.0,
+        on_change: Callable[[SimpleTrainState], None] | None = None,
+    ) -> None:
+        self.root = root or ROOT
+        self.profile = profile
+        self.target_key = target_key
+        self.scale = scale
+        self.stand_distance_ft = stand_distance_ft
+        self.on_change = on_change
+        self.state = SimpleTrainState()
+        self._detector: LaserDetector | None = None
+        self._flashes: list[tuple[float, float, float, float, int]] = []
+        self._beep_wall: float | None = None
+        self._timer_thread: threading.Thread | None = None
+        self._timed_rep = None
+        self._delay_deadline: float | None = None
+        self._listen_s = 8.0
+        self._collect_started: float | None = None
+        self._frame_size: tuple[int, int] | None = None
+        self._camera_name = ""
+        self._camera_index: int | None = None
+        self._backend = ""
+        self._last_frame = None
+        self.try_load_lock()
+
+    def _emit(self) -> None:
+        if self.on_change is not None:
+            self.on_change(self.state)
+
+    def target(self) -> ScaledTarget:
+        key = self.target_key if self.target_key in TARGETS else "uspsa"
+        return ScaledTarget(
+            TARGETS[key],
+            scale=self.scale,
+            stand_distance_ft=self.stand_distance_ft,
+        )
+
+    def try_load_lock(self) -> None:
+        path = lock_path(self.profile, self.root)
+        if not path.exists():
+            self.state.lock = None
+            self.state.lock_problems = []
+            if self.state.phase not in (
+                TrainPhase.LOCKING,
+                TrainPhase.DELAYING,
+                TrainPhase.COLLECTING,
+            ):
+                self.state.phase = TrainPhase.NEED_LOCK
+                self.state.status = "No saved lock. Click Lock target, then four corners."
+            self._emit()
+            return
+        try:
+            lock = TargetLock.load(path)
+        except ValueError as exc:
+            self.state.lock = None
+            self.state.lock_problems = [str(exc)]
+            self.state.phase = TrainPhase.NEED_LOCK
+            self.state.status = f"Saved lock invalid: {exc}"
+            self._emit()
+            return
+        self.state.lock = lock
+        self.state.lock_problems = []
+        if self.state.phase in (TrainPhase.NEED_LOCK, TrainPhase.NEED_CAMERA, TrainPhase.READY):
+            self.state.phase = TrainPhase.READY
+            self.state.status = (
+                f"Lock loaded ({lock.width}x{lock.height}). "
+                "Enter a drill and press Start."
+            )
+        self._emit()
+
+    def set_camera_live(
+        self,
+        *,
+        camera_name: str,
+        width: int,
+        height: int,
+        camera_index: int | None = None,
+        backend: str = "",
+    ) -> None:
+        self._camera_name = camera_name or "camera"
+        self._camera_index = camera_index
+        self._backend = backend
+        self._frame_size = (width, height)
+        if self.state.lock is not None:
+            problems = validate_lock_against_camera(
+                self.state.lock,
+                camera_name=self._camera_name,
+                width=width,
+                height=height,
+                camera_index=camera_index,
+            )
+            self.state.lock_problems = problems
+            if problems:
+                self.state.phase = TrainPhase.NEED_LOCK
+                self.state.status = problems[0] + " — re-lock the target."
+            elif self.state.phase in (TrainPhase.NEED_CAMERA, TrainPhase.NEED_LOCK):
+                self.state.phase = TrainPhase.READY
+                self.state.status = "Camera and lock OK. Enter a drill and press Start."
+        else:
+            if self.state.phase == TrainPhase.NEED_CAMERA:
+                self.state.phase = TrainPhase.NEED_LOCK
+                self.state.status = "Camera live. Click Lock target, then four corners."
+        self._emit()
+
+    def begin_lock(self) -> None:
+        if self._frame_size is None:
+            self.state.status = "Start the camera first."
+            self._emit()
+            return
+        self.state.corners.clear()
+        self.state.phase = TrainPhase.LOCKING
+        self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the target (1/4)."
+        self._emit()
+
+    def add_corner(self, x: float, y: float) -> None:
+        if self.state.phase != TrainPhase.LOCKING:
+            return
+        self.state.corners.append((float(x), float(y)))
+        n = len(self.state.corners)
+        if n < 4:
+            self.state.status = (
+                f"Click {self.CORNER_LABELS[n]} corner of the target ({n + 1}/4)."
+            )
+            self._emit()
+            return
+        self._finish_lock()
+
+    def cancel_lock(self) -> None:
+        self.state.corners.clear()
+        if self.state.lock is not None and not self.state.lock_problems:
+            self.state.phase = TrainPhase.READY
+            self.state.status = "Lock cancelled; previous lock still in use."
+        else:
+            self.state.phase = TrainPhase.NEED_LOCK
+            self.state.status = "Lock cancelled."
+        self._emit()
+
+    def _finish_lock(self) -> None:
+        assert self._frame_size is not None
+        target = self.target()
+        try:
+            frame = calibrate_from_points(
+                self.state.corners, target, self._frame_size, reference="target corners"
+            )
+            if self._last_frame is not None:
+                try:
+                    mask = frame.scoring_mask(self._last_frame.shape)
+                    frame.drift_signature = signature(self._last_frame, mask)
+                except Exception:
+                    frame.drift_signature = signature(self._last_frame)
+            lock = build_lock(
+                frame,
+                camera_name=self._camera_name or "camera",
+                width=self._frame_size[0],
+                height=self._frame_size[1],
+                camera_index=self._camera_index,
+                backend=self._backend,
+                profile=self.profile,
+            )
+            path = lock.save(root=self.root)
+            # Also write legacy calibration so advanced pages stay compatible.
+            try:
+                from .session import calibration_path
+
+                frame.save(calibration_path(self.root, self.profile))
+            except Exception:
+                pass
+        except (ValueError, RuntimeError) as exc:
+            self.state.corners.clear()
+            self.state.phase = TrainPhase.NEED_LOCK
+            self.state.status = f"Lock rejected: {exc}"
+            self._emit()
+            return
+        self.state.lock = lock
+        self.state.lock_problems = []
+        self.state.corners.clear()
+        self.state.phase = TrainPhase.READY
+        self.state.status = f"Target locked and saved ({path.name}). Enter a drill and press Start."
+        self._emit()
+
+    def set_drill_text(
+        self,
+        text: str,
+        *,
+        ordered: bool = False,
+        repeat: bool = False,
+        delay_min_s: float = 5.0,
+        delay_max_s: float = 10.0,
+    ) -> str | None:
+        try:
+            self.state.drill = parse_drill(
+                text,
+                ordered=ordered,
+                repeat=repeat,
+                delay_min_s=delay_min_s,
+                delay_max_s=delay_max_s,
+            )
+            return None
+        except ValueError as exc:
+            self.state.drill = None
+            return str(exc)
+
+    def start_drill(self) -> None:
+        if self.state.phase not in (TrainPhase.READY, TrainPhase.DONE):
+            self.state.status = "Finish camera + lock first."
+            self._emit()
+            return
+        if self.state.lock is None or self.state.lock_problems:
+            self.state.phase = TrainPhase.NEED_LOCK
+            self.state.status = "Need a valid target lock before starting."
+            self._emit()
+            return
+        if self.state.drill is None:
+            self.state.status = "Enter a drill, e.g. 3 body + 1 head"
+            self._emit()
+            return
+        delay = random.uniform(
+            self.state.drill.delay_min_s, self.state.drill.delay_max_s
+        )
+        self.state.hits.clear()
+        self.state.progress = DrillProgress(self.state.drill)
+        self._flashes.clear()
+        self._timed_rep = None
+        self._beep_wall = None
+        self._delay_deadline = time.perf_counter() + delay
+        self.state.delay_remaining = delay
+        self.state.phase = TrainPhase.DELAYING
+        self.state.status = f"Wait… beep in {delay:.1f}s"
+        self._emit()
+
+    def tick(self, now: float | None = None) -> None:
+        """Advance delay / collection timers. Call from a UI timer (~10–20 Hz)."""
+        now = now if now is not None else time.perf_counter()
+        if self.state.phase == TrainPhase.DELAYING and self._delay_deadline is not None:
+            remaining = self._delay_deadline - now
+            self.state.delay_remaining = max(0.0, remaining)
+            if remaining > 0:
+                self.state.status = f"Wait… beep in {remaining:.1f}s"
+                self._emit()
+                return
+            self._begin_collect()
+            return
+        if self.state.phase == TrainPhase.COLLECTING and self._collect_started is not None:
+            if now - self._collect_started >= self._listen_s:
+                self._finish_collect()
+
+    def _load_detector(self) -> LaserDetector:
+        import json
+
+        path = self.root / "detector.json"
+        cfg = DetectorConfig()
+        if path.exists():
+            try:
+                cfg = DetectorConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
+        # Slightly more permissive ceiling for darker rooms; never below autocal floor.
+        if cfg.bright_threshold >= 248:
+            cfg = DetectorConfig(
+                bright_threshold=max(220, cfg.bright_threshold - 20),
+                red_margin=max(40.0, cfg.red_margin - 10.0),
+                min_area=cfg.min_area,
+                max_area=cfg.max_area,
+                min_frames=cfg.min_frames,
+                max_gap=cfg.max_gap,
+                max_drift=cfg.max_drift,
+            )
+        return LaserDetector(cfg)
+
+    def _begin_collect(self) -> None:
+        assert self.state.drill is not None
+        self._listen_s = max(8.0, 2.5 * self.state.drill.total_hits)
+        self._detector = self._load_detector()
+        self._flashes.clear()
+        self.state.progress = DrillProgress(self.state.drill)
+        self.state.hits.clear()
+        self.state.phase = TrainPhase.COLLECTING
+        self.state.status = f"BEEP — {self.state.progress.status_line()}"
+        self._collect_started = time.perf_counter()
+        self._beep_wall = None
+        self._timed_rep = None
+
+        def _run() -> None:
+            self._beep_wall = time.perf_counter()
+            try:
+                self._timed_rep = ShotTimer().run_rep(self._listen_s, delay=0.0)
+            except Exception:
+                self._timed_rep = None
+
+        self._timer_thread = threading.Thread(target=_run, daemon=True)
+        self._timer_thread.start()
+        self._emit()
+
+    def on_frame(self, frame, timestamp: float) -> None:
+        """Feed a live BGR frame. Call from the preview path."""
+        self._last_frame = frame
+        if self.state.phase != TrainPhase.COLLECTING or self._detector is None:
+            return
+        if self.state.lock is not None:
+            problem = validate_lock_scene(self.state.lock, frame)
+            if problem:
+                self.state.status = problem
+        shot = self._detector.push(frame, timestamp)
+        if shot is None:
+            return
+        self._record_flash(shot.t_first, shot.x, shot.y, shot.drift, shot.frames)
+
+    def _record_flash(
+        self, t: float, x_px: float, y_px: float, drift: float, frames: int
+    ) -> None:
+        if self.state.lock is None or self.state.progress is None:
+            return
+        x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
+        self._flashes.append((t, x_in, y_in, drift, frames))
+        zone, _pts = self.target().score(x_in, y_in)
+        # Provisional — final accept after click fusion at end of window.
+        self.state.status = (
+            f"Seen {zone} ({x_in:+.1f},{y_in:+.1f}) — "
+            f"{self.state.progress.status_line()}"
+        )
+        self._emit()
+
+    def _finish_collect(self) -> None:
+        if self._timer_thread is not None and self._timer_thread.is_alive():
+            self._timer_thread.join(timeout=2.0)
+        if self._detector is not None:
+            final = self._detector.flush()
+            if final is not None:
+                self._record_flash(
+                    final.t_first, final.x, final.y, final.drift, final.frames
+                )
+            self._detector = None
+
+        clicks_wall: list[float] = []
+        rep = self._timed_rep
+        if rep is not None and rep.beep_sample is not None and self._beep_wall is not None:
+            for click in rep.clicks:
+                clicks_wall.append(
+                    self._beep_wall + (click.sample - rep.beep_sample) / rep.rate
+                )
+
+        assert self.state.drill is not None
+        progress = DrillProgress(self.state.drill)
+        hits: list[TrainHit] = []
+        pairs = pair_events(self._flashes, clicks_wall)
+        for flash, click in pairs:
+            if flash is None or click is None:
+                continue
+            _t, x_in, y_in, _d, _f = flash
+            zone, _pts = self.target().score(x_in, y_in)
+            ok, reason = progress.accept(zone)
+            hits.append(
+                TrainHit(zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason)
+            )
+
+        self.state.hits = hits
+        self.state.progress = progress
+        self.state.phase = TrainPhase.DONE
+        accepted = sum(1 for h in hits if h.accepted)
+        self.state.status = (
+            f"Done — {accepted}/{self.state.drill.total_hits} counted. "
+            f"{progress.status_line()}"
+        )
+        if self.state.drill.repeat:
+            self.state.status += "  Press Start to repeat."
+            self.state.phase = TrainPhase.READY
+        self._emit()
+
+
+def build_train_panel(parent):
+    """Build the Simple Train Qt controls. Returns (widget, binder).
+
+    binder(main_window) connects buttons to a SimpleTrainController stored on
+    the window as ``_simple_train``.
+    """
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import (
+        QCheckBox,
+        QHBoxLayout,
+        QLabel,
+        QLineEdit,
+        QPushButton,
+        QVBoxLayout,
+        QWidget,
+    )
+
+    panel = QWidget(parent)
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(0, 0, 0, 0)
+
+    title = QLabel("Train — camera, lock target, shoot the drill", panel)
+    title.setWordWrap(True)
+    status = QLabel("Start the camera on this page (or Home), then lock the target.", panel)
+    status.setObjectName("simpleTrainStatus")
+    status.setWordWrap(True)
+
+    drill_edit = QLineEdit(panel)
+    drill_edit.setPlaceholderText("3 body + 1 head")
+    drill_edit.setText("3 body + 1 head")
+    drill_edit.setObjectName("simpleTrainDrill")
+
+    ordered = QCheckBox("Require listed order", panel)
+    repeat = QCheckBox("Repeat after each string", panel)
+
+    row = QHBoxLayout()
+    start_cam = QPushButton("Start camera", panel)
+    lock_btn = QPushButton("Lock target", panel)
+    start_drill = QPushButton("Start", panel)
+    start_drill.setDefault(True)
+    cancel_btn = QPushButton("Cancel lock", panel)
+    cancel_btn.setEnabled(False)
+    for b in (start_cam, lock_btn, start_drill, cancel_btn):
+        row.addWidget(b)
+
+    hits = QLabel("", panel)
+    hits.setObjectName("simpleTrainHits")
+    hits.setWordWrap(True)
+
+    layout.addWidget(title)
+    layout.addWidget(status)
+    layout.addWidget(QLabel("Drill", panel))
+    layout.addWidget(drill_edit)
+    layout.addWidget(ordered)
+    layout.addWidget(repeat)
+    layout.addLayout(row)
+    layout.addWidget(hits)
+
+    def binder(window) -> SimpleTrainController:
+        controller = SimpleTrainController(
+            on_change=lambda s: _refresh(s),
+        )
+        window._simple_train = controller
+
+        def _refresh(s: SimpleTrainState) -> None:
+            status.setText(s.status)
+            locking = s.phase == TrainPhase.LOCKING
+            cancel_btn.setEnabled(locking)
+            lock_btn.setEnabled(s.phase not in (TrainPhase.DELAYING, TrainPhase.COLLECTING))
+            start_drill.setEnabled(
+                s.phase in (TrainPhase.READY, TrainPhase.DONE)
+                and s.lock is not None
+                and not s.lock_problems
+            )
+            if s.hits:
+                lines = [
+                    f"{'OK' if h.accepted else '—'}  {h.zone:7s}  "
+                    f"({h.x:+.2f}, {h.y:+.2f})  {h.reason}"
+                    for h in s.hits
+                ]
+                hits.setText("\n".join(lines))
+            elif s.phase == TrainPhase.DONE:
+                hits.setText("No paired hits (need laser + click together).")
+            else:
+                hits.setText("")
+
+        def on_start_cam() -> None:
+            # Prefer Home start path so camera selection stays consistent.
+            if hasattr(window, "start_preview"):
+                window.navigate("train")
+                window.start_preview()
+            status.setText("Starting camera…")
+
+        def on_lock() -> None:
+            controller.begin_lock()
+            if hasattr(window, "navigate"):
+                window.navigate("train")
+
+        def on_cancel() -> None:
+            controller.cancel_lock()
+
+        def on_start() -> None:
+            err = controller.set_drill_text(
+                drill_edit.text(),
+                ordered=ordered.isChecked(),
+                repeat=repeat.isChecked(),
+            )
+            if err:
+                status.setText(err)
+                return
+            controller.start_drill()
+
+        start_cam.clicked.connect(on_start_cam)
+        lock_btn.clicked.connect(on_lock)
+        cancel_btn.clicked.connect(on_cancel)
+        start_drill.clicked.connect(on_start)
+
+        timer = QTimer(panel)
+        timer.setInterval(100)
+        timer.timeout.connect(lambda: controller.tick())
+        timer.start()
+        window._simple_train_timer = timer
+
+        _refresh(controller.state)
+        return controller
+
+    return panel, binder
