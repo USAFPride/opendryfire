@@ -84,6 +84,9 @@ class TargetSpec:
         for z in self.zones:
             if z.contains(x, y):
                 return z.name, z.points
+        # Off-target is a miss. IDPA scores it as -5.
+        if self.key == "idpa":
+            return "-5", -5
         return "miss", 0
 
     def zone(self, name: str) -> Zone:
@@ -142,6 +145,8 @@ IDPA = TargetSpec(
     zones=(
         # Head box is a full -0.
         Zone("head", 0, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
+        # Head circle (also -0), centered in the head box.
+        Zone("head-0", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.5),
         # Upper-body circle is also -0.
         Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
         # Broader body -1 (approximate from published diagram).
