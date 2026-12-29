@@ -400,14 +400,12 @@ def from_artwork(name: str, root: Path | None = None) -> TargetSpec | None:
         return (px - cx_px) / ppx, (cy_px - py) / ppy
 
     zones = []
-    points_for = {"A": 5, "A-head": 5, "head": 5, "C": 3, "D": 1,
-                  "head-0": 0, "body-0": 0, "-0": 0, "-1": -1, "-3": -3}
     for shape in preset.geometry:
         if not shape.visible or shape.area_name.lower() in ("silhouette",):
             continue
         pts = [to_in(x, y) for x, y in shape.points_px]
         name = shape.area_name or shape.key
-        pts_val = points_for.get(name, shape.default_arcade_points)
+        pts_val = shape.default_arcade_points
         if shape.kind == "circle" and len(pts) == 2:
             (cx, cy), (ex, ey) = pts
             zones.append(Zone(name, pts_val, "circle", cx, cy, r=math.hypot(ex - cx, ey - cy)))
@@ -419,6 +417,17 @@ def from_artwork(name: str, root: Path | None = None) -> TargetSpec | None:
             zones.append(Zone(name, pts_val, "poly", poly=tuple(pts)))
     if not zones:
         return None
+    def area(z):
+        if z.kind == "circle":
+            return 3.14 * z.r * z.r
+        if z.kind == "rect":
+            return z.w * z.h
+        if z.poly:
+            xs = [p[0] for p in z.poly]
+            ys = [p[1] for p in z.poly]
+            return (max(xs) - min(xs)) * (max(ys) - min(ys))
+        return 1e9
+    zones.sort(key=area)
     return TargetSpec(
         key=name.lower(), name=preset.name,
         width=preset.horizontal.millimetres / 25.4,
