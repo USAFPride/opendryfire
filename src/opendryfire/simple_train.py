@@ -960,9 +960,9 @@ def build_train_panel(parent):
 
         def on_start() -> None:
             err = controller.set_drill_text(drill_edit.text(), ordered=ordered.isChecked())
-        if not hasattr(controller, "_timing"):
-            controller._timing = {}
-        controller._timing["limited"] = limited.isChecked()
+            if not hasattr(controller, "_timing"):
+                controller._timing = {}
+            controller._timing["limited"] = limited.isChecked()
             if err:
                 status.setText(err)
                 return
