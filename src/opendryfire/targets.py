@@ -143,10 +143,10 @@ IDPA = TargetSpec(
     height=_IDPA_H,
     primary_zone="-0",
     zones=(
-        # Head box is a full -0.
-        Zone("head", 0, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
-        # Head circle (also -0), centered in the head box.
-        Zone("head-0", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.5),
+        # Head circle is 0. Checked first so it wins over the square.
+        Zone("head", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.5),
+        # Rest of the head box (outside the circle) is -1.
+        Zone("head-1", -1, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
         # Upper-body circle is also -0.
         Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
         # Broader body -1 (approximate from published diagram).
