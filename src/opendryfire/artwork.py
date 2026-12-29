@@ -285,7 +285,8 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
     digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
 
     def rect(name, cx_in, cy_in, w_in, h_in, points):
-        cx, cy = cx_in * ppi, (29.53 / 2 - cy_in) * ppi
+        cx = (cx_in + 17.72 / 2) * ppi
+        cy = (29.53 / 2 - cy_in) * ppi
         hw, hh = w_in * ppi / 2, h_in * ppi / 2
         return {
             "key": name, "kind": "rect",
