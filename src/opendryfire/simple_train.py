@@ -459,7 +459,7 @@ class SimpleTrainController:
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
                 cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
-                cv2.polylines(out, [zpts], True, color, 3)
+                cv2.polylines(out, [zpts], True, color, 1)
                 # label
                 lx, ly = tf.to_image(cx, cy)
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
@@ -479,7 +479,7 @@ class SimpleTrainController:
                 overlay = out.copy()
                 cv2.fillPoly(overlay, [zpts], color)
                 cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
-                cv2.polylines(out, [zpts], True, color, 3)
+                cv2.polylines(out, [zpts], True, color, 1)
                 lx, ly = tf.to_image(cx, cy)
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
@@ -827,6 +827,7 @@ def build_train_panel(parent):
         def on_clear() -> None:
             controller.state.hit_pixels = []
             controller.state.miss_pixels = []
+            controller.state.shot_pixels = []
             controller.state.hits = []
             controller.state.last_hit_wall = None
             controller._emit()
