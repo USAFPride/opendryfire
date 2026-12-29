@@ -1365,11 +1365,7 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.artwork_editor, 1)
                 elif title == "Settings":
                     self.setup_steps = QLabel(
-                        "1. On Home, select a target, then select a verified camera or numeric index.\n"
-                        "2. Choose an advanced backend or format here if needed, then start preview on Home.\n"
-                        "3. Check the image and delivered format, then Stop preview.\n"
-                        "4. Confirm preview to save the GUI setup.\n"
-                        "5. Load or save a calibration profile here; check independent points below.", page)
+                        "Pick the camera and options. Lock the target on Train; no calibration save is needed.", page)
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open Home preview", page)
                     self.open_preview_button.clicked.connect(lambda: self.navigate("train"))
@@ -1597,6 +1593,21 @@ class MainWindow(QMainWindow):
                     training_layout.addWidget(self.session_detail, 2)
                     training_layout.addWidget(self.session_report, 1)
                     self.results_tabs.addTab(training_page, "Training sessions")
+                    runs_page = QWidget(self.results_tabs)
+                    runs_layout = QVBoxLayout(runs_page)
+                    self.train_runs_table = QTableWidget(0, 6, runs_page)
+                    self.train_runs_table.setHorizontalHeaderLabels(
+                        ["When", "Drill", "Draw", "Time", "Points", "Combined"])
+                    self.train_runs_table.verticalHeader().hide()
+                    self.train_runs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+                    self.train_runs_table.horizontalHeader().setSectionResizeMode(
+                        QHeaderView.ResizeMode.Stretch)
+                    runs_refresh = QPushButton("Refresh", runs_page)
+                    runs_refresh.clicked.connect(self.refresh_train_runs)
+                    runs_layout.addWidget(runs_refresh)
+                    runs_layout.addWidget(self.train_runs_table, 1)
+                    self.results_tabs.addTab(runs_page, "Train runs")
+                    self.refresh_train_runs()
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
                     self.cancel_session_view_button.clicked.connect(self.cancel_session_view)
@@ -2347,6 +2358,35 @@ class MainWindow(QMainWindow):
             self.generic_result_detail.setText(f"Could not export generic results: {exc}")
             return
         self.generic_result_detail.setText(f"Exported {len(records)} generic results.")
+
+
+    def refresh_train_runs(self) -> None:
+        """Show saved Train strings from ~/.dryfire/results.jsonl."""
+        import json
+        from pathlib import Path
+        table = getattr(self, "train_runs_table", None)
+        if table is None:
+            return
+        path = Path.home() / ".dryfire" / "results.jsonl"
+        rows = []
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        rows.reverse()
+        table.setRowCount(len(rows))
+        for i, rec in enumerate(rows):
+            table.setItem(i, 0, QTableWidgetItem(rec.get("when", "")[:19].replace("T", " ")))
+            table.setItem(i, 1, QTableWidgetItem(rec.get("drill", "")))
+            table.setItem(i, 2, QTableWidgetItem(f"{rec.get('draw_s', 0):.2f}"))
+            table.setItem(i, 3, QTableWidgetItem(f"{rec.get('time_s', 0):.2f}"))
+            table.setItem(i, 4, QTableWidgetItem(str(rec.get("points", 0))))
+            table.setItem(i, 5, QTableWidgetItem(f"{rec.get('combined', 0):.2f}"))
 
     def refresh_sessions(self) -> None:
         """List saved JSON records without opening or rewriting them."""
