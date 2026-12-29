@@ -1603,14 +1603,32 @@ class MainWindow(QMainWindow):
                 split = QWidget(page)
                 split_lay = _HB(split)
                 split_lay.setContentsMargins(0, 0, 0, 0)
-                self.train_preview_host = QWidget(split)
+                preview_col = QWidget(split)
+                preview_col_lay = QVBoxLayout(preview_col)
+                preview_col_lay.setContentsMargins(0, 0, 0, 0)
+                self.train_preview_host = QWidget(preview_col)
                 self.train_preview_host.setLayout(QVBoxLayout())
                 self.train_preview_host.layout().setContentsMargins(0, 0, 0, 0)
+                view_bar = QHBoxLayout()
+                self.train_zoom_in = QPushButton("Zoom +", preview_col)
+                self.train_zoom_out = QPushButton("Zoom -", preview_col)
+                self.train_zoom_reset = QPushButton("Reset", preview_col)
+                self.train_pan = QPushButton("Pan", preview_col)
+                self.train_pan.setCheckable(True)
+                for b in (self.train_zoom_in, self.train_zoom_out, self.train_zoom_reset, self.train_pan):
+                    view_bar.addWidget(b)
+                view_bar.addStretch(1)
+                preview_col_lay.addLayout(view_bar)
+                preview_col_lay.addWidget(self.train_preview_host, 1)
                 train_panel, train_binder = build_train_panel(split)
-                split_lay.addWidget(self.train_preview_host, 1)
+                split_lay.addWidget(preview_col, 1)
                 split_lay.addWidget(train_panel)
                 page_layout.addWidget(split, 1)
                 self._train_binder = train_binder
+                self.train_zoom_in.clicked.connect(lambda: self.preview.zoom_by(1.25))
+                self.train_zoom_out.clicked.connect(lambda: self.preview.zoom_by(0.8))
+                self.train_zoom_reset.clicked.connect(self.preview.reset_view)
+                self.train_pan.toggled.connect(self.preview.set_pan_mode)
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._preview_page_changed)
@@ -2430,6 +2448,12 @@ class MainWindow(QMainWindow):
         self.navigate("home")
 
     def _calibration_point_clicked(self, x: float, y: float) -> None:
+        ctrl = getattr(self, "_simple_train", None)
+        if ctrl is not None and getattr(ctrl.state, "phase", None) is not None:
+            from .simple_train import TrainPhase
+            if ctrl.state.phase == TrainPhase.LOCKING:
+                ctrl.add_corner(x, y)
+                return
         if self._verification_capture_active:
             previous_count = len(self._verification_results)
             self._record_reference_verification(x, y)
