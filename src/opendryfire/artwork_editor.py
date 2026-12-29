@@ -753,6 +753,20 @@ class ArtworkEditor(QWidget):
         kind = self._drawing_kind
         if kind is None:
             return
+        redraw = getattr(self, "_redraw_key", None)
+        if redraw:
+            # Replace the points of the existing shape.
+            self._geometry = tuple(
+                artwork.replace(s, points_px=tuple(self._drawing_points))
+                if s.key == redraw else s
+                for s in self._geometry
+            )
+            self._redraw_key = None
+            self._drawing_kind = None
+            self._drawing_points = []
+            self._refresh_scene()
+            self._show_status("Shape redrawn.")
+            return
         key = uuid.uuid4().hex
         shape = ArtworkElement(key, kind, tuple(self._drawing_points),
                                area_name=f"Area {len(self._geometry) + 1}")
