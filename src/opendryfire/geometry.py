@@ -10,7 +10,7 @@ place where a plausible-looking setup silently produces wrong numbers:
     Points on the target's own face                   -> correct
 
 With the camera ~1m away and 20 degrees off-axis, a marker plane sitting 20mm
-behind the target face displaces a hit by roughly 7mm — about 0.3", which is a
+behind the target face displaces a hit by roughly 7mm — about 0.3\", which is a
 quarter of a 1/5-scale A-zone. That is invisible in the output and would corrupt
 a whole phase of training, so the default reference is the target's *own*
 engraved A-zone, which cannot be out of plane with itself.
@@ -36,9 +36,10 @@ ARUCO_IDS = (0, 1, 2, 3)
 
 # Half width/height of each target at full scale, in inches — used to size the
 # scoring mask. USPSA Metric is 460 x 760 mm; the B-8's outermost 5-ring is
-# 19.68" across.
+# 19.68\" across. IDPA is 18\" x 30\".
 TARGET_HALF_EXTENTS: dict[str, tuple[float, float]] = {
     "uspsa": (9.06, 14.96),
+    "idpa": (9.0, 15.0),
     "b8": (9.84, 9.84),
 }
 
@@ -102,11 +103,11 @@ class TargetFrame:
 
         The margin is a *fraction* of the target, not a fixed number of inches.
         An absolute margin cannot work across scales: two inches around a 1/3
-        target is a sensible border, while the same two inches around a 3.6"
+        target is a sensible border, while the same two inches around a 3.6\"
         wide 1/5 target more than doubles it and pulls the wall back into frame.
 
         The margin exists so a shot that just misses is still recorded — the
-        plan asks "all 5 in the A-zone? Y/N", and a near miss is a different
+        plan asks \"all 5 in the A-zone? Y/N\", and a near miss is a different
         datum from no detection at all.
         """
         h, w = shape[:2]
@@ -201,7 +202,7 @@ def frame_size_problem(
     The two formats are not the same view at two sizes. Measured on the
     reference hardware, the 16:9 stream is the 4:3 one scaled 0.9 with ~120
     rows cut from the top and bottom; scoring 16:9 pixels through a 4:3
-    calibration moved the A-zone centre by 0.90", on a zone 1.18" wide. That is
+    calibration moved the A-zone centre by 0.90\", on a zone 1.18\" wide. That is
     a whole-zone error which looks like an ordinary high-left group, which is
     why this refuses instead of warning.
     """
@@ -315,6 +316,15 @@ def azone_reference_points(target: ScaledTarget) -> list[tuple[float, float]]:
     return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
 
 
+def outer_corners(target: ScaledTarget) -> list[tuple[float, float]]:
+    """Four corners of the full target bounding rectangle, clockwise from
+    top-left, in printed-target inches. Use this for silhouette targets
+    (IDPA, USPSA) when the user clicks the outer cardboard edges."""
+    hw = target.printed_width / 2
+    hh = target.printed_height / 2
+    return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
+
+
 def calibrate_from_points(
     image_points: list[tuple[float, float]],
     target: ScaledTarget,
@@ -323,6 +333,33 @@ def calibrate_from_points(
 ) -> TargetFrame:
     """Build a TargetFrame from four clicked A-zone corners."""
     tgt = azone_reference_points(target)
+    if len(image_points) != len(tgt):
+        raise ValueError(f"expected {len(tgt)} points, got {len(image_points)}")
+    H = build_homography(image_points, tgt)
+    return TargetFrame(
+        homography=H,
+        reference=reference,
+        image_size=image_size,
+        target_key=target.spec.key,
+        scale=target.scale,
+        stand_distance_ft=target.stand_distance_ft,
+        image_points=tuple(image_points),
+        target_points=tuple(tgt),
+    )
+
+
+def calibrate_from_outer_corners(
+    image_points: list[tuple[float, float]],
+    target: ScaledTarget,
+    image_size: tuple[int, int],
+    reference: str = "outer corners",
+) -> TargetFrame:
+    """Build a TargetFrame from four clicked outer corners of the full target.
+
+    Use this for IDPA and other silhouette targets where the user clicks the
+    extreme corners of the cardboard, not a small inner zone.
+    """
+    tgt = outer_corners(target)
     if len(image_points) != len(tgt):
         raise ValueError(f"expected {len(tgt)} points, got {len(image_points)}")
     H = build_homography(image_points, tgt)
