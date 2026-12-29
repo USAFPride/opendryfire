@@ -523,6 +523,9 @@ class SimpleTrainController:
         # alone. SIRT strings can be faster than the microphone can resolve, and
         # the detector was originally tuned for real pistols that cannot fire
         # again until the slide cycles.
+        # TODO: make laser-only vs required-click fusion a per-trainer option.
+        # Rapid trainers (SIRT) want laser-only; real laser cartridges should keep
+        # click fusion as confirmation.
         pairs = pair_events(self._flashes, clicks_wall, window=0.25)
         for flash, click in pairs:
             if flash is None:
