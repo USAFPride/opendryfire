@@ -1428,15 +1428,13 @@ class MainWindow(QMainWindow):
                     self.after_last.setRange(1.0, 30.0)
                     self.after_last.setValue(5.0)
                     self.after_last.setSuffix(" s")
-                    self.limited = QCheckBox("Limited (no extra shots)", timing)
-                    self.limited.setChecked(True)
                     timing_layout.addWidget(QLabel("Start min"), 0, 0)
                     timing_layout.addWidget(self.delay_min, 0, 1)
                     timing_layout.addWidget(QLabel("Start max"), 0, 2)
                     timing_layout.addWidget(self.delay_max, 0, 3)
                     timing_layout.addWidget(QLabel("After last shot"), 1, 0)
                     timing_layout.addWidget(self.after_last, 1, 1)
-                    timing_layout.addWidget(self.limited, 1, 2, 1, 2)
+
                     page_layout.addWidget(timing)
                     def _push_timing():
                         ctrl = getattr(self, "_simple_train", None)
@@ -1445,11 +1443,11 @@ class MainWindow(QMainWindow):
                                 "min": self.delay_min.value(),
                                 "max": self.delay_max.value(),
                                 "after": self.after_last.value(),
-                                "limited": self.limited.isChecked(),
+
                             }
                     for box in (self.delay_min, self.delay_max, self.after_last):
                         box.valueChanged.connect(lambda _: _push_timing())
-                    self.limited.toggled.connect(lambda _: _push_timing())
+
                     self.setup_steps = QLabel(
                         "Pick the camera and options. Lock the target on Train; no calibration save is needed.", page)
                     self.setup_steps.setWordWrap(True)
