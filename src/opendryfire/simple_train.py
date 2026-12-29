@@ -707,7 +707,7 @@ def build_train_panel(parent):
     )
     from .simple_drill import IDPA_5X5, MOZAMBIQUE
 
-    WARMUP = "3 body + 1 head"
+    WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
 
     panel = QWidget(parent)
     panel.setMaximumWidth(340)
@@ -733,7 +733,7 @@ def build_train_panel(parent):
 
     # Stage
     stage = QComboBox(panel)
-    stage.addItem("Warmup", {"text": WARMUP, "ordered": False, "note": "body = -0/-1/-3, head = head box"})
+    stage.addItem("Warmup", {"text": WARMUP, "ordered": False, "note": "4 body + 2 head, any order; reload is a separator"})
     stage.addItem(MOZAMBIQUE["name"], MOZAMBIQUE)
     for s in IDPA_5X5:
         stage.addItem(f"5x5 {s['name']}", s)
