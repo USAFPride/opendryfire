@@ -66,6 +66,7 @@ class SimpleTrainState:
     # Persistent hit markers (image pixels) until cleared.
     hit_pixels: list[tuple[float, float]] = field(default_factory=list)
     miss_pixels: list[tuple[float, float]] = field(default_factory=list)
+    shot_pixels: list[tuple[float, float]] = field(default_factory=list)
     show_misses: bool = True
     sensitivity: int = 40
     # Wall-clock times for the beep-to-last-hit clock.
@@ -203,6 +204,7 @@ class SimpleTrainController:
         # Keep the previous lock so Cancel can restore it and the overlay stays available.
         self._lock_backup = self.state.lock
         self.state.corners.clear()
+        self.state.show_overlay = False
         self.state.phase = TrainPhase.LOCKING
         self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the head box (1/4)."
         self._emit()
@@ -378,6 +380,7 @@ class SimpleTrainController:
         self._flashes.clear()
         self.state.hit_pixels = []
         self.state.miss_pixels = []
+        self.state.shot_pixels = []
         self.state.beep_wall = time.time()
         self.state.last_hit_wall = None
         self.state.progress = DrillProgress(self.state.drill)
@@ -428,7 +431,7 @@ class SimpleTrainController:
             ix, iy = tf.to_image(x, y)
             pts.append([int(round(ix)), int(round(iy))])
         pts = np.array(pts, dtype=np.int32)
-        cv2.polylines(out, [pts], True, (0, 255, 255), 3)  # cyan outer
+        cv2.polylines(out, [pts], True, (0, 255, 255), 1)  # cyan outer
 
         # Zones
         colors = {
@@ -583,6 +586,7 @@ class SimpleTrainController:
             self.state.miss_pixels.append((x_px, y_px))
         else:
             self.state.hit_pixels.append((x_px, y_px))
+        self.state.shot_pixels.append((x_px, y_px))
         # Provisional — final accept after click fusion at end of window.
         self.state.status = (
             f"Seen {zone} ({x_in:+.1f},{y_in:+.1f}) — "
