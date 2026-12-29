@@ -1628,6 +1628,28 @@ class MainWindow(QMainWindow):
                 split_lay.addWidget(train_panel)
                 page_layout.addWidget(split, 1)
                 self._train_binder = train_binder
+                for w in (
+                    getattr(self, "home_reference", None),
+                    getattr(self, "home_reference_status", None),
+                    getattr(self, "camera_choice", None),
+                    getattr(self, "refresh_cameras_button", None),
+                    getattr(self, "start_button", None),
+                    getattr(self, "stop_button", None),
+                    getattr(self, "zoom_in_button", None),
+                    getattr(self, "zoom_out_button", None),
+                    getattr(self, "zoom_reset_button", None),
+                    getattr(self, "pan_mode_button", None),
+                    getattr(self, "verify_preview_button", None),
+                    getattr(self, "capture_status", None),
+                    getattr(self, "configuration_status", None),
+                    getattr(self, "setup_guide", None),
+                    getattr(self, "preview_interaction_status", None),
+                    getattr(self, "cancel_preview_selection_button", None),
+                    getattr(self, "discovered_devices", None),
+                    getattr(self, "delivered_format", None),
+                ):
+                    if w is not None:
+                        w.hide()
             self.pages.addWidget(page)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._preview_page_changed)
