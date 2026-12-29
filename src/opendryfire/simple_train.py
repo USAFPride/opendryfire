@@ -434,9 +434,10 @@ class SimpleTrainController:
             "time_s": round(total_time, 3),
             "points": total_pts,
             "combined": round(total_time + abs(total_pts), 3),
+            "target": self.target_key,
             "hits": [
                 {"zone": h.zone, "points": h.points, "time_s": round(h.time_s, 3),
-                 "accepted": h.accepted}
+                 "x": round(h.x, 2), "y": round(h.y, 2), "accepted": h.accepted}
                 for h in self.state.hits
             ],
         }
