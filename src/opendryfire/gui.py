@@ -1369,14 +1369,6 @@ class MainWindow(QMainWindow):
                     self.setup_steps.setWordWrap(True)
                     self.open_preview_button = QPushButton("Open Home preview", page)
                     self.open_preview_button.clicked.connect(lambda: self.navigate("train"))
-                    for _w in (
-                        self.calibration_profile, self.load_calibration_button,
-                        self.save_calibration_button, self.begin_calibration_button,
-                        self.confirm_calibration_button, self.cancel_calibration_button,
-                        self.calibration_status, self.calibration_detail,
-                        self.calibration_compatibility,
-                    ):
-                        _w.hide()
                     self.calibration_profile = QComboBox(page)
                     self.calibration_profile.setEditable(True)
                     self.calibration_profile.setObjectName("calibrationProfile")
@@ -1533,6 +1525,19 @@ class MainWindow(QMainWindow):
                     page_layout.addWidget(self.illumination_history)
                     page_layout.addWidget(self.illumination_timestamps)
                     page_layout.addWidget(self.diagnostic_logs, 1)
+                    for _w in (
+                        getattr(self, "calibration_profile", None),
+                        getattr(self, "load_calibration_button", None),
+                        getattr(self, "save_calibration_button", None),
+                        getattr(self, "begin_calibration_button", None),
+                        getattr(self, "confirm_calibration_button", None),
+                        getattr(self, "cancel_calibration_button", None),
+                        getattr(self, "calibration_status", None),
+                        getattr(self, "calibration_detail", None),
+                        getattr(self, "calibration_compatibility", None),
+                    ):
+                        if _w is not None:
+                            _w.hide()
                 elif title == "Results":
                     self.results_tabs = QTabWidget(page)
                     page_layout.addWidget(self.results_tabs, 1)
