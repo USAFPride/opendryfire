@@ -361,10 +361,10 @@ class SimpleTrainController:
             min_area=1 if s > 60 else 2,
             max_area=cfg.max_area,
             dilate_px=cfg.dilate_px,
-            gap_frames=3,
+            gap_frames=2,
             link_radius_px=cfg.link_radius_px,
-            max_pulse_s=0.30,
-            refractory_s=0.20,
+            max_pulse_s=0.18,
+            refractory_s=0.08,
         )
         return LaserDetector(cfg)
 
