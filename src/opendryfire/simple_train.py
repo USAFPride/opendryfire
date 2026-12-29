@@ -652,6 +652,8 @@ class SimpleTrainController:
         if progress.drill.limited:
             progress._fired = getattr(progress, "_fired", 0) + 1
         beep = self.state.beep_wall or t
+        self.state.miss_pixels.append((x_px, y_px))
+        self.state.shot_pixels.append((x_px, y_px))
         self.state.hits.append(TrainHit(
             zone="miss", x=0.0, y=0.0, accepted=False, reason="miss (-5)",
             time_s=t - beep, points=-5,
