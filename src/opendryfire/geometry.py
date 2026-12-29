@@ -333,16 +333,25 @@ def head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
     rectangle.
     """
     head = None
-    for name in ("head-1", "head"):
+    for name in ("head-1", "head", "head-box", "A-head"):
         for z in target.spec.zones:
-            if z.name == name and z.kind == "rect":
+            if z.name == name:
                 head = z
                 break
         if head is not None:
             break
     if head is None:
         return outer_corners(target)
-    cx, cy = head.cx * target.scale, head.cy * target.scale
+    if head.kind == "poly" and head.poly:
+        xs = [p[0] for p in head.poly]
+        ys = [p[1] for p in head.poly]
+        cx = (min(xs) + max(xs)) / 2 * target.scale
+        cy = (min(ys) + max(ys)) / 2 * target.scale
+        w = (max(xs) - min(xs)) * target.scale
+        h = (max(ys) - min(ys)) * target.scale
+    else:
+        cx, cy = head.cx * target.scale, head.cy * target.scale
+        w, h = head.w * target.scale, head.h * target.scale
     hw, hh = (head.w / 2) * target.scale, (head.h / 2) * target.scale
     return [
         (cx - hw, cy + hh),
