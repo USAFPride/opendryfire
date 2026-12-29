@@ -400,6 +400,7 @@ class ArtworkEditor(QWidget):
         self.preset_selector.blockSignals(True)
         self.preset_selector.clear()
         artwork.seed_uspsa_preset(self.preset_root)
+        artwork.seed_idpa_preset(self.preset_root)
         self.preset_selector.addItems(artwork.list_presets(self.preset_root))
         index = self.preset_selector.findText(choice)
         if index >= 0:
