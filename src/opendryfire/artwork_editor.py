@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from . import artwork
@@ -757,7 +758,7 @@ class ArtworkEditor(QWidget):
         if redraw:
             # Replace the points of the existing shape.
             self._geometry = tuple(
-                artwork.replace(s, points_px=tuple(self._drawing_points))
+                replace(s, points_px=tuple(self._drawing_points))
                 if s.key == redraw else s
                 for s in self._geometry
             )
