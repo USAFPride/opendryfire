@@ -3248,8 +3248,8 @@ class MainWindow(QMainWindow):
             laser = getattr(ctrl, "last_laser_pixel", None)
             if laser is not None:
                 markers.append(laser)
-            # Persistent hit markers until cleared.
-            if getattr(ctrl.state, "hit_pixels", None):
+            # Hit markers (including misses) when Show hits is checked.
+            if getattr(ctrl.state, "show_hits", True) and getattr(ctrl.state, "hit_pixels", None):
                 markers.extend(ctrl.state.hit_pixels)
             # Project the locked IDPA zones onto the live view so alignment is visible.
             if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
