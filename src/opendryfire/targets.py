@@ -6,14 +6,16 @@ scoring rules are written once and the scale factor cannot be applied twice.
 
 Sources for the numbers:
 
-* USPSA/IPSC Metric target — overall 460 x 760 mm (18.11" x 29.92"), A-zone
-  150 x 280 mm (5.906" x 11.024"). The A-zone is the number that matters: at
-  1/5 scale it gives 1.18" x 2.20", the size commonly quoted for scaled
+* USPSA/IPSC Metric target — overall 460 x 760 mm (18.11\" x 29.92\"), A-zone
+  150 x 280 mm (5.906\" x 11.024\"). The A-zone is the number that matters: at
+  1/5 scale it gives 1.18\" x 2.20\", the size commonly quoted for scaled
   practice targets.
   https://rules.uspsa.org/uspsa/appendix/B1
 * NRA B-8 rings (diameters, inches): X 1.695, 10 3.36, 9 5.54, 8 8.00,
-  7 11.00, 6 14.80, 5 19.68. The black is the 9-ring outward, i.e. 5.54".
+  7 11.00, 6 14.80, 5 19.68. The black is the 9-ring outward, i.e. 5.54\".
   https://www.indecorous.com/bullseye/rings.html
+* IDPA official target — overall ~18\" x 30\", head box 6\" x 6\". Scoring zones
+  from the published diagram (head -0, upper-body circle -0, then -1, then -3).
 
 The A-zone rectangle and the B-8 rings are exact. The USPSA *silhouette outline*
 is a documented approximation used only for on-target/off-target calls, never
@@ -118,6 +120,40 @@ USPSA_METRIC = TargetSpec(
 )
 
 
+# -- IDPA ---------------------------------------------------------------------
+
+# Official IDPA target: overall ~18" x 30", head box 6" x 6".
+# Scoring (best first): head -0, upper-body circle -0, then -1, then -3.
+# Origin is the center of the overall bounding rectangle.
+_IDPA_W, _IDPA_H = 18.0, 30.0
+_IDPA_HEAD_W, _IDPA_HEAD_H = 6.0, 6.0
+# Head box sits on top; its center is near the top of the target.
+_IDPA_HEAD_CY = 12.0  # 30/2 - 6/2 = 12" above center
+# Upper-body -0 circle is roughly 8" diameter, centered in the upper chest.
+_IDPA_BODY0_R = 4.0
+_IDPA_BODY0_CY = 4.0
+
+IDPA = TargetSpec(
+    key="idpa",
+    name="IDPA Official",
+    width=_IDPA_W,
+    height=_IDPA_H,
+    primary_zone="-0",
+    zones=(
+        # Head box is a full -0.
+        Zone("head", 0, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
+        # Upper-body circle is also -0.
+        Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
+        # Broader body -1 (approximate from published diagram).
+        Zone("-1", -1, "rect", 0.0, 0.0, 12.0, 18.0),
+        # Outer edges -3.
+        Zone("-3", -3, "rect", 0.0, -1.0, _IDPA_W, 24.0),
+    ),
+    max_points=0,
+    notes="Official IDPA dimensions. Zones approximate from published diagram; measure your target.",
+)
+
+
 # -- NRA B-8 ------------------------------------------------------------------
 
 _B8_RINGS: tuple[tuple[str, int, float], ...] = (
@@ -146,7 +182,7 @@ B8 = TargetSpec(
 # Diameter of the black on a B-8, for "was it in the black" calls.
 B8_BLACK_DIAMETER = 5.54
 
-TARGETS: dict[str, TargetSpec] = {t.key: t for t in (USPSA_METRIC, B8)}
+TARGETS: dict[str, TargetSpec] = {t.key: t for t in (USPSA_METRIC, IDPA, B8)}
 
 
 # -- Scaling ------------------------------------------------------------------
