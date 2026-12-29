@@ -22,6 +22,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QThread, QTime
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QApplication,
     QComboBox,
     QDoubleSpinBox,
