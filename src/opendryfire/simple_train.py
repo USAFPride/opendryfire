@@ -447,7 +447,7 @@ class SimpleTrainController:
         total_time = max(h.time_s for h in self.state.hits)
         total_pts = sum(h.points for h in self.state.hits)
         record = {
-            "when": datetime.now(timezone.utc).isoformat(),
+            "when": datetime.now().isoformat(),
             "drill": getattr(self.state.drill, "label", "") if self.state.drill else "",
             "draw_s": round(draw, 3),
             "time_s": round(total_time, 3),
@@ -795,6 +795,61 @@ def build_train_panel(parent):
     from .simple_drill import IDPA_5X5, MOZAMBIQUE
 
     WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
+
+def drills_path(root=None):
+    from pathlib import Path
+    return (root if root is not None else Path.home() / ".dryfire") / "drills.json"
+
+def load_drills(root=None):
+    """Built-in drills plus any the user saved."""
+    import json
+    from pathlib import Path
+    builtins = [
+        {"name": "Warmup", "text": WARMUP, "ordered": False, "note": "4 body + 2 head, any order"},
+        {"name": "Mozambique", "text": "2 body + 1 head", "ordered": True, "note": "2 body then 1 head"},
+        {"name": "5x5 String 1", "text": "5 body", "ordered": False, "note": "both hands, body center"},
+        {"name": "5x5 String 2", "text": "5 body", "ordered": False, "note": "dominant hand only"},
+        {"name": "5x5 String 3", "text": "5 body, reload, 5 body", "ordered": False, "note": "slide-lock reload"},
+        {"name": "5x5 String 4", "text": "4 body + 1 head", "ordered": True, "note": "4 body then 1 head"},
+    ]
+    path = drills_path(root)
+    if not path.exists():
+        return builtins
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(saved, list):
+            return saved
+    except (json.JSONDecodeError, OSError):
+        pass
+    return builtins
+
+def save_drills(drills, root=None):
+    import json
+    path = drills_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(drills, indent=2), encoding="utf-8")
+
+def timing_path(root=None):
+    from pathlib import Path
+    return (root if root is not None else Path.home() / ".dryfire") / "timing.json"
+
+def load_timing(root=None):
+    import json
+    path = timing_path(root)
+    defaults = {"start_min": 3.0, "start_max": 6.0, "after_last": 5.0}
+    if not path.exists():
+        return defaults
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {**defaults, **{k: float(data[k]) for k in defaults if k in data}}
+    except (json.JSONDecodeError, OSError, ValueError, TypeError):
+        return defaults
+
+def save_timing(values, root=None):
+    import json
+    path = timing_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(values), encoding="utf-8")
 
     panel = QWidget(parent)
     panel.setMaximumWidth(340)
