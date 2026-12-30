@@ -671,7 +671,6 @@ class SimpleTrainController:
             return
         # Off the cardboard is a miss. Still record it.
         if not self._in_target_region(x_px, y_px):
-            self.state.miss_pixels.append((x_px, y_px))
             self._record_miss(t, x_px, y_px)
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
