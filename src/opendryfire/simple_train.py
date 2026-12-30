@@ -477,7 +477,7 @@ class SimpleTrainController:
         # Never draw if the user turned the overlay off.
         if not getattr(self.state, "show_overlay", True):
             return frame
-        if self.state.phase in (TrainPhase.LOCKING, TrainPhase.DELAYING, TrainPhase.COLLECTING, TrainPhase.DONE):
+        if self.state.phase in (TrainPhase.LOCKING, TrainPhase.DELAYING, TrainPhase.COLLECTING):
             return frame
         if self.state.lock is None or self.state.lock.frame is None:
             return frame
