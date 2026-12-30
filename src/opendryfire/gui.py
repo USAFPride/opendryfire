@@ -1671,7 +1671,9 @@ class MainWindow(QMainWindow):
                     from .simple_train import load_drills, save_drills
                     drills_layout = page_layout
                     self.drills_table = QTableWidget(0, 4, page)
-                    self.drills_table.setHorizontalHeaderLabels(["Name", "Text", "Order", "Note"])
+                    self.drills_table.setHorizontalHeaderLabels(["Name", "Instructions", "Order", "Note"])
+                    self.drills_table.horizontalHeader().setStretchLastSection(True)
+                    self.drills_table.horizontalHeader().setSectionResizeMode(1, self.drills_table.horizontalHeader().ResizeMode.Stretch)
                     self.drills_table.verticalHeader().hide()
                     drills_layout.addWidget(self.drills_table, 1)
                     def _refresh_drills():
