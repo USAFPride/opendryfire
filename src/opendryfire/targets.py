@@ -164,10 +164,10 @@ IDPA = TargetSpec(
         Zone("head-1", -1, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
         # Upper-body circle is also -0.
         Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
-        # Broader body -1 (approximate from published diagram).
-        Zone("-1", -1, "rect", 0.0, 0.0, 12.0, 18.0),
-        # Outer edges -3.
-        Zone("-3", -3, "rect", 0.0, -1.0, _IDPA_W, 24.0),
+        # Broader body -1. Just outside body-0.
+        Zone("-1", -1, "rect", 0.0, 0.0, 10.0, 14.0),
+        # Outer edges -3. Just inside silhouette.
+        Zone("-3", -3, "rect", 0.0, -1.0, 16.0, 22.0),
     ),
     max_points=0,
     notes="Official IDPA dimensions. Zones approximate from published diagram; measure your target.",
