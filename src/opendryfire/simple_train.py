@@ -388,8 +388,9 @@ class SimpleTrainController:
                 pass
         # Sensitivity slider: 0 = strict, 100 = very sensitive.
         s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
-        bright = int(245 - s * 0.7)          # 245 .. 175
-        margin = 20.0 - s * 0.15             # 20 .. 5  (low enough for washed-out wall dots)
+        # Same curve as the live circle so a visible dot is a recorded shot.
+        bright = int(200 - s * 1.2)          # 200 .. 80
+        margin = 30.0 - s * 0.26             # 30 .. 4
         cfg = DetectorConfig(
             bright_threshold=bright,
             red_margin=margin,
