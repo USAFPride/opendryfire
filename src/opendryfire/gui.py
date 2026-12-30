@@ -2555,7 +2555,16 @@ class MainWindow(QMainWindow):
         rows.reverse()
         table.setRowCount(len(rows))
         for i, rec in enumerate(rows):
-            table.setItem(i, 0, QTableWidgetItem(rec.get("when", "")[:19].replace("T", " ")))
+            when = rec.get("when", "")
+                try:
+                    from datetime import datetime
+                    dt = datetime.fromisoformat(when)
+                    if dt.tzinfo is not None:
+                        dt = dt.astimezone()
+                    when = dt.strftime("%Y-%m-%d %H:%M")
+                except ValueError:
+                    when = when[:16].replace("T", " ")
+                table.setItem(i, 0, QTableWidgetItem(when))
             table.setItem(i, 1, QTableWidgetItem(rec.get("drill", "")))
             table.setItem(i, 2, QTableWidgetItem(f"{rec.get('draw_s', 0):.2f}"))
             table.setItem(i, 3, QTableWidgetItem(f"{rec.get('time_s', 0):.2f}"))
