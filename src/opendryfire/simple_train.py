@@ -456,8 +456,10 @@ class SimpleTrainController:
             "target": self.target_key,
             "hits": [
                 {"zone": h.zone, "points": h.points, "time_s": round(h.time_s, 3),
-                 "x": round(h.x, 2), "y": round(h.y, 2), "accepted": h.accepted}
-                for h in self.state.hits
+                 "x": round(h.x, 2), "y": round(h.y, 2), "accepted": h.accepted,
+                 "px": round(self.state.shot_pixels[i][0], 1) if i < len(self.state.shot_pixels) else None,
+                 "py": round(self.state.shot_pixels[i][1], 1) if i < len(self.state.shot_pixels) else None}
+                for i, h in enumerate(self.state.hits)
             ],
         }
         with path.open("a", encoding="utf-8") as f:
