@@ -547,6 +547,15 @@ class CalibrationPreview(_MeasuredPreviewLabel):
                 cy = round((frame_y - top) * pixmap.height() / view_height)
                 painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
                 painter.drawText(cx + radius, cy - radius, str(number))
+            # Live laser: circle only, no number, so it never shifts shot numbers.
+            if getattr(self, "_laser", None) is not None:
+                lx, ly = self._laser
+                frame_x = lx * self.source_size[0] / marker_width
+                frame_y = ly * self.source_size[1] / marker_height
+                if left <= frame_x < left + view_width and top <= frame_y < top + view_height:
+                    cx = round((frame_x - left) * pixmap.width() / view_width)
+                    cy = round((frame_y - top) * pixmap.height() / view_height)
+                    painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
             painter.end()
         self.setPixmap(pixmap)
 
@@ -3520,10 +3529,11 @@ class MainWindow(QMainWindow):
             # Numbered lock guide: corners already clicked.
             if getattr(ctrl.state, "phase", None) == "locking":
                 markers.extend(ctrl.state.corners)
+            # Live laser is unnumbered so it never shifts the shot numbers.
             laser = getattr(ctrl, "last_laser_pixel", None)
-            if laser is not None:
-                markers.append(laser)
-            # Chronological shots. No freeze.
+            if hasattr(self.preview, "set_laser"):
+                self.preview.set_laser(laser)
+            # Chronological shots only.
             shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
             if shots:
                 markers.extend(shots)
