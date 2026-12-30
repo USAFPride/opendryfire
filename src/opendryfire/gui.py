@@ -442,6 +442,7 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self.source_size: tuple[int, int] | None = None
         self._source_frame: np.ndarray | None = None
         self._markers: tuple[tuple[float, float], ...] = ()
+        self._laser: tuple[float, float] | None = None
         self._marker_source_size: tuple[int, int] | None = None
         self.zoom = 1.0
         self.pan_center = (0.5, 0.5)
@@ -502,8 +503,13 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self._marker_source_size = source_size or self.source_size
         self._redraw()
 
+    def set_laser(self, point: tuple[float, float] | None) -> None:
+        self._laser = point
+        self._redraw()
+
     def clear_feedback(self) -> None:
         self._markers = ()
+        self._laser = None
         self._marker_source_size = None
         self._redraw()
 
