@@ -1686,6 +1686,26 @@ class MainWindow(QMainWindow):
                             self.drills_table.setItem(i, 3, QTableWidgetItem(d.get("note", "")))
                     _refresh_drills()
                     row = QHBoxLayout()
+                    help_btn = QPushButton("Help", page)
+                    def _show_help():
+                        from PySide6.QtWidgets import QMessageBox
+                        QMessageBox.information(page, "Drill instructions",
+                            "General zones:\n"
+                            "  3 head + 3 body\n"
+                            "  5 body\n"
+                            "  2 body + 1 head\n"
+                            "  5 body, reload, 5 body\n\n"
+                            "body = any body zone. head = any head zone.\n\n"
+                            "Specific areas only:\n"
+                            "  3 body-0   (only the -0 circle)\n"
+                            "  3 body-1   (only the -1 region)\n"
+                            "  3 body-3   (only the outer -3)\n"
+                            "  3 head-0   (only the head -0 circle)\n"
+                            "  3 head-box (only the head box)\n"
+                            "  3 head-0 + 3 body-0\n\n"
+                            "Order = yes if sequence matters.\n"
+                            "A hit outside the named zone scores -5.")
+                    help_btn.clicked.connect(_show_help)
                     new_btn = QPushButton("New", page)
                     copy_btn = QPushButton("Copy", page)
                     save_btn = QPushButton("Save", page)
@@ -1729,6 +1749,7 @@ class MainWindow(QMainWindow):
                     copy_btn.clicked.connect(_copy)
                     save_btn.clicked.connect(_save)
                     del_btn.clicked.connect(_delete)
+                    row.addWidget(help_btn)
                     row.addWidget(new_btn)
                     row.addWidget(copy_btn)
                     row.addWidget(save_btn)
