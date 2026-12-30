@@ -2852,6 +2852,7 @@ class MainWindow(QMainWindow):
         if ctrl is not None and getattr(ctrl.state, "phase", None) is not None:
             from .simple_train import TrainPhase
             if ctrl.state.phase == TrainPhase.LOCKING:
+                self.preview.setCursor(Qt.CursorShape.CrossCursor)
                 ctrl.add_corner(x, y)
                 return
         if self._verification_capture_active:
