@@ -1121,6 +1121,9 @@ class _TargetReplay(QWidget):
         for i, hit in enumerate(self._hits, 1):
             px = body_cx + hit.get("x", 0.0) * scale
             py = body_cy - hit.get("y", 0.0) * scale
+            # Keep visible.
+            px = max(left + 10, min(left + box_w - 10, px))
+            py = max(top + 10, min(top + box_h - 10, py))
             painter.drawEllipse(QPointF(px, py), 6, 6)
             painter.drawText(QRectF(px + 8, py - 8, 20, 14), str(i))
         painter.end()
