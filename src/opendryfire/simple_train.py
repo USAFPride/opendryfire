@@ -783,6 +783,7 @@ class SimpleTrainController:
         self._emit()
 
 
+
 def build_train_panel(parent):
     """Side-panel Train controls. Returns (widget, binder)."""
     from PySide6.QtCore import QTimer, Qt as _Qt
