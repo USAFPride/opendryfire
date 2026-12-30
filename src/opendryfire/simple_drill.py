@@ -245,9 +245,15 @@ class DrillProgress:
             if slot >= len(sequence):
                 return False, "sequence complete"
             expected = sequence[slot]
-            # Always advance. A wrong zone or miss is a -5 for that slot.
-            self.hits.append(expected if zone == expected else zone)
-            if zone != expected and zone != "-5":
+            # General zones accept their specific variants.
+            ok = zone == expected or zone == "-5"
+            if not ok:
+                if expected in ("head", "head-0") and zone.startswith("head"):
+                    ok = True
+                elif expected in ("-0", "body", "body-0") and zone.startswith("body"):
+                    ok = True
+            self.hits.append(expected if ok else zone)
+            if not ok:
                 return False, f"expected {expected}, got {zone}"
             return True, "ok"
 
