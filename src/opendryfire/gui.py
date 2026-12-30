@@ -3530,11 +3530,11 @@ class MainWindow(QMainWindow):
             # Numbered lock guide: corners already clicked.
             if getattr(ctrl.state, "phase", None) == "locking":
                 markers.extend(ctrl.state.corners)
-            # Live laser is unnumbered so it never shifts the shot numbers.
+            # Live laser on the same marker path that was drawing last night.
             laser = getattr(ctrl, "last_laser_pixel", None)
-            if hasattr(self.preview, "set_laser"):
-                self.preview.set_laser(laser)
-            # Chronological shots only.
+            if laser is not None:
+                markers.append(laser)
+            # Chronological shots.
             shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
             if shots:
                 markers.extend(shots)
