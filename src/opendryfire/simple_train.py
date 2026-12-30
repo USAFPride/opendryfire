@@ -333,7 +333,7 @@ class SimpleTrainController:
                 self.state.drill.delay_min_s = t.get("min", 3.0)
                 self.state.drill.delay_max_s = t.get("max", 6.0)
                 self.state.drill.limited = t.get("limited", True)
-            self._after_last_s = t.get("after", 5.0)
+            self._after_last_s = t.get("after_last", t.get("after", 5.0))
         if self.state.lock is None or self.state.lock_problems:
             self.state.phase = TrainPhase.NEED_LOCK
             self.state.status = "Need a valid target lock before starting."
