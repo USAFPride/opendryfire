@@ -527,7 +527,8 @@ class CalibrationPreview(_MeasuredPreviewLabel):
             self.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        if self._markers:
+        has_laser = getattr(self, "_laser", None) is not None
+        if self._markers or has_laser:
             painter = QPainter(pixmap)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(QColor(255, 220, 0), 1))
