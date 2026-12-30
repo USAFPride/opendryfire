@@ -389,8 +389,8 @@ class SimpleTrainController:
         # Sensitivity slider: 0 = strict, 100 = very sensitive.
         s = max(0, min(100, getattr(self.state, "sensitivity", 40)))
         # Same curve as the live circle so a visible dot is a recorded shot.
-        bright = int(200 - s * 1.2)          # 200 .. 80
-        margin = 30.0 - s * 0.26             # 30 .. 4
+        bright = int(245 - s * 0.7)          # 245 .. 175
+        margin = 20.0 - s * 0.15             # 20 .. 5
         cfg = DetectorConfig(
             bright_threshold=bright,
             red_margin=margin,
@@ -601,7 +601,7 @@ class SimpleTrainController:
         tracker_s = getattr(self, "_tracker_s", None)
         if tracker is None or tracker_s != s:
             tracker = LaserDetector(DetectorConfig(
-                bright_threshold=int(200 - s * 1.2),   # 200 .. 80
+                bright_threshold=int(230 - s * 0.9),   # 230 .. 140
                 red_margin=30.0 - s * 0.26,            # 30 .. 4
                 min_area=1,
                 max_area=4000,
