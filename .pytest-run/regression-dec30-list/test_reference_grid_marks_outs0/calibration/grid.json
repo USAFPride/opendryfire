@@ -1,0 +1,47 @@
+{
+  "homography": [
+    [
+      0.0015625,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      -0.0020833333333333333,
+      1.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference": "grid fixture",
+  "image_size": [
+    640,
+    480
+  ],
+  "target_key": "generic-playfield",
+  "scale": 1.0,
+  "stand_distance_ft": 0.0,
+  "image_points": [],
+  "target_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ],
+    [
+      1.0,
+      1.0
+    ],
+    [
+      0.0,
+      1.0
+    ]
+  ],
+  "drift_signature": []
+}

@@ -1,0 +1,22 @@
+{
+  "block": "Synthetic",
+  "started": "2026-01-01",
+  "setup_key": "x",
+  "target_name": "Test",
+  "scale": 0.2,
+  "stand_distance_ft": 9,
+  "sim_distance_yd": 15,
+  "reps": [
+    {
+      "index": 1,
+      "shots": [],
+      "par": null,
+      "first_shot_time": null,
+      "valid": true,
+      "note": ""
+    }
+  ],
+  "par_history": [],
+  "notes": "",
+  "finished": "2026-12-30T16:47:42"
+}

@@ -1,0 +1,35 @@
+{
+  "block": "Synthetic GUI test",
+  "started": "2026-04-05T12:00:00",
+  "setup_key": "synthetic",
+  "target_name": "Test target",
+  "scale": 0.2,
+  "stand_distance_ft": 9,
+  "sim_distance_yd": 15,
+  "reps": [
+    {
+      "index": 1,
+      "shots": [
+        {
+          "index": 1,
+          "x": 0.1,
+          "y": -0.2,
+          "zone": "A",
+          "points": 5,
+          "t": 1.2,
+          "split": null,
+          "drift_px": 0.0,
+          "frames": 0,
+          "paired": true
+        }
+      ],
+      "par": null,
+      "first_shot_time": 1.2,
+      "valid": true,
+      "note": ""
+    }
+  ],
+  "par_history": [],
+  "notes": "",
+  "finished": "2026-12-30T16:40:15"
+}

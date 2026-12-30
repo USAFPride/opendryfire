@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "name": "Neutral",
+  "source_path": "C:\\projects\\opendryfire\\.pytest-run\\regression-dec30-list\\test_objective_drag_preserves_0\\neutral.png",
+  "fingerprint": "e6b6eae42fee13e043dbf12e01fa52abd7f7bae397404ea980ffdd81bfa04fbf",
+  "image_size": [
+    600,
+    400
+  ],
+  "not_to_scale": true,
+  "horizontal": null,
+  "vertical": null,
+  "horizontal_points": null,
+  "vertical_points": null,
+  "geometry": [
+    {
+      "key": "area-1",
+      "kind": "rect",
+      "points_px": [
+        [
+          10,
+          10
+        ],
+        [
+          100,
+          100
+        ]
+      ],
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "area_name": "Area 1",
+      "default_arcade_points": 5,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "area-2",
+      "kind": "circle",
+      "points_px": [
+        [
+          200,
+          200
+        ],
+        [
+          240,
+          200
+        ]
+      ],
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "area_name": "Area 2",
+      "default_arcade_points": 12,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "area-3",
+      "kind": "poly",
+      "points_px": [
+        [
+          300,
+          40
+        ],
+        [
+          450,
+          40
+        ],
+        [
+          400,
+          180
+        ]
+      ],
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "area_name": "Area 3",
+      "default_arcade_points": 20,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "homography": [
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference": "synthetic",
+  "image_size": [
+    640,
+    480
+  ],
+  "target_key": "test",
+  "scale": 0.2,
+  "stand_distance_ft": 9.0,
+  "image_points": [],
+  "target_points": [],
+  "drift_signature": []
+}
