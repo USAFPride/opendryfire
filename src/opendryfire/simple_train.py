@@ -562,7 +562,7 @@ class SimpleTrainController:
 
 
     def _in_target_region(self, x: float, y: float) -> bool:
-        """True if the pixel is inside the locked target expanded by 1/3 width.
+        """True if the pixel is inside the locked target expanded by 1/2 width.
 
         Filters far-away noise while still accepting near misses.
         """
@@ -573,7 +573,7 @@ class SimpleTrainController:
         target = self.target()
         hw = target.printed_width / 2
         hh = target.printed_height / 2
-        pad = target.printed_width / 3
+        pad = target.printed_width / 2
         # Four corners of the expanded rectangle in target inches.
         corners = [
             (-hw - pad, hh + pad),
