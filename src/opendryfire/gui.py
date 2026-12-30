@@ -1065,69 +1065,64 @@ class _TargetReplay(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: ANN001
-        from pathlib import Path
-        from PySide6.QtGui import QPixmap
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        img_name = "idpa.png" if self._target == "idpa" else "uspsa.png"
-        img_path = Path.home() / ".dryfire" / "artwork-images" / img_name
-        pixmap = QPixmap(str(img_path)) if img_path.exists() else QPixmap()
-        if not pixmap.isNull():
-            aspect = pixmap.width() / max(1, pixmap.height())
-            box_h = h - 24
-            box_w = box_h * aspect
-            if box_w > w - 16:
-                box_w = w - 16
-                box_h = box_w / aspect
-            left = (w - box_w) / 2
-            top = 12
-            painter.drawPixmap(int(left), int(top), int(box_w), int(box_h), pixmap)
-        else:
-            aspect = 18 / 30 if self._target == "idpa" else 17.72 / 29.53
-            box_h = h - 24
-            box_w = box_h * aspect
-            if box_w > w - 16:
-                box_w = w - 16
-                box_h = box_w / aspect
-            left = (w - box_w) / 2
-            top = 12
-            painter.setPen(QPen(QColor(180, 140, 90), 2))
-            painter.setBrush(QColor(196, 154, 108))
-            painter.drawRect(QRectF(left, top, box_w, box_h))
-        # Accurate mapping: lock inches -> diagram pixels via head box reference.
-        # Origin is A-zone center, +y up. Head box is 6" and sits above center.
         from .artwork import load_preset
         try:
             preset = load_preset(self._target.upper() if self._target else "IDPA")
             shapes = list(preset.geometry) if preset else []
         except Exception:
             shapes = []
-        head = next((s for s in shapes if "head" in (s.key or "").lower() or "head" in (s.area_name or "").lower()), None)
-        if head and head.points_px:
-            pts = head.points_px
-            hx = sum(p[0] for p in pts) / len(pts)
-            hy = sum(p[1] for p in pts) / len(pts)
-            hw = max(p[0] for p in pts) - min(p[0] for p in pts)
-            ppi = hw / 6.0 if hw else 10.0
-        else:
-            hx, hy, ppi = box_w / 2, box_h * 0.15, box_w / 18.0
-        # Scale from diagram pixels to the drawn box.
-        sx = box_w / (pixmap.width() if not pixmap.isNull() else 500)
-        sy = box_h / (pixmap.height() if not pixmap.isNull() else 700)
+        if not shapes:
+            painter.end()
+            return
+        all_pts = [p for s in shapes for p in s.points_px]
+        min_x, max_x = min(p[0] for p in all_pts), max(p[0] for p in all_pts)
+        min_y, max_y = min(p[1] for p in all_pts), max(p[1] for p in all_pts)
+        span_x, span_y = max(max_x - min_x, 1), max(max_y - min_y, 1)
+        aspect = span_x / span_y
+        box_h = h - 24
+        box_w = box_h * aspect
+        if box_w > w - 16:
+            box_w, box_h = w - 16, (w - 16) / aspect
+        left, top = (w - box_w) / 2, 12
+
+        def to_box(px, py):
+            return left + (px - min_x) / span_x * box_w, top + (py - min_y) / span_y * box_h
+
+        painter.setPen(QPen(QColor(100, 160, 160), 1))
+        painter.setBrush(QColor(160, 200, 200, 40))
+        body_cx, body_cy, body_ppi = None, None, 10.0
+        for s in shapes:
+            pts = s.points_px
+            if len(pts) < 2:
+                continue
+            mapped = [to_box(px, py) for px, py in pts]
+            if s.kind == "circle":
+                cx, cy = mapped[0]
+                r = ((mapped[1][0] - cx)**2 + (mapped[1][1] - cy)**2) ** 0.5
+                painter.drawEllipse(QPointF(cx, cy), r, r)
+                if s.key == "body-0":
+                    body_cx, body_cy = cx, cy
+                    raw_r = ((pts[1][0] - pts[0][0])**2 + (pts[1][1] - pts[0][1])**2) ** 0.5
+                    body_ppi = raw_r / 4.0 if raw_r else 10.0
+            elif s.kind == "rect":
+                x1, y1, x2, y2 = mapped[0][0], mapped[0][1], mapped[1][0], mapped[1][1]
+                painter.drawRect(QRectF(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)))
+            elif len(mapped) >= 3:
+                painter.drawPolygon([QPointF(x, y) for x, y in mapped])
+
+        if body_cx is None:
+            body_cx, body_cy = left + box_w / 2, top + box_h * 0.45
+        scale = (box_w / span_x) * body_ppi
         painter.setPen(QPen(QColor(220, 40, 40), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         for i, hit in enumerate(self._hits, 1):
-            x = hit.get("x", 0.0)
-            y = hit.get("y", 0.0)
-            # Offset from A-zone center in inches, then to diagram pixels.
-            dx = x * ppi * sx
-            dy = -y * ppi * sy  # +y up in lock, down in image
-            px = left + hx * sx + dx
-            py = top + hy * sy + dy
-            px = max(left + 8, min(left + box_w - 8, px))
-            py = max(top + 8, min(top + box_h - 8, py))
-            painter.drawEllipse(QPointF(px, py), 7, 7)
-            painter.drawText(QRectF(px + 8, py - 8, 24, 16), str(i))
+            px = body_cx + hit.get("x", 0.0) * scale
+            py = body_cy - hit.get("y", 0.0) * scale
+            painter.drawEllipse(QPointF(px, py), 6, 6)
+            painter.drawText(QRectF(px + 8, py - 8, 20, 14), str(i))
         painter.end()
 
 
