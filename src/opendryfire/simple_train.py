@@ -562,7 +562,7 @@ class SimpleTrainController:
 
 
     def _in_target_region(self, x: float, y: float) -> bool:
-        """True if the pixel is inside the locked target expanded by 1/2 width.
+        """True if the pixel is inside the locked target expanded by 1/3 width.
 
         Filters far-away noise while still accepting near misses.
         """
@@ -573,7 +573,7 @@ class SimpleTrainController:
         target = self.target()
         hw = target.printed_width / 2
         hh = target.printed_height / 2
-        pad = target.printed_width / 2
+        pad = target.printed_width / 3
         # Four corners of the expanded rectangle in target inches.
         corners = [
             (-hw - pad, hh + pad),
@@ -630,9 +630,13 @@ class SimpleTrainController:
                 self._tracker_fb_s = s
             blobs = fallback.find_blobs(frame, timestamp)
         if blobs:
-            best = max(blobs, key=lambda b: b.area)
-            # Always show the laser circle, on or off the target.
-            self.last_laser_pixel = (best.x, best.y)
+            # Prefer a blob inside the noise fence; ignore far noise.
+            inside = [b for b in blobs if self._in_target_region(b.x, b.y)]
+            best = max(inside or blobs, key=lambda b: b.area)
+            if inside:
+                self.last_laser_pixel = (best.x, best.y)
+            else:
+                self.last_laser_pixel = None
         else:
             self.last_laser_pixel = None
         if self.state.phase != TrainPhase.COLLECTING or self._detector is None:
