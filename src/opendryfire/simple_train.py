@@ -885,6 +885,7 @@ def build_train_panel(parent):
 
     # Stage
     stage = QComboBox(panel)
+    stage.setObjectName("trainStage")
     for d in load_drills():
         stage.addItem(d.get("name", "Drill"), d)
     layout.addWidget(stage)
