@@ -251,9 +251,16 @@ class SimpleTrainController:
         assert self._frame_size is not None
         target = self.target()
         try:
+            # First 4 corners for the plane, 5th is body-0 center.
+            corners = self.state.corners[:4]
+            body_center = self.state.corners[4] if len(self.state.corners) > 4 else None
             frame = calibrate_from_head_box(
-                self.state.corners, target, self._frame_size, reference="head box corners"
+                corners, target, self._frame_size, reference="silhouette corners"
             )
+            # Shift origin so body-0 center click maps to (0, 0).
+            if body_center is not None:
+                bx, by = frame.to_target(body_center[0], body_center[1])
+                frame.origin_offset = (bx, by)
             if self._last_frame is not None:
                 try:
                     mask = frame.scoring_mask(self._last_frame.shape)
