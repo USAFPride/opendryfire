@@ -600,7 +600,7 @@ class SimpleTrainController:
         tracker_s = getattr(self, "_tracker_s", None)
         if tracker is None or tracker_s != s:
             tracker = LaserDetector(DetectorConfig(
-                bright_threshold=int(230 - s * 0.9),   # 230 .. 140
+                bright_threshold=int(200 - s * 1.2),   # 200 .. 80
                 red_margin=30.0 - s * 0.26,            # 30 .. 4
                 min_area=1,
                 max_area=4000,
