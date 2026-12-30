@@ -1728,6 +1728,7 @@ class MainWindow(QMainWindow):
                             save_drills(drills)
                             _refresh_drills()
                     def _save():
+                        from .simple_train import load_drills
                         drills = []
                         for i in range(self.drills_table.rowCount()):
                             drills.append({
@@ -1737,6 +1738,11 @@ class MainWindow(QMainWindow):
                                 "note": self.drills_table.item(i, 3).text() if self.drills_table.item(i, 3) else "",
                             })
                         save_drills(drills)
+                        stage = self.findChild(QComboBox, "trainStage")
+                        if stage is not None:
+                            stage.clear()
+                            for d in load_drills():
+                                stage.addItem(d.get("name", "Drill"), d)
                     def _delete():
                         r = self.drills_table.currentRow()
                         if r < 0:
