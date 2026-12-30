@@ -1667,6 +1667,71 @@ class MainWindow(QMainWindow):
                         _w = getattr(self, _name, None)
                         if _w is not None:
                             _w.hide()
+                elif title == "Drills":
+                    from .simple_train import load_drills, save_drills
+                    drills_layout = QVBoxLayout(page)
+                    self.drills_table = QTableWidget(0, 4, page)
+                    self.drills_table.setHorizontalHeaderLabels(["Name", "Text", "Order", "Note"])
+                    self.drills_table.verticalHeader().hide()
+                    drills_layout.addWidget(self.drills_table, 1)
+                    def _refresh_drills():
+                        drills = load_drills()
+                        self.drills_table.setRowCount(len(drills))
+                        for i, d in enumerate(drills):
+                            self.drills_table.setItem(i, 0, QTableWidgetItem(d.get("name", "")))
+                            self.drills_table.setItem(i, 1, QTableWidgetItem(d.get("text", "")))
+                            self.drills_table.setItem(i, 2, QTableWidgetItem("yes" if d.get("ordered") else ""))
+                            self.drills_table.setItem(i, 3, QTableWidgetItem(d.get("note", "")))
+                    _refresh_drills()
+                    row = QHBoxLayout()
+                    new_btn = QPushButton("New", page)
+                    copy_btn = QPushButton("Copy", page)
+                    save_btn = QPushButton("Save", page)
+                    del_btn = QPushButton("Delete", page)
+                    def _new():
+                        drills = load_drills()
+                        drills.append({"name": "New drill", "text": "3 body", "ordered": False, "note": ""})
+                        save_drills(drills)
+                        _refresh_drills()
+                    def _copy():
+                        r = self.drills_table.currentRow()
+                        if r < 0:
+                            return
+                        drills = load_drills()
+                        if 0 <= r < len(drills):
+                            c = dict(drills[r])
+                            c["name"] = c.get("name", "Drill") + " copy"
+                            drills.append(c)
+                            save_drills(drills)
+                            _refresh_drills()
+                    def _save():
+                        drills = []
+                        for i in range(self.drills_table.rowCount()):
+                            drills.append({
+                                "name": self.drills_table.item(i, 0).text() if self.drills_table.item(i, 0) else "",
+                                "text": self.drills_table.item(i, 1).text() if self.drills_table.item(i, 1) else "",
+                                "ordered": (self.drills_table.item(i, 2).text().lower() == "yes") if self.drills_table.item(i, 2) else False,
+                                "note": self.drills_table.item(i, 3).text() if self.drills_table.item(i, 3) else "",
+                            })
+                        save_drills(drills)
+                    def _delete():
+                        r = self.drills_table.currentRow()
+                        if r < 0:
+                            return
+                        drills = load_drills()
+                        if 0 <= r < len(drills):
+                            del drills[r]
+                            save_drills(drills)
+                            _refresh_drills()
+                    new_btn.clicked.connect(_new)
+                    copy_btn.clicked.connect(_copy)
+                    save_btn.clicked.connect(_save)
+                    del_btn.clicked.connect(_delete)
+                    row.addWidget(new_btn)
+                    row.addWidget(copy_btn)
+                    row.addWidget(save_btn)
+                    row.addWidget(del_btn)
+                    drills_layout.addLayout(row)
                 elif title == "Results":
                     self.results_tabs = QTabWidget(page)
                     page_layout.addWidget(self.results_tabs, 1)
