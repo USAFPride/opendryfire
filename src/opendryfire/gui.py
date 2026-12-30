@@ -1100,12 +1100,12 @@ class _TargetReplay(QWidget):
         from .artwork import load_preset
         try:
             preset = load_preset(self._target.upper() if self._target else "IDPA")
-            shapes = preset.geometry if hasattr(preset, "geometry") else []
+            shapes = list(preset.geometry) if preset else []
         except Exception:
             shapes = []
-        head = next((s for s in shapes if "head" in s.get("name", "").lower()), None)
-        if head and head.get("points"):
-            pts = head["points"]
+        head = next((s for s in shapes if "head" in (s.key or "").lower() or "head" in (s.area_name or "").lower()), None)
+        if head and head.points_px:
+            pts = head.points_px
             hx = sum(p[0] for p in pts) / len(pts)
             hy = sum(p[1] for p in pts) / len(pts)
             hw = max(p[0] for p in pts) - min(p[0] for p in pts)
