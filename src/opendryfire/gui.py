@@ -1093,6 +1093,9 @@ class _TargetReplay(QWidget):
             y = hit.get("y", 0.0)
             px = left + (x + half_w) / (2 * half_w) * box_w
             py = top + (half_h - y) / (2 * half_h) * box_h
+            # Keep every shot visible even if the lock coords fall outside.
+            px = max(left + 8, min(left + box_w - 8, px))
+            py = max(top + 8, min(top + box_h - 8, py))
             painter.drawEllipse(QPointF(px, py), 7, 7)
             painter.drawText(QRectF(px + 8, py - 8, 24, 16), str(i))
         painter.end()
