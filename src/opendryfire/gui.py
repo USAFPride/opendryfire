@@ -1095,23 +1095,37 @@ class _TargetReplay(QWidget):
             painter.setPen(QPen(QColor(180, 140, 90), 2))
             painter.setBrush(QColor(196, 154, 108))
             painter.drawRect(QRectF(left, top, box_w, box_h))
-        # Map shots onto the diagram by their relative positions.
-        # Lock inches may not share the diagram's origin or scale.
-        xs = [h.get("x", 0.0) for h in self._hits] or [0.0]
-        ys = [h.get("y", 0.0) for h in self._hits] or [0.0]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        span_x = max(max_x - min_x, 1.0)
-        span_y = max(max_y - min_y, 1.0)
+        # Accurate mapping: lock inches -> diagram pixels via head box reference.
+        # Origin is A-zone center, +y up. Head box is 6" and sits above center.
+        from .artwork import load_preset
+        try:
+            preset = load_preset(self._target.upper() if self._target else "IDPA")
+            shapes = preset.geometry if hasattr(preset, "geometry") else []
+        except Exception:
+            shapes = []
+        head = next((s for s in shapes if "head" in s.get("name", "").lower()), None)
+        if head and head.get("points"):
+            pts = head["points"]
+            hx = sum(p[0] for p in pts) / len(pts)
+            hy = sum(p[1] for p in pts) / len(pts)
+            hw = max(p[0] for p in pts) - min(p[0] for p in pts)
+            ppi = hw / 6.0 if hw else 10.0
+        else:
+            hx, hy, ppi = box_w / 2, box_h * 0.15, box_w / 18.0
+        # Scale from diagram pixels to the drawn box.
+        sx = box_w / (pixmap.width() if not pixmap.isNull() else 500)
+        sy = box_h / (pixmap.height() if not pixmap.isNull() else 700)
         painter.setPen(QPen(QColor(220, 40, 40), 2))
         for i, hit in enumerate(self._hits, 1):
             x = hit.get("x", 0.0)
             y = hit.get("y", 0.0)
-            # Normalize to 0-1 within the shot cluster, then place on the diagram.
-            nx = (x - min_x) / span_x
-            ny = (y - min_y) / span_y
-            px = left + 16 + nx * (box_w - 32)
-            py = top + 16 + (1 - ny) * (box_h - 32)
+            # Offset from A-zone center in inches, then to diagram pixels.
+            dx = x * ppi * sx
+            dy = -y * ppi * sy  # +y up in lock, down in image
+            px = left + hx * sx + dx
+            py = top + hy * sy + dy
+            px = max(left + 8, min(left + box_w - 8, px))
+            py = max(top + 8, min(top + box_h - 8, py))
             painter.drawEllipse(QPointF(px, py), 7, 7)
             painter.drawText(QRectF(px + 8, py - 8, 24, 16), str(i))
         painter.end()
