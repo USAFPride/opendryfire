@@ -506,6 +506,7 @@ class SimpleTrainController:
         # Zones
         colors = {
             "head": (0, 255, 0),
+            "head-1": (255, 255, 0),
             "-0": (0, 200, 0),
             "-1": (0, 165, 255),
             "-3": (0, 80, 255),
