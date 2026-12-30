@@ -52,18 +52,23 @@ IDPA_ALIASES: dict[str, str] = {
     "azone": "-0",
     "a-zone": "-0",
     "-0": "-0",
+    "body-0": "body-0",
+    "body-1": "body-1",
+    "body-3": "outer-3",
+    "outer-3": "outer-3",
     "head": "head",
     "a-head": "head",
     "ahead": "head",
     "headbox": "head",
-    "head-box": "head",
+    "head-box": "head-box",
+    "head-0": "head-0",
     "target": "any",
     "any": "any",
     "ontarget": "any",
 }
 
 _TOKEN = re.compile(
-    r"(\d+)\s*(body|head|target|any|ontarget|a-zone|azone|a-head|ahead|headbox|head-box|a)\b",
+    r"(\d+)\s*(body-0|body-1|body-3|outer-3|head-0|head-box|body|head|target|any|ontarget|a-zone|azone|a-head|ahead|headbox|a)\b",
     re.IGNORECASE,
 )
 
