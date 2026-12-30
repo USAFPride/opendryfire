@@ -614,18 +614,20 @@ class SimpleTrainController:
         # Fallback: a very bright spot with a low red margin. Catches the
         # laser on a light wall where the camera washes the color toward white,
         # without lowering the bar for dim noise.
-        if not blobs:
+        if not blobs and s > 20:
             fallback = getattr(self, "_tracker_fb", None)
-            if fallback is None:
+            fb_s = getattr(self, "_tracker_fb_s", None)
+            if fallback is None or fb_s != s:
                 fallback = LaserDetector(DetectorConfig(
-                    bright_threshold=230,
-                    red_margin=4.0,
-                    min_area=1,
+                    bright_threshold=int(240 - s * 0.5),
+                    red_margin=8.0,
+                    min_area=2,
                     max_area=80,
-                    dilate_px=2,
+                    dilate_px=1,
                     gap_frames=1,
                 ))
                 self._tracker_fb = fallback
+                self._tracker_fb_s = s
             blobs = fallback.find_blobs(frame, timestamp)
         if blobs:
             best = max(blobs, key=lambda b: b.area)
@@ -1045,6 +1047,7 @@ def build_train_panel(parent):
             sens_val.setText(str(v)),
             setattr(controller, "_detector", None),
             setattr(controller, "_tracker", None),
+            setattr(controller, "_tracker_fb", None),
         ))
 
         timer = QTimer(panel)
