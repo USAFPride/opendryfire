@@ -56,6 +56,7 @@ class TargetFrame:
     homography: np.ndarray  # 3x3, image px -> target inches
     reference: str  # what was clicked/detected, for the record
     image_size: tuple[int, int]
+    origin_offset: tuple[float, float] = (0.0, 0.0)
     target_key: str = ""
     scale: float = 1.0
     stand_distance_ft: float = 0.0
@@ -71,7 +72,9 @@ class TargetFrame:
     def to_target(self, px: float, py: float) -> tuple[float, float]:
         """Image pixel -> printed-target inches."""
         v = self.homography @ np.array([px, py, 1.0])
-        return float(v[0] / v[2]), float(v[1] / v[2])
+        x, y = float(v[0] / v[2]), float(v[1] / v[2])
+        ox, oy = getattr(self, "origin_offset", (0.0, 0.0))
+        return x - ox, y - oy
 
     def to_image(self, x: float, y: float) -> tuple[float, float]:
         """Printed-target inches -> image pixel."""
