@@ -882,15 +882,14 @@ def save_timing(values, root=None):
 
     # Stage
     stage = QComboBox(panel)
-    stage.addItem("Warmup", {"text": WARMUP, "ordered": False, "note": "4 body + 2 head, any order; reload is a separator"})
-    stage.addItem(MOZAMBIQUE["name"], MOZAMBIQUE)
-    for s in IDPA_5X5:
-        stage.addItem(f"5x5 {s['name']}", s)
-    stage.addItem("Custom", None)
+    for d in load_drills():
+        stage.addItem(d.get("name", "Drill"), d)
     layout.addWidget(stage)
 
     drill_edit = QLineEdit(panel)
-    drill_edit.setText(WARMUP)
+    drill_edit.setReadOnly(True)
+    first = load_drills()
+    drill_edit.setText(first[0]["text"] if first else WARMUP)
     drill_edit.setObjectName("simpleTrainDrill")
     layout.addWidget(drill_edit)
 
