@@ -1065,25 +1065,36 @@ class _TargetReplay(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: ANN001
+        from pathlib import Path
+        from PySide6.QtGui import QPixmap
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        # Target box, 18x30-ish aspect.
-        aspect = 18 / 30 if self._target == "idpa" else 17.72 / 29.53
-        box_h = h - 24
-        box_w = box_h * aspect
-        if box_w > w - 16:
-            box_w = w - 16
-            box_h = box_w / aspect
-        left = (w - box_w) / 2
-        top = 12
-        painter.setPen(QPen(QColor(180, 140, 90), 2))
-        painter.setBrush(QColor(196, 154, 108))
-        painter.drawRect(QRectF(left, top, box_w, box_h))
-        # Head box.
-        head_h = box_h * (6 / 30 if self._target == "idpa" else 5.91 / 29.53)
-        head_w = box_w * (6 / 18 if self._target == "idpa" else 5.91 / 17.72)
-        painter.drawRect(QRectF(left + (box_w - head_w) / 2, top, head_w, head_h))
+        img_name = "idpa.png" if self._target == "idpa" else "uspsa.png"
+        img_path = Path.home() / ".dryfire" / "artwork-images" / img_name
+        pixmap = QPixmap(str(img_path)) if img_path.exists() else QPixmap()
+        if not pixmap.isNull():
+            aspect = pixmap.width() / max(1, pixmap.height())
+            box_h = h - 24
+            box_w = box_h * aspect
+            if box_w > w - 16:
+                box_w = w - 16
+                box_h = box_w / aspect
+            left = (w - box_w) / 2
+            top = 12
+            painter.drawPixmap(int(left), int(top), int(box_w), int(box_h), pixmap)
+        else:
+            aspect = 18 / 30 if self._target == "idpa" else 17.72 / 29.53
+            box_h = h - 24
+            box_w = box_h * aspect
+            if box_w > w - 16:
+                box_w = w - 16
+                box_h = box_w / aspect
+            left = (w - box_w) / 2
+            top = 12
+            painter.setPen(QPen(QColor(180, 140, 90), 2))
+            painter.setBrush(QColor(196, 154, 108))
+            painter.drawRect(QRectF(left, top, box_w, box_h))
         # Shots. Target origin is center; +y is up.
         half_w = 9.0 if self._target == "idpa" else 8.86
         half_h = 15.0 if self._target == "idpa" else 14.765
