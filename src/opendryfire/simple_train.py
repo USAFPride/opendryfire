@@ -505,60 +505,44 @@ class SimpleTrainController:
             "C": (0, 165, 255),
             "D": (0, 80, 255),
         }
-        for zone in target.spec.zones:
-            color = colors.get(zone.name, (200, 200, 200))
-            if zone.kind == "rect":
-                cx, cy = zone.cx * target.scale, zone.cy * target.scale
-                w, h = zone.w * target.scale, zone.h * target.scale
-                corners = [
-                    (cx - w / 2, cy + h / 2),
-                    (cx + w / 2, cy + h / 2),
-                    (cx + w / 2, cy - h / 2),
-                    (cx - w / 2, cy - h / 2),
-                ]
-                zpts = []
-                for x, y in corners:
-                    ix, iy = tf.to_image(x, y)
-                    zpts.append([int(round(ix)), int(round(iy))])
-                zpts = np.array(zpts, dtype=np.int32)
-                overlay = out.copy()
-                cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
-            elif zone.kind == "poly" and zone.poly:
-                zpts = []
-                for x, y in zone.poly:
-                    ix, iy = tf.to_image(x * target.scale, y * target.scale)
-                    zpts.append([int(round(ix)), int(round(iy))])
-                if len(zpts) >= 3:
-                    zpts = np.array(zpts, dtype=np.int32)
-                    overlay = out.copy()
-                    cv2.fillPoly(overlay, [zpts], color)
-                    cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
-                    cv2.polylines(out, [zpts], True, color, 1)
-                cv2.polylines(out, [zpts], True, color, 1)
-                # label
-                lx, ly = tf.to_image(cx, cy)
-                cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
-            elif zone.kind == "circle":
-                cx, cy = zone.cx * target.scale, zone.cy * target.scale
-                # approximate circle with polygon
-                r = zone.r * target.scale
-                zpts = []
-                for a in range(0, 360, 15):
-                    rad = np.deg2rad(a)
-                    x = cx + r * np.cos(rad)
-                    y = cy + r * np.sin(rad)
-                    ix, iy = tf.to_image(x, y)
-                    zpts.append([int(round(ix)), int(round(iy))])
-                zpts = np.array(zpts, dtype=np.int32)
-                overlay = out.copy()
-                cv2.fillPoly(overlay, [zpts], color)
-                cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
-                cv2.polylines(out, [zpts], True, color, 1)
-                lx, ly = tf.to_image(cx, cy)
-                cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+        # Draw artwork shapes projected through the lock.
+        from .artwork import load_preset
+        try:
+            preset = load_preset(self.target_key.upper() if self.target_key else "IDPA")
+            shapes = list(preset.geometry) if preset else []
+        except Exception:
+            shapes = []
+        body = next((s for s in shapes if s.key == "body-0"), None)
+        if body and len(body.points_px) >= 2:
+            body_px, body_py = body.points_px[0]
+            body_r = ((body.points_px[1][0] - body_px)**2 + (body.points_px[1][1] - body_py)**2) ** 0.5
+            ppi = body_r / 4.0 if body_r else 10.0
+        else:
+            body_px, body_py, ppi = 0, 0, 10.0
+        for s in shapes:
+            pts_px = s.points_px
+            if len(pts_px) < 2:
+                continue
+            corners = []
+            if s.kind == "circle":
+                cx_px, cy_px = pts_px[0]
+                r_px = ((pts_px[1][0] - cx_px)**2 + (pts_px[1][1] - cy_px)**2) ** 0.5
+                cx_in = (cx_px - body_px) / ppi
+                cy_in = -(cy_px - body_py) / ppi
+                r_in = r_px / ppi
+                corners = [(cx_in + r_in * np.cos(a), cy_in + r_in * np.sin(a))
+                           for a in np.linspace(0, 2 * np.pi, 24, endpoint=False)]
+            elif s.kind == "rect":
+                x1, y1 = pts_px[0]
+                x2, y2 = pts_px[1]
+                for px, py in [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]:
+                    corners.append(((px - body_px) / ppi, -(py - body_py) / ppi))
+            else:
+                for px, py in pts_px:
+                    corners.append(((px - body_px) / ppi, -(py - body_py) / ppi))
+            img_pts = [[int(round(ix)), int(round(iy))] for x, y in corners for ix, iy in [tf.to_image(x, y)]]
+            img_pts = np.array(img_pts, dtype=np.int32)
+            cv2.polylines(out, [img_pts], True, (0, 255, 255), 1)
         return out
 
 
