@@ -1289,6 +1289,10 @@ class MainWindow(QMainWindow):
                 if platform.system() == "Windows":
                     self.backend_selector.addItem("DirectShow (MJPEG)", _DSHOW_MJPG)
                 self.backend_selector.addItem("Qt Multimedia (FFmpeg)", _QT_FFMPEG)
+                # DirectShow MJPEG is cleaner for laser detection.
+                if platform.system() == "Windows":
+                    self.backend_selector.setCurrentIndex(
+                        self.backend_selector.findData(_DSHOW_MJPG))
                 self.backend_selector.currentIndexChanged.connect(self._backend_changed)
                 self.start_button = QPushButton("Start preview", page)
                 self.stop_button = QPushButton("Stop preview", page)
