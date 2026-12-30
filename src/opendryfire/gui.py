@@ -1675,6 +1675,7 @@ class MainWindow(QMainWindow):
                     self.drills_table.horizontalHeader().setStretchLastSection(True)
                     self.drills_table.horizontalHeader().setSectionResizeMode(1, self.drills_table.horizontalHeader().ResizeMode.Stretch)
                     self.drills_table.verticalHeader().hide()
+                    self.drills_table.setEditTriggers(QTableWidget.EditTrigger.DoubleClicked | QTableWidget.EditTrigger.EditKeyPressed)
                     drills_layout.addWidget(self.drills_table, 1)
                     def _refresh_drills():
                         drills = load_drills()
