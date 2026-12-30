@@ -144,12 +144,9 @@ USPSA_METRIC = TargetSpec(
 # Origin is the center of the overall bounding rectangle.
 _IDPA_W, _IDPA_H = 18.125, 30.75
 _IDPA_HEAD_W, _IDPA_HEAD_H = 6.0, 6.0
-# Body-0 center is the lock origin (user clicks it as 5th point).
-# Head box bottom is 3" above body-0 top, so 7" above body-0 center.
-# Head box is 6" tall, so center is 10" above body-0 center.
-_IDPA_HEAD_CY = 10.0
-_IDPA_BODY0_R = 4.0  # 8" diameter
-_IDPA_BODY0_CY = 0.0  # origin
+_IDPA_HEAD_CY = _IDPA_H / 2 - _IDPA_HEAD_H / 2  # 12.375
+_IDPA_BODY0_R = 4.0
+_IDPA_BODY0_CY = 2.0
 
 IDPA = TargetSpec(
     key="idpa",
