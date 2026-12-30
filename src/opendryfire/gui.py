@@ -3517,21 +3517,8 @@ class MainWindow(QMainWindow):
             laser = getattr(ctrl, "last_laser_pixel", None)
             if laser is not None:
                 markers.append(laser)
-            # Shots in fire order so the numbers match the string.
-            # Number from the scored hits so the markers match the table.
-            # Freeze once done so they don't jump.
-            phase = getattr(ctrl.state, "phase", None)
-            done = str(phase) == "done" or getattr(phase, "value", None) == "done"
-            if done and hasattr(ctrl, "_frozen_shots"):
-                shots = ctrl._frozen_shots
-            else:
-                shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
-                # Trim to the scored hit count so extras don't inflate numbers.
-                n = len(getattr(ctrl.state, "hits", []) or [])
-                if n and len(shots) > n:
-                    shots = shots[:n]
-                if done:
-                    ctrl._frozen_shots = list(shots)
+            # Chronological shots. No freeze.
+            shots = list(getattr(ctrl.state, "shot_pixels", None) or [])
             if shots:
                 markers.extend(shots)
             # Project the locked IDPA zones onto the live view so alignment is visible.
