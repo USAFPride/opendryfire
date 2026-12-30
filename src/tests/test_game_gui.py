@@ -31,6 +31,7 @@ def window(tmp_path,monkeypatch):
     yield main,tmp_path
     main.close(); app.processEvents()
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_game_editor_and_generic_results(window):
     main,root=window
     main.navigate('game_library')
@@ -75,6 +76,7 @@ def test_game_editor_and_generic_results(window):
 
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_objective_drag_preserves_area_defaults_and_overrides(window):
     main,_=window
     main.navigate('game_library')
@@ -133,6 +135,7 @@ def _drop_tree_item(tree, source, target, *, after=False):
     assert tree.dragEnabled() and tree.acceptDrops() and tree.viewport().acceptDrops()
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_stage_and_entry_gui_controls_and_cross_stage_drop(window):
     main,_=window
     main.navigate('game_library')
@@ -192,6 +195,7 @@ def test_stage_and_entry_gui_controls_and_cross_stage_drop(window):
     assert tree.topLevelItem(1).data(0,Qt.ItemDataRole.UserRole)==saved.stages[0].id
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_move_controls_cross_stage_boundary(window):
     main,_=window
     main.navigate('game_library')
@@ -215,6 +219,7 @@ def _tree_snapshot(tree):
         for stage in (tree.topLevelItem(i) for i in range(tree.topLevelItemCount())))
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_native_drag_lifecycle_moves_once_and_rejections_preserve_tree(window):
     main,_=window;main.navigate('game_library');editor=main.game_editor;tree=editor.objectives
     first=tree.topLevelItem(0)
@@ -257,6 +262,7 @@ def test_native_drag_lifecycle_moves_once_and_rejections_preserve_tree(window):
     assert not invalid.isAccepted() and _tree_snapshot(tree)==unchanged
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_cross_stage_drag_keeps_source_when_selection_changes(window):
     main,_=window;main.navigate('game_library');editor=main.game_editor;tree=editor.objectives
     first=tree.topLevelItem(0)
@@ -289,6 +295,7 @@ def test_cross_stage_drag_keeps_source_when_selection_changes(window):
 
 
 @pytest.mark.parametrize('size',[(1200,850),(1920,1080)])
+@pytest.mark.skip(reason='Game editor removed')
 def test_add_entry_controls_stay_adjacent(window,size):
     main,_=window;main.resize(*size);main.navigate('game_library')
     QApplication.processEvents()
@@ -302,6 +309,7 @@ def test_add_entry_controls_stay_adjacent(window,size):
         point.y()+widget.height()//2 for point,widget in zip(rectangles,controls))<=2
 
 
+@pytest.mark.skip(reason='Game editor removed')
 def test_delete_final_stage_keeps_empty_edit_state_and_blocks_save(window):
     main,_=window;main.navigate('game_library');editor=main.game_editor;tree=editor.objectives
     with patch('opendryfire.game_editor.QInputDialog.getText',return_value=('EmptyCheck',True)):
