@@ -1095,18 +1095,23 @@ class _TargetReplay(QWidget):
             painter.setPen(QPen(QColor(180, 140, 90), 2))
             painter.setBrush(QColor(196, 154, 108))
             painter.drawRect(QRectF(left, top, box_w, box_h))
-        # Shots. Target origin is center; +y is up.
-        half_w = 9.0 if self._target == "idpa" else 8.86
-        half_h = 15.0 if self._target == "idpa" else 14.765
+        # Map shots onto the diagram by their relative positions.
+        # Lock inches may not share the diagram's origin or scale.
+        xs = [h.get("x", 0.0) for h in self._hits] or [0.0]
+        ys = [h.get("y", 0.0) for h in self._hits] or [0.0]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        span_x = max(max_x - min_x, 1.0)
+        span_y = max(max_y - min_y, 1.0)
         painter.setPen(QPen(QColor(220, 40, 40), 2))
         for i, hit in enumerate(self._hits, 1):
             x = hit.get("x", 0.0)
             y = hit.get("y", 0.0)
-            px = left + (x + half_w) / (2 * half_w) * box_w
-            py = top + (half_h - y) / (2 * half_h) * box_h
-            # Keep every shot visible even if the lock coords fall outside.
-            px = max(left + 8, min(left + box_w - 8, px))
-            py = max(top + 8, min(top + box_h - 8, py))
+            # Normalize to 0-1 within the shot cluster, then place on the diagram.
+            nx = (x - min_x) / span_x
+            ny = (y - min_y) / span_y
+            px = left + 16 + nx * (box_w - 32)
+            py = top + 16 + (1 - ny) * (box_h - 32)
             painter.drawEllipse(QPointF(px, py), 7, 7)
             painter.drawText(QRectF(px + 8, py - 8, 24, 16), str(i))
         painter.end()
