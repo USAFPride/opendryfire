@@ -214,7 +214,6 @@ class SimpleTrainController:
         # Keep the previous lock so Cancel can restore it and the overlay stays available.
         self._lock_backup = self.state.lock
         self.state.corners.clear()
-        self.state.show_overlay = False
         self.state.phase = TrainPhase.LOCKING
         self.state.status = f"Click {self.CORNER_LABELS[0]} corner of the head box (1/4)."
         self._emit()
