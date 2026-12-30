@@ -1115,7 +1115,7 @@ class _TargetReplay(QWidget):
 
         if body_cx is None:
             body_cx, body_cy = left + box_w / 2, top + box_h * 0.45
-        scale = (box_w / span_x) * body_ppi
+        scale = (box_w / span_x) * body_ppi * 0.75
         painter.setPen(QPen(QColor(220, 40, 40), 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for i, hit in enumerate(self._hits, 1):
