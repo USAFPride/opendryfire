@@ -784,19 +784,6 @@ class SimpleTrainController:
 
 
 
-def build_train_panel(parent):
-    """Side-panel Train controls. Returns (widget, binder)."""
-    from PySide6.QtCore import QTimer, Qt as _Qt
-    from PySide6.QtWidgets import (
-        QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-        QVBoxLayout, QWidget, QSlider, QComboBox, QToolButton,
-        QMenu, QWidgetAction, QTableWidget, QTableWidgetItem,
-        QHeaderView, QGroupBox,
-    )
-    from .simple_drill import IDPA_5X5, MOZAMBIQUE
-
-    WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
-
 def drills_path(root=None):
     from pathlib import Path
     return (root if root is not None else Path.home() / ".dryfire") / "drills.json"
@@ -851,6 +838,21 @@ def save_timing(values, root=None):
     path = timing_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(values), encoding="utf-8")
+
+
+def build_train_panel(parent):
+    """Side-panel Train controls. Returns (widget, binder)."""
+    from PySide6.QtCore import QTimer, Qt as _Qt
+    from PySide6.QtWidgets import (
+        QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+        QVBoxLayout, QWidget, QSlider, QComboBox, QToolButton,
+        QMenu, QWidgetAction, QTableWidget, QTableWidgetItem,
+        QHeaderView, QGroupBox,
+    )
+    from .simple_drill import IDPA_5X5, MOZAMBIQUE
+
+    WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
+
 
     panel = QWidget(parent)
     panel.setMaximumWidth(340)
