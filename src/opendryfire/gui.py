@@ -1438,7 +1438,9 @@ class MainWindow(QMainWindow):
                     timing_layout = QGridLayout(timing)
                     self.delay_min = QDoubleSpinBox(timing)
                     self.delay_min.setRange(1.0, 30.0)
-                    self.delay_min.setValue(3.0)
+                    from .simple_train import load_timing, save_timing
+                    t = load_timing()
+                    self.delay_min.setValue(t["start_min"])
                     self.delay_min.setSuffix(" s")
                     self.delay_max = QDoubleSpinBox(timing)
                     self.delay_max.setRange(1.0, 30.0)
@@ -1465,6 +1467,14 @@ class MainWindow(QMainWindow):
                                 "after": self.after_last.value(),
 
                             }
+                    def _save_timing():
+                        save_timing({
+                            "start_min": self.delay_min.value(),
+                            "start_max": self.delay_max.value(),
+                            "after_last": self.after_last.value(),
+                        })
+                    for box in (self.delay_min, self.delay_max, self.after_last):
+                        box.valueChanged.connect(lambda _v: _save_timing())
                     for box in (self.delay_min, self.delay_max, self.after_last):
                         box.valueChanged.connect(lambda _: _push_timing())
 
