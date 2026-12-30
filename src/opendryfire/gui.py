@@ -1881,6 +1881,8 @@ class MainWindow(QMainWindow):
                                 del lines[idx]
                         path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
                         self.refresh_train_runs()
+                        if hasattr(self, "train_replay"):
+                            self.train_replay.set_run({})
                     delete_run.clicked.connect(_delete_selected)
                     runs_layout.addWidget(delete_run)
                     self.train_runs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
