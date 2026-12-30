@@ -1741,6 +1741,25 @@ class MainWindow(QMainWindow):
                     self.train_runs_table.setHorizontalHeaderLabels(
                         ["When", "Drill", "Draw", "Time", "Points", "Combined"])
                     self.train_runs_table.verticalHeader().hide()
+                    delete_run = QPushButton("Delete selected", runs_page)
+                    def _delete_selected():
+                        import json
+                        from pathlib import Path
+                        row = self.train_runs_table.currentRow()
+                        if row < 0:
+                            return
+                        path = Path.home() / ".dryfire" / "results.jsonl"
+                        if not path.exists():
+                            return
+                        lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                        # Table is reversed, so row 0 is the last line.
+                        idx = len(lines) - 1 - row
+                        if 0 <= idx < len(lines):
+                            del lines[idx]
+                            path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+                        self.refresh_train_runs()
+                    delete_run.clicked.connect(_delete_selected)
+                    runs_layout.addWidget(delete_run)
                     self.train_runs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
                     self.train_runs_table.horizontalHeader().setSectionResizeMode(
                         QHeaderView.ResizeMode.Stretch)
