@@ -784,6 +784,8 @@ class SimpleTrainController:
 
 
 
+WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
+
 def drills_path(root=None):
     from pathlib import Path
     return (root if root is not None else Path.home() / ".dryfire") / "drills.json"
@@ -850,8 +852,6 @@ def build_train_panel(parent):
         QHeaderView, QGroupBox,
     )
     from .simple_drill import IDPA_5X5, MOZAMBIQUE
-
-    WARMUP = "2 body, 1 head, reload, 2 body, 1 head"
 
 
     panel = QWidget(parent)
