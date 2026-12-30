@@ -501,7 +501,7 @@ class SimpleTrainController:
             ix, iy = tf.to_image(x, y)
             pts.append([int(round(ix)), int(round(iy))])
         pts = np.array(pts, dtype=np.int32)
-        cv2.polylines(out, [pts], True, (0, 255, 255), 1)  # cyan outer
+        # Outer box removed — zones show the scoring areas.
 
         # Zones
         colors = {
