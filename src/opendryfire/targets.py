@@ -165,7 +165,7 @@ IDPA = TargetSpec(
         # Upper-body circle is also -0.
         Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
         # Broader body -1. Just outside body-0.
-        Zone("-1", -1, "rect", 0.0, 0.0, 10.0, 14.0),
+        Zone("-1", -1, "rect", 0.0, 0.0, 9.0, 10.0),
         # Outer edges -3. Just inside silhouette.
         Zone("-3", -3, "rect", 0.0, -1.0, 16.0, 22.0),
     ),
