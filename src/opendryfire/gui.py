@@ -1669,7 +1669,7 @@ class MainWindow(QMainWindow):
                             _w.hide()
                 elif title == "Drills":
                     from .simple_train import load_drills, save_drills
-                    drills_layout = QVBoxLayout(page)
+                    drills_layout = page_layout
                     self.drills_table = QTableWidget(0, 4, page)
                     self.drills_table.setHorizontalHeaderLabels(["Name", "Text", "Order", "Note"])
                     self.drills_table.verticalHeader().hide()
@@ -1806,22 +1806,22 @@ class MainWindow(QMainWindow):
                     self.train_runs_table.setHorizontalHeaderLabels(
                         ["When", "Drill", "Draw", "Time", "Points", "Combined"])
                     self.train_runs_table.verticalHeader().hide()
+                    self.train_runs_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
                     delete_run = QPushButton("Delete selected", runs_page)
                     def _delete_selected():
-                        import json
                         from pathlib import Path
-                        row = self.train_runs_table.currentRow()
-                        if row < 0:
+                        rows = sorted({i.row() for i in self.train_runs_table.selectedIndexes()}, reverse=True)
+                        if not rows:
                             return
                         path = Path.home() / ".dryfire" / "results.jsonl"
                         if not path.exists():
                             return
                         lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-                        # Table is reversed, so row 0 is the last line.
-                        idx = len(lines) - 1 - row
-                        if 0 <= idx < len(lines):
-                            del lines[idx]
-                            path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+                        for row in rows:
+                            idx = len(lines) - 1 - row
+                            if 0 <= idx < len(lines):
+                                del lines[idx]
+                        path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
                         self.refresh_train_runs()
                     delete_run.clicked.connect(_delete_selected)
                     runs_layout.addWidget(delete_run)
