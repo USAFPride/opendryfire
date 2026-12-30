@@ -224,9 +224,11 @@ class SimpleTrainController:
         self.state.corners.append((float(x), float(y)))
         n = len(self.state.corners)
         if n < 4:
-            self.state.status = (
-                f"Click {self.CORNER_LABELS[n]} corner of the head box ({n + 1}/4)."
-            )
+            self.state.status = f"Click {self.CORNER_LABELS[n]} corner of the silhouette ({n + 1}/4)."
+            self._emit()
+            return
+        if n == 4:
+            self.state.status = "Click the center of the body-0 circle (5/5)."
             self._emit()
             return
         self._finish_lock()
