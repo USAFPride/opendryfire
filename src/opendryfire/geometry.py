@@ -28,7 +28,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .targets import ScaledTarget
+from .targets import ScaledTarget, TARGETS
 
 ARUCO_DICT = cv2.aruco.DICT_4X4_50
 # Marker ids, in the order top-left, top-right, bottom-right, bottom-left.
@@ -64,6 +64,7 @@ class TargetFrame:
     image_points: tuple[tuple[float, float], ...] = ()
     target_points: tuple[tuple[float, float], ...] = ()
     drift_signature: list[float] = field(default_factory=list)
+    coordinate_frame: str = "primary-zone-centered-v1"
 
     @property
     def inverse(self) -> np.ndarray:
@@ -71,13 +72,29 @@ class TargetFrame:
 
     def to_target(self, px: float, py: float) -> tuple[float, float]:
         """Image pixel -> printed-target inches."""
+        if self.coordinate_frame == "unverified-legacy":
+            raise ValueError("Calibration coordinate frame is ambiguous; recalibrate the target before scoring.")
         v = self.homography @ np.array([px, py, 1.0])
         x, y = float(v[0] / v[2]), float(v[1] / v[2])
         ox, oy = getattr(self, "origin_offset", (0.0, 0.0))
-        return x - ox, y - oy
+        x, y = x - ox, y - oy
+        if self.coordinate_frame == "target-origin-printed-v1":
+            spec = TARGETS.get(self.target_key)
+            if spec is None:
+                raise ValueError("Calibration target is unknown; recalibrate before scoring.")
+            return ScaledTarget(spec, self.scale, self.stand_distance_ft).target_origin_to_printed(x, y)
+        return x, y
 
     def to_image(self, x: float, y: float) -> tuple[float, float]:
         """Printed-target inches -> image pixel."""
+        if self.coordinate_frame == "unverified-legacy":
+            raise ValueError("Calibration coordinate frame is ambiguous; recalibrate the target before scoring.")
+        if self.coordinate_frame == "target-origin-printed-v1":
+            spec = TARGETS.get(self.target_key)
+            if spec is None:
+                raise ValueError("Calibration target is unknown; recalibrate before scoring.")
+            cx, cy = ScaledTarget(spec, self.scale, self.stand_distance_ft).primary_center
+            x, y = x + cx*self.scale, y + cy*self.scale
         v = self.inverse @ np.array([x, y, 1.0])
         return float(v[0] / v[2]), float(v[1] / v[2])
 
@@ -92,6 +109,11 @@ class TargetFrame:
         errs = []
         for (px, py), (tx, ty) in zip(self.image_points, self.target_points):
             mx, my = self.to_target(px, py)
+            if self.coordinate_frame == "target-origin-printed-v1":
+                spec = TARGETS.get(self.target_key)
+                if spec is None:
+                    raise ValueError("Calibration target is unknown; recalibrate before scoring.")
+                tx, ty = ScaledTarget(spec, self.scale, self.stand_distance_ft).target_origin_to_printed(tx, ty)
             errs.append(np.hypot(mx - tx, my - ty))
         return float(np.sqrt(np.mean(np.square(errs))))
 
@@ -117,12 +139,14 @@ class TargetFrame:
         spec = TARGET_HALF_EXTENTS.get(self.target_key, (9.06, 14.96))
         half_w = spec[0] * self.scale * (1 + margin_frac)
         half_h = spec[1] * self.scale * (1 + margin_frac)
-        corners = [
-            (-half_w, half_h),
-            (half_w, half_h),
-            (half_w, -half_h),
-            (-half_w, -half_h),
-        ]
+        definition_corners = [(-half_w / self.scale, half_h / self.scale),
+                              (half_w / self.scale, half_h / self.scale),
+                              (half_w / self.scale, -half_h / self.scale),
+                              (-half_w / self.scale, -half_h / self.scale)]
+        target = TARGETS.get(self.target_key)
+        corners = ([(x, y) for x, y in definition_corners] if target is None else
+                   [ScaledTarget(target, self.scale, self.stand_distance_ft).definition_to_printed(x, y)
+                    for x, y in definition_corners])
         pts = np.array([self.to_image(x, y) for x, y in corners], dtype=np.int32)
         mask = np.zeros((h, w), dtype=np.uint8)
         cv2.fillConvexPoly(mask, pts, 255)
@@ -135,12 +159,15 @@ class TargetFrame:
             "homography": self.homography.tolist(),
             "reference": self.reference,
             "image_size": list(self.image_size),
+            "origin_offset": list(getattr(self, "origin_offset", (0.0, 0.0))),
             "target_key": self.target_key,
             "scale": self.scale,
             "stand_distance_ft": self.stand_distance_ft,
             "image_points": [list(p) for p in self.image_points],
             "target_points": [list(p) for p in self.target_points],
             "drift_signature": self.drift_signature,
+            "schema_version": 2,
+            "coordinate_frame": self.coordinate_frame,
         }
 
     @classmethod
@@ -152,6 +179,10 @@ class TargetFrame:
             size = tuple(d.get("image_size", (0, 0)))
             scale = float(d.get("scale", 1.0))
             distance = float(d.get("stand_distance_ft", 0.0))
+            raw_offset = d.get("origin_offset", (0.0, 0.0))
+            if (not isinstance(raw_offset, (list, tuple)) or len(raw_offset) != 2
+                    or not all(np.isfinite(float(v)) for v in raw_offset)):
+                raise ValueError("origin_offset must contain two finite coordinates")
             if h.shape != (3, 3) or not np.all(np.isfinite(h)):
                 raise ValueError("homography must be a finite 3x3 matrix")
             if len(size) != 2 or any(type(v) is not int or v < 0 for v in size):
@@ -168,16 +199,29 @@ class TargetFrame:
             signature = np.asarray(d.get("drift_signature", []), dtype=np.float64)
             if signature.ndim != 1 or signature.size > 4096 or not np.all(np.isfinite(signature)):
                 raise ValueError("drift_signature must be a finite one-dimensional array")
+            reference = str(d.get("reference", ""))
+            coordinate_frame = d.get("coordinate_frame")
+            if "schema_version" in d:
+                if d["schema_version"] != 2 or coordinate_frame not in (
+                    "primary-zone-centered-v1", "target-origin-printed-v1"
+                ):
+                    raise ValueError("unsupported calibration coordinate schema; recalibrate the target")
+            else:
+                coordinate_frame = _identify_legacy_frame(
+                    reference, str(d.get("target_key", "")), scale, points[1]
+                )
             return cls(
                 homography=h,
-                reference=str(d.get("reference", "")),
+                reference=reference,
                 image_size=size,
+                origin_offset=tuple(float(v) for v in raw_offset),
                 target_key=str(d.get("target_key", "")),
                 scale=scale,
                 stand_distance_ft=distance,
                 image_points=points[0],
                 target_points=points[1],
                 drift_signature=signature.tolist(),
+                coordinate_frame=coordinate_frame,
             )
         except (KeyError, TypeError, OverflowError) as exc:
             raise ValueError("invalid calibration data; run dryfire calibrate again") from exc
@@ -319,13 +363,50 @@ def azone_reference_points(target: ScaledTarget) -> list[tuple[float, float]]:
     return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
 
 
+def _definition_outer_corners(target: ScaledTarget) -> list[tuple[float, float]]:
+    hw, hh = target.spec.width / 2, target.spec.height / 2
+    return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
+
+
+def _legacy_head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
+    head = next((z for name in ("head-1", "head", "head-box", "A-head")
+                 for z in target.spec.zones if z.name == name), None)
+    if head is None:
+        return _definition_outer_corners(target)
+    return [(head.cx-head.w/2, head.cy+head.h/2),
+            (head.cx+head.w/2, head.cy+head.h/2),
+            (head.cx+head.w/2, head.cy-head.h/2),
+            (head.cx-head.w/2, head.cy-head.h/2)]
+
+
+def _identify_legacy_frame(reference: str, target_key: str, scale: float,
+                           target_points: tuple[tuple[float, float], ...]) -> str:
+    spec = TARGETS.get(target_key)
+    if spec is None or len(target_points) != 4:
+        return "unverified-legacy"
+    target = ScaledTarget(spec, scale, 0.0)
+    evidence = {
+        "a-zone corners": ("primary-zone-centered-v1", azone_reference_points(target)),
+        "outer corners": ("target-origin-printed-v1", [(x*scale, y*scale) for x, y in _definition_outer_corners(target)]),
+        "head box corners": ("target-origin-printed-v1", [(x*scale, y*scale) for x, y in _legacy_head_box_corners(target)]),
+    }.get(reference)
+    # The former IDPA outer-corner GUI applied an unsaved fifth-click origin
+    # offset. Its four saved points cannot prove that offset, so refuse scoring.
+    if target_key == "idpa" and reference == "outer corners":
+        return "unverified-legacy"
+    if evidence is None:
+        return "unverified-legacy"
+    frame, expected = evidence
+    if np.allclose(np.asarray(target_points), np.asarray(expected), rtol=0, atol=1e-6):
+        return frame
+    return "unverified-legacy"
+
+
 def outer_corners(target: ScaledTarget) -> list[tuple[float, float]]:
     """Four corners of the full target bounding rectangle, clockwise from
     top-left, in printed-target inches. Use this for silhouette targets
     (IDPA, USPSA) when the user clicks the outer cardboard edges."""
-    hw = target.printed_width / 2
-    hh = target.printed_height / 2
-    return [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
+    return [target.definition_to_printed(x, y) for x, y in _definition_outer_corners(target)]
 
 
 def head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
@@ -356,12 +437,9 @@ def head_box_corners(target: ScaledTarget) -> list[tuple[float, float]]:
         cx, cy = head.cx * target.scale, head.cy * target.scale
         w, h = head.w * target.scale, head.h * target.scale
     hw, hh = (head.w / 2) * target.scale, (head.h / 2) * target.scale
-    return [
-        (cx - hw, cy + hh),
-        (cx + hw, cy + hh),
-        (cx + hw, cy - hh),
-        (cx - hw, cy - hh),
-    ]
+    return [target.definition_to_printed(x / target.scale, y / target.scale)
+            for x, y in [(cx-hw, cy+hh), (cx+hw, cy+hh),
+                         (cx+hw, cy-hh), (cx-hw, cy-hh)]]
 
 
 def calibrate_from_points(

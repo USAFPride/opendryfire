@@ -221,6 +221,26 @@ class ScaledTarget:
     stand_distance_ft: float
 
     @property
+    def primary_center(self) -> tuple[float, float]:
+        zone = self.spec.zone(self.spec.primary_zone)
+        return zone.cx, zone.cy
+
+    def printed_to_definition(self, x: float, y: float) -> tuple[float, float]:
+        """Convert primary-zone-centered printed inches to full-scale target coordinates."""
+        cx, cy = self.primary_center
+        return x / self.scale + cx, y / self.scale + cy
+
+    def definition_to_printed(self, x: float, y: float) -> tuple[float, float]:
+        """Convert full-scale target coordinates to primary-zone-centered printed inches."""
+        cx, cy = self.primary_center
+        return (x - cx) * self.scale, (y - cy) * self.scale
+
+    def target_origin_to_printed(self, x: float, y: float) -> tuple[float, float]:
+        """Translate printed inches from the target-definition origin to the primary-zone origin."""
+        cx, cy = self.primary_center
+        return x - cx * self.scale, y - cy * self.scale
+
+    @property
     def sim_distance_yd(self) -> float:
         """Distance this setup simulates, in yards."""
         return (self.stand_distance_ft / 3.0) / self.scale
@@ -234,8 +254,8 @@ class ScaledTarget:
         return self.spec.height * self.scale
 
     def score(self, x_in: float, y_in: float) -> tuple[str, int]:
-        """Score a hit given *printed-target* inches; converts to full scale."""
-        return self.spec.score(x_in / self.scale, y_in / self.scale)
+        """Score primary-zone-centered *printed-target* inches."""
+        return self.spec.score(*self.printed_to_definition(x_in, y_in))
 
     def to_sim_inches(self, printed_inches: float) -> float:
         """Convert a distance measured on the printed target into the
