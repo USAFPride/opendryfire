@@ -232,6 +232,35 @@ class ArtworkEditor(QWidget):
                 properties_layout.addWidget(self.select_width_button)
             elif title == "Height":
                 properties_layout.addWidget(self.select_height_button)
+        self.scale_mode = QComboBox(self.properties)
+        self.scale_mode.setObjectName("artworkScaleMode")
+        self.scale_mode.addItem("Uniform X/Y scale", "uniform")
+        self.scale_mode.addItem("Independent X/Y scales", "independent")
+        self.scale_report = QLabel("Measure width and height to calculate X/Y scale.", self.properties)
+        self.scale_report.setObjectName("artworkScaleReport")
+        self.scale_report.setWordWrap(True)
+        properties_layout.addWidget(QLabel("Artwork scale", self.properties))
+        properties_layout.addWidget(self.scale_mode)
+        properties_layout.addWidget(self.scale_report)
+        self.feature_list = QComboBox(self.properties)
+        self.feature_name = QLineEdit(self.properties)
+        self.feature_name.setPlaceholderText("Feature name")
+        self.feature_geometry = QComboBox(self.properties)
+        self.feature_axis = QComboBox(self.properties)
+        self.feature_axis.addItem("Width", "horizontal")
+        self.feature_axis.addItem("Height", "vertical")
+        self.feature_dimension = QLineEdit(self.properties)
+        self.feature_dimension.setPlaceholderText("Known feature size, e.g. 6 in")
+        self.feature_select_button = QPushButton("Select feature endpoints", self.properties)
+        self.feature_remove_button = QPushButton("Remove feature check", self.properties)
+        self.feature_report = QLabel("Feature checks are optional.", self.properties)
+        self.feature_report.setWordWrap(True)
+        for widget in (QLabel("Optional feature check", self.properties), self.feature_list,
+                       self.feature_name, self.feature_geometry, self.feature_axis,
+                       self.feature_dimension, self.feature_select_button,
+                       self.feature_remove_button, self.feature_report):
+            properties_layout.addWidget(widget)
+        self._feature_endpoints = None
         self.draw_rect_button = QPushButton("Rectangle", self.properties)
         self.draw_circle_button = QPushButton("Circle", self.properties)
         self.draw_poly_button = QPushButton("Polygon", self.properties)
@@ -277,15 +306,46 @@ class ArtworkEditor(QWidget):
         self.object_y = QLineEdit(self.object_panel)
         self.object_width = QLineEdit(self.object_panel)
         self.object_height = QLineEdit(self.object_panel)
+        self.object_width_label = QLabel("Width px", self.object_panel)
+        self.object_height_label = QLabel("Height px", self.object_panel)
+        self.object_dimension_unit = QComboBox(self.object_panel)
+        self.object_dimension_unit.addItem("px", "px")
+        self.object_dimension_unit.addItem("in", "in")
+        self.object_dimension_unit.addItem("mm", "mm")
         self.object_rotation = QLineEdit(self.object_panel)
         for label, field in (("Area ID", self.object_id), ("Area name", self.area_name),
                              ("Points", self.arcade_points),
                              ("X px", self.object_x), ("Y px", self.object_y),
-                             ("Width px", self.object_width),
-                             ("Height px", self.object_height),
+                             (self.object_width_label, self.object_width),
+                             (self.object_height_label, self.object_height),
                              ("Rotation °", self.object_rotation)):
             form.addRow(label, field)
         object_layout.addLayout(form)
+        object_layout.addWidget(self.object_dimension_unit)
+        self.object_dimension_unit.currentIndexChanged.connect(self._on_dimension_unit_changed)
+        self.resize_physical_button = QPushButton("Resize preview using dimensions", self.object_panel)
+        object_layout.addWidget(self.resize_physical_button)
+        self.resize_physical_button.clicked.connect(self.resize_selected_physical)
+        self.position_reference = QComboBox(self.object_panel)
+        self.position_moving = QComboBox(self.object_panel)
+        self.center_dx = QLineEdit(self.object_panel)
+        self.center_dy = QLineEdit(self.object_panel)
+        self.center_dx_label = QLabel("Center offset X px", self.object_panel)
+        self.center_dy_label = QLabel("Center offset Y px", self.object_panel)
+        self._offset_display_unit = "px"
+        self.center_distances = QLabel("Center distances unavailable.", self.object_panel)
+        self.position_apply_button = QPushButton("Apply position preview", self.object_panel)
+        for widget in (QLabel("Reference geometry", self.object_panel), self.position_reference,
+                       QLabel("Geometry to reposition", self.object_panel), self.position_moving,
+                       self.center_dx_label, self.center_dx,
+                       self.center_dy_label, self.center_dy,
+                       self.center_distances, self.position_apply_button):
+            object_layout.addWidget(widget)
+        self.position_reference.currentIndexChanged.connect(self._update_center_distances)
+        self.position_moving.currentIndexChanged.connect(self._update_center_distances)
+        self.center_dx.textChanged.connect(self._update_center_distances)
+        self.center_dy.textChanged.connect(self._update_center_distances)
+        self.position_apply_button.clicked.connect(self.apply_relative_position)
         self.cutout_check = QCheckBox("Interior cutout", self.object_panel)
         object_layout.addWidget(self.cutout_check)
         self.apply_object_button = QPushButton("Apply Object Properties", self.object_panel)
@@ -380,6 +440,12 @@ class ArtworkEditor(QWidget):
         QShortcut(QKeySequence.StandardKey.Redo, self, activated=self.undo_stack.redo)
         self.select_width_button.clicked.connect(lambda: self._start_selection("horizontal"))
         self.select_height_button.clicked.connect(lambda: self._start_selection("vertical"))
+        self.scale_mode.currentIndexChanged.connect(self._update_scale_report)
+        self.preset_width.textChanged.connect(self._update_scale_report)
+        self.preset_height.textChanged.connect(self._update_scale_report)
+        self.feature_select_button.clicked.connect(self._start_feature_selection)
+        self.feature_list.currentIndexChanged.connect(self._load_feature_check)
+        self.feature_remove_button.clicked.connect(self._remove_feature_check)
         self.open_button.clicked.connect(self.open_reference)
         self.preset_selector.currentTextChanged.connect(self.load_selected_preset)
         self.duplicate_button.clicked.connect(self.duplicate_selected_preset)
@@ -441,12 +507,19 @@ class ArtworkEditor(QWidget):
         if not self.load_reference(Path(preset.source_path)):
             return
         self.current_preset = preset
+        if self.object_dimension_unit.currentData() != "px" and not self._valid_offset_scales():
+            self.center_dx.clear()
+            self.center_dy.clear()
+            self._show_status("Confirmed width and height measurements are required for physical center offsets; pixel positioning remains available.")
         self._restore_endpoints(preset)
         self._set_geometry(preset.geometry)
         self.undo_stack.clear()
         self.preset_name.setText(preset.name)
         self.preset_width.setText(preset.horizontal.text if preset.horizontal else "")
         self.preset_height.setText(preset.vertical.text if preset.vertical else "")
+        self.scale_mode.setCurrentIndex(max(0, self.scale_mode.findData(preset.scale_mode)))
+        self._refresh_feature_controls(preset)
+        self._update_scale_report()
         self._show_status(f"Loaded schema-{preset.version} preset: {preset.name}")
 
     def duplicate_selected_preset(self) -> None:
@@ -534,6 +607,8 @@ class ArtworkEditor(QWidget):
                 horizontal_points=self._endpoints.get("horizontal"),
                 vertical_points=self._endpoints.get("vertical"),
                 geometry=self._geometry,
+                scale_mode=self.scale_mode.currentData(),
+                feature_checks=self._edited_feature_checks(),
             )
             preset.validate()
         except ValueError as exc:
@@ -547,6 +622,15 @@ class ArtworkEditor(QWidget):
                 QMessageBox.StandardButton.No,
             ) != QMessageBox.StandardButton.Yes:
                 return
+        reports = preset.feature_report()
+        severe = [item for item in reports if item["difference_percent"] is not None
+                  and item["difference_percent"] > 5]
+        if severe and QMessageBox.question(
+                self, "Acknowledge feature discrepancy",
+                "One or more feature checks differ by more than 5%. Save this acknowledged approximation?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         if QMessageBox.question(
             self, "Overwrite preset", f"Overwrite the existing preset '{name}'?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -562,6 +646,119 @@ class ArtworkEditor(QWidget):
         self.refresh_presets(name)
         self._show_status(f"Saved preset: {name}")
         self.presets_changed.emit("saved", name)
+
+    def _refresh_feature_controls(self, preset=None) -> None:
+        preset = preset or self.current_preset
+        checks = () if preset is None else preset.feature_checks
+        self.feature_list.blockSignals(True)
+        self.feature_list.clear()
+        for check in checks:
+            self.feature_list.addItem(f"{check.area_name} ({check.axis})", check)
+        self.feature_list.blockSignals(False)
+        self.feature_geometry.clear()
+        for shape in self._geometry:
+            label = shape.area_name or shape.key
+            if label and self.feature_geometry.findText(label) < 0:
+                self.feature_geometry.addItem(label)
+        self._feature_endpoints = None
+        self._load_feature_check()
+        self._update_feature_report()
+
+    def _edited_feature_checks(self):
+        checks = list(self.current_preset.feature_checks if self.current_preset else ())
+        check = getattr(self, "_editing_feature", None)
+        if check is not None:
+            checks = [item for item in checks if item.area_name != check.area_name or item.axis != check.axis]
+        if self._feature_endpoints is not None:
+            checks.append(artwork.FeatureCheck(self.feature_geometry.currentText(),
+                self.feature_axis.currentData(), self.feature_dimension.text().strip(),
+                self._feature_endpoints, True))
+        return tuple(checks)
+
+    def _load_feature_check(self, *_args):
+        check = self.feature_list.currentData()
+        self._editing_feature = check
+        if check is not None:
+            self.feature_name.setText(check.area_name)
+            self.feature_dimension.setText(check.text)
+            self.feature_axis.setCurrentIndex(max(0, self.feature_axis.findData(check.axis)))
+            self._feature_endpoints = check.endpoints
+            index = self.feature_geometry.findText(check.area_name)
+            if index >= 0:
+                self.feature_geometry.setCurrentIndex(index)
+        self._update_feature_report()
+
+    def _start_feature_selection(self):
+        name = self.feature_geometry.currentText()
+        dimension = self.feature_dimension.text().strip()
+        if not name or not dimension:
+            self._show_status("Choose geometry and enter its known physical dimension first.")
+            return
+        artwork.parse_measurement(dimension)
+        self._editing_feature = self.feature_list.currentData()
+        self._start_selection("feature")
+        self._show_status("Select two endpoints for the optional feature measurement.")
+
+    def _remove_feature_check(self):
+        check = self.feature_list.currentData()
+        if check is None:
+            return
+        self.current_preset = artwork.replace(self.current_preset,
+            feature_checks=tuple(item for item in self.current_preset.feature_checks if item != check))
+        self._refresh_feature_controls()
+
+    def _update_feature_report(self):
+        if self.current_preset is None:
+            self.feature_report.setText("Feature checks are optional.")
+            return
+        try:
+            checks = self._edited_feature_checks()
+            candidate = artwork.replace(self.current_preset, geometry=self._geometry,
+                feature_checks=checks, scale_mode=self.scale_mode.currentData())
+            parts = []
+            for item in candidate.feature_report():
+                if item["actual_mm"] is None:
+                    parts.append(f"{item['area_name']}: geometry or scale unavailable")
+                else:
+                    diff = item["difference_percent"]
+                    warning = " — warning" if diff > 2 else ""
+                    if diff > 5:
+                        warning = " — acknowledgement required to save"
+                    parts.append(f"{item['area_name']}: expected {item['expected_mm']:.1f} mm; "
+                        f"geometry {item['actual_mm']:.1f} mm; difference {diff:.2f}%{warning}")
+            self.feature_report.setText("\n".join(parts) if parts else "Feature checks are optional.")
+        except ValueError as exc:
+            self.feature_report.setText(f"Feature check needs review: {exc}")
+
+    def _update_scale_report(self, *_args) -> None:
+        preset = self.current_preset
+        if preset is None:
+            self.scale_report.setText("Measure width and height to calculate X/Y scale.")
+            return
+        try:
+            def scale(text, saved, axis):
+                if not text.strip() or saved is None:
+                    return None
+                dimension = artwork.Dimension(text, math.dist(*self._endpoints[axis])
+                    if axis in self._endpoints else saved.span_px, True)
+                return dimension.millimetres / dimension.span_px
+            xscale = scale(self.preset_width.text(), preset.horizontal, "horizontal")
+            yscale = scale(self.preset_height.text(), preset.vertical, "vertical")
+            if xscale is None or yscale is None:
+                self.scale_report.setText("Measure width and height to calculate X/Y scale.")
+                return
+            difference = abs(xscale - yscale) / max(xscale, yscale) * 100
+            if preset.not_to_scale:
+                prefix = "Legacy not-to-scale preset; existing scale behavior is retained. "
+            else:
+                prefix = ""
+            warning = (" Uniform mode is invalid above 2%; select independent scaling or correct measurements."
+                       if difference > 2 and self.scale_mode.currentData() == "uniform" else "")
+            self.scale_report.setText(
+                f"{prefix}X {xscale:.4f} mm/px; Y {yscale:.4f} mm/px; "
+                f"axis difference {difference:.2f}%.{warning}")
+        except ValueError as exc:
+            self.scale_report.setText(f"Check width/height measurements: {exc}")
 
     def delete_selected_preset(self) -> None:
         name = self.preset_selector.currentText()
@@ -671,6 +868,14 @@ class ArtworkEditor(QWidget):
             return
         if math.dist(self._first_point, selected) <= 0:
             self._show_status("Select two distinct endpoints.")
+            return
+        if axis == "feature":
+            self._feature_endpoints = (self._first_point, selected)
+            self._selecting_axis = None
+            self._first_point = None
+            self.feature_name.setText(self.feature_geometry.currentText())
+            self._update_feature_report()
+            self._show_status(f"Selected feature span: {math.dist(*self._feature_endpoints):.1f} px")
             return
         self._endpoints[axis] = (self._first_point, selected)
         self._draw_measurements()
@@ -794,6 +999,29 @@ class ArtworkEditor(QWidget):
             self.scene.removeItem(item)
         self._geometry_items.clear()
         self._geometry = geometry
+        if hasattr(self, "feature_geometry"):
+            selected_feature = self.feature_geometry.currentText()
+            self.feature_geometry.clear()
+            for shape in geometry:
+                label = shape.area_name or shape.key
+                if label and self.feature_geometry.findText(label) < 0:
+                    self.feature_geometry.addItem(label)
+            index = self.feature_geometry.findText(selected_feature)
+            if index >= 0:
+                self.feature_geometry.setCurrentIndex(index)
+            self._update_feature_report()
+            selected_reference = self.position_reference.currentData()
+            selected_moving = self.position_moving.currentData()
+            for combo, selected in ((self.position_reference, selected_reference),
+                                    (self.position_moving, selected_moving)):
+                combo.clear()
+                for shape in geometry:
+                    combo.addItem(shape.area_name or shape.key, shape.key)
+                if selected is not None:
+                    index = combo.findData(selected)
+                    if index >= 0:
+                        combo.setCurrentIndex(index)
+            self._update_center_distances()
         pen = QPen(QColor("#008577"), 1)
         redrawing = getattr(self, "_redraw_key", None)
         for shape in geometry:
@@ -1045,11 +1273,85 @@ class ArtworkEditor(QWidget):
         if shape.kind == "circle":
             x, y = shape.points_px[0]
         for field, value in ((self.object_x, x), (self.object_y, y),
-                             (self.object_width, width), (self.object_height, height),
                              (self.object_rotation, shape.rotation_deg)):
             field.setText(f"{value:.2f}")
+        self._refresh_dimension_display()
         self.object_height.setEnabled(shape.kind != "circle")
         self.cutout_check.setChecked(shape.cutout)
+
+    def _refresh_dimension_display(self, *_args) -> None:
+        keys = self._selected_keys()
+        shape = next((item for item in self._geometry if item.key in keys), None) if len(keys) == 1 else None
+        unit = self.object_dimension_unit.currentData()
+        self.object_width_label.setText(f"Width {unit}")
+        self.object_height_label.setText(f"Height {unit}")
+        if shape is None:
+            return
+        _, _, width_px, height_px = self._bounds(shape)
+        if unit == "px":
+            width, height = width_px, height_px
+        else:
+            scales = self.current_preset.millimetres_per_pixel_xy if self.current_preset else None
+            if scales is None or any(not math.isfinite(v) or v <= 0 for v in scales):
+                self.object_width.clear()
+                self.object_height.clear()
+                self._show_status("Confirm valid horizontal and vertical measurements before displaying physical dimensions.")
+                return
+            width = width_px * scales[0]
+            height = height_px * scales[1]
+            if unit == "in":
+                width, height = width / 25.4, height / 25.4
+        self.object_width.setText(f"{width:.2f}")
+        self.object_height.setText(f"{height:.2f}")
+
+    def _on_dimension_unit_changed(self, *_args) -> None:
+        old_unit = self._offset_display_unit
+        new_unit = self.object_dimension_unit.currentData()
+        self.center_dx_label.setText(f"Center offset X {new_unit}")
+        self.center_dy_label.setText(f"Center offset Y {new_unit}")
+        scales = self.current_preset.millimetres_per_pixel_xy if self.current_preset else None
+        valid_scales = scales is not None and all(math.isfinite(v) and v > 0 for v in scales)
+        if new_unit != "px" and not valid_scales:
+            self.center_dx.clear()
+            self.center_dy.clear()
+            self._show_status("Confirmed width and height measurements are required for physical center offsets; pixel positioning remains available.")
+        if old_unit != new_unit:
+            missing_scale_conversion = False
+            for field, scale in ((self.center_dx, scales[0] if valid_scales else None),
+                                 (self.center_dy, scales[1] if valid_scales else None)):
+                try:
+                    value = float(field.text())
+                except ValueError:
+                    continue
+                if old_unit == "px" and new_unit != "px":
+                    if scale is None:
+                        field.clear()
+                        missing_scale_conversion = True
+                        continue
+                    value *= scale
+                    if new_unit == "in":
+                        value /= 25.4
+                elif old_unit != "px" and new_unit == "px":
+                    if scale is None:
+                        field.clear()
+                        missing_scale_conversion = True
+                        continue
+                    if old_unit == "in":
+                        value *= 25.4
+                    value /= scale
+                elif old_unit == "in" and new_unit == "mm":
+                    value *= 25.4
+                elif old_unit == "mm" and new_unit == "in":
+                    value /= 25.4
+                field.setText(f"{value:.2f}")
+            if missing_scale_conversion:
+                self._show_status("Confirmed width and height measurements are required to convert center offsets; pixel offsets remain available.")
+        self._offset_display_unit = new_unit
+        self._refresh_dimension_display()
+
+    def _valid_offset_scales(self):
+        scales = self.current_preset.millimetres_per_pixel_xy if self.current_preset else None
+        return scales is not None and all(math.isfinite(value) and value > 0 for value in scales)
 
     def _related_keys(self, key: str) -> set[str]:
         selected = next(shape for shape in self._geometry if shape.key == key)
@@ -1155,6 +1457,99 @@ class ArtworkEditor(QWidget):
             QMessageBox.warning(self, "Invalid object properties", str(exc))
             return
         self.undo_stack.push(GeometryChange(self, self._geometry, after, "Edit object properties"))
+
+    def resize_selected_physical(self) -> None:
+        keys = self._selected_keys()
+        if len(keys) != 1 or self.current_preset is None:
+            return
+        shape = next((item for item in self._geometry if item.key == next(iter(keys))), None)
+        if shape is None or shape.locked:
+            return
+        scales = self.current_preset.millimetres_per_pixel_xy
+        if scales is None:
+            self._show_status("Enter and confirm width and height measurements first.")
+            return
+        unit = self.object_dimension_unit.currentData()
+        try:
+            width_text = self.object_width.text().strip()
+            height_text = self.object_height.text().strip()
+            if unit == "px":
+                width = float(width_text)
+                height = width if shape.kind == "circle" else float(height_text)
+            else:
+                width = artwork.physical_dimension_to_pixels(f"{width_text} {unit}", scales[0])
+                height = width if shape.kind == "circle" else artwork.physical_dimension_to_pixels(
+                    f"{height_text} {unit}", scales[1])
+            if not all(math.isfinite(v) and v > 0 for v in (width, height)):
+                raise ValueError("Enter positive finite dimensions.")
+            x, y, old_width, old_height = self._bounds(shape)
+            cx, cy = x + old_width / 2, y + old_height / 2
+            if shape.kind == "circle":
+                points = ((cx, cy), (cx + width / 2, cy))
+            elif shape.kind == "rect":
+                points = ((cx - width / 2, cy - height / 2), (cx + width / 2, cy + height / 2))
+            else:
+                points = tuple((cx + (px - cx) * width / old_width,
+                                cy + (py - cy) * height / old_height) for px, py in shape.points_px)
+            after = tuple(artwork.replace(item, points_px=points) if item.key == shape.key else item
+                          for item in self._geometry)
+            artwork.validate_elements(after)
+        except (ValueError, OverflowError, ZeroDivisionError) as exc:
+            QMessageBox.warning(self, "Invalid physical dimensions", str(exc))
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Resize geometry"))
+        self._refresh_dimension_display()
+
+    def _shape_center(self, key):
+        shape = next((item for item in self._geometry if item.key == key), None)
+        if shape is None:
+            return None
+        x, y, width, height = self._bounds(shape)
+        return shape, (x + width / 2, y + height / 2)
+
+    def _update_center_distances(self, *_args):
+        reference = self._shape_center(self.position_reference.currentData())
+        moving = self._shape_center(self.position_moving.currentData())
+        if reference is None or moving is None:
+            self.center_distances.setText("Center distances unavailable.")
+            return
+        dx, dy = moving[1][0] - reference[1][0], moving[1][1] - reference[1][1]
+        scales = self.current_preset.millimetres_per_pixel_xy if self.current_preset else None
+        unit = self.object_dimension_unit.currentData()
+        if unit == "px" or not scales:
+            values = dx, dy
+        else:
+            factor = 25.4 if unit == "in" else 1.0
+            values = dx * scales[0] / factor, dy * scales[1] / factor
+        self.center_distances.setText(f"Current center offset ({unit}): X {values[0]:.2f} {unit}, Y {values[1]:.2f} {unit}")
+
+    def apply_relative_position(self):
+        reference = self._shape_center(self.position_reference.currentData())
+        moving = self._shape_center(self.position_moving.currentData())
+        if reference is None or moving is None or reference[0].key == moving[0].key:
+            self._show_status("Choose two different geometries.")
+            return
+        scales = self.current_preset.millimetres_per_pixel_xy if self.current_preset else None
+        if self.object_dimension_unit.currentData() != "px" and (scales is None or
+                any(not math.isfinite(value) or value <= 0 for value in scales)):
+            self._show_status("Confirmed width and height measurements are required.")
+            return
+        try:
+            unit = self.object_dimension_unit.currentData()
+            dx, dy = artwork.relative_center_translation(reference[1], moving[1],
+                self.center_dx.text(), self.center_dy.text(), unit, scales)
+            target = moving[1][0] + dx, moving[1][1] + dy
+            shape = moving[0]
+            after = tuple(artwork.replace(item, points_px=tuple((x+dx, y+dy) for x,y in item.points_px))
+                          if item.key == shape.key else item for item in self._geometry)
+            artwork.validate_elements(after)
+        except (ValueError, OverflowError) as exc:
+            QMessageBox.warning(self, "Invalid center offset", str(exc))
+            return
+        self.undo_stack.push(GeometryChange(self, self._geometry, after, "Reposition geometry"))
+        self._update_center_distances()
+        self.center_dx.setText(f"{(target[0] - reference[1][0]) * (scales[0] if unit != 'px' else 1) / (25.4 if unit == 'in' else 1):.2f}")
+        self.center_dy.setText(f"{(target[1] - reference[1][1]) * (scales[1] if unit != 'px' else 1) / (25.4 if unit == 'in' else 1):.2f}")
 
     def duplicate_selected_objects(self) -> None:
         keys = self._selected_keys()

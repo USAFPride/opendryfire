@@ -51,6 +51,35 @@ def parse_measurement(text: str) -> float:
     return result
 
 
+def physical_dimension_to_pixels(text: str, millimetres_per_pixel: float) -> float:
+    """Convert a physical dimension to source-image pixels on one axis."""
+    if not math.isfinite(millimetres_per_pixel) or millimetres_per_pixel <= 0:
+        raise ValueError("A confirmed positive axis scale is required.")
+    return parse_measurement(text) / millimetres_per_pixel
+
+
+def relative_center_translation(reference_xy: tuple[float, float], moving_xy: tuple[float, float],
+                                horizontal: str, vertical: str, unit: str,
+                                mm_per_pixel_xy: tuple[float, float]) -> tuple[float, float]:
+    """Return pixel translation to place moving center at requested ref-relative offsets."""
+    try:
+        entered = float(horizontal), float(vertical)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Center offsets must be numeric.") from exc
+    if unit == "px":
+        desired = entered
+    elif unit in ("in", "mm"):
+        mm_factor = 25.4 if unit == "in" else 1.0
+        desired = (entered[0] * mm_factor / mm_per_pixel_xy[0],
+                   entered[1] * mm_factor / mm_per_pixel_xy[1])
+    else:
+        raise ValueError("Center offset unit must be px, in or mm.")
+    if not all(math.isfinite(value) for value in desired):
+        raise ValueError("Center offsets must be finite.")
+    return (reference_xy[0] + desired[0] - moving_xy[0],
+            reference_xy[1] + desired[1] - moving_xy[1])
+
+
 def validate_source(path: Path, width: int, height: int) -> str:
     path = Path(path)
     if path.suffix.lower() not in EXTENSIONS:
@@ -85,6 +114,35 @@ class Dimension:
 
 
 @dataclass(frozen=True)
+class FeatureCheck:
+    """A physical measurement of source pixels tied to editable artwork geometry."""
+    area_name: str
+    axis: str
+    text: str
+    endpoints: tuple[tuple[float, float], tuple[float, float]]
+    confirmed: bool = False
+
+    @property
+    def millimetres(self) -> float:
+        return parse_measurement(self.text)
+
+    @property
+    def source_span_px(self) -> float:
+        return math.dist(*self.endpoints)
+
+    def validate(self, image_size: tuple[int, int]) -> None:
+        w, h = image_size
+        if (not self.area_name or self.axis not in ("horizontal", "vertical") or
+                type(self.confirmed) is not bool or not self.confirmed or
+                self.source_span_px <= 0 or not math.isfinite(self.source_span_px)):
+            raise ValueError("Feature checks need a named geometry, axis and confirmed endpoints.")
+        self.millimetres
+        if any(not (math.isfinite(x) and math.isfinite(y) and 0 <= x <= w and 0 <= y <= h)
+               for x, y in self.endpoints):
+            raise ValueError("Feature measurement endpoints must lie on the source image.")
+
+
+@dataclass(frozen=True)
 class ArtworkPreset:
     name: str
     source_path: str
@@ -97,6 +155,8 @@ class ArtworkPreset:
     horizontal_points: tuple[tuple[float, float], tuple[float, float]] | None = None
     vertical_points: tuple[tuple[float, float], tuple[float, float]] | None = None
     geometry: tuple[ArtworkElement, ...] = ()
+    feature_checks: tuple[FeatureCheck, ...] = ()
+    scale_mode: str = "uniform"
 
     def validate(self) -> None:
         if type(self.name) is not str or not _NAME.fullmatch(self.name):
@@ -111,7 +171,11 @@ class ArtworkPreset:
         if (type(self.not_to_scale) is not bool or type(self.version) is not int or
                 self.version not in (1, 2, SCHEMA_VERSION)):
             raise ValueError("Unsupported preset version or scale mode.")
+        if self.scale_mode not in ("uniform", "independent"):
+            raise ValueError("Scale mode must be uniform or independent.")
         validate_elements(self.geometry)
+        for check in self.feature_checks:
+            check.validate(self.image_size)
         for pair in (self.horizontal_points, self.vertical_points):
             if pair is not None:
                 if (len(pair) != 2 or any(len(point) != 2 or
@@ -124,7 +188,7 @@ class ArtworkPreset:
                 dimension.validate()
                 if not dimension.confirmed:
                     raise ValueError("Confirm or correct every retained measurement before saving.")
-        if not self.not_to_scale:
+        if not self.not_to_scale and self.scale_mode == "uniform":
             if self.horizontal is None or self.vertical is None:
                 raise ValueError("Scaled drawings require confirmed horizontal and vertical spans.")
             x_scale = self.horizontal.millimetres / self.horizontal.span_px
@@ -141,6 +205,39 @@ class ArtworkPreset:
         assert self.horizontal is not None and self.vertical is not None
         return (self.horizontal.millimetres / self.horizontal.span_px +
                 self.vertical.millimetres / self.vertical.span_px) / 2
+
+    @property
+    def millimetres_per_pixel_xy(self) -> tuple[float, float] | None:
+        """Return the independent source-image X/Y conversions."""
+        self.validate()
+        if self.horizontal is None or self.vertical is None:
+            return None
+        return (self.horizontal.millimetres / self.horizontal.span_px,
+                self.vertical.millimetres / self.vertical.span_px)
+
+    def feature_report(self) -> list[dict[str, object]]:
+        """Compare each source measurement with the current editable geometry."""
+        report = []
+        xscale, yscale = self.millimetres_per_pixel_xy or (None, None)
+        for check in self.feature_checks:
+            shape = next((item for item in self.geometry
+                          if item.visible and (item.area_name or item.key) == check.area_name), None)
+            if shape is None:
+                report.append({"area_name": check.area_name, "status": "missing_geometry",
+                               "expected_mm": check.millimetres, "actual_mm": None,
+                               "difference_percent": None})
+                continue
+            xs = [point[0] for point in shape.points_px]
+            ys = [point[1] for point in shape.points_px]
+            span = (max(xs)-min(xs)) if check.axis == "horizontal" else (max(ys)-min(ys))
+            scale = xscale if check.axis == "horizontal" else yscale
+            actual = span * scale if scale is not None else None
+            difference = (abs(actual-check.millimetres) / check.millimetres * 100
+                          if actual is not None else None)
+            report.append({"area_name": check.area_name, "status": "measured" if actual is not None else "missing_scale",
+                           "expected_mm": check.millimetres, "actual_mm": actual,
+                           "difference_percent": difference})
+        return report
 
     def source_problem(self) -> str | None:
         try:
@@ -161,15 +258,20 @@ class ArtworkPreset:
                 "not_to_scale": self.not_to_scale, "horizontal": encode(self.horizontal),
                 "vertical": encode(self.vertical),
                 "horizontal_points": self.horizontal_points, "vertical_points": self.vertical_points,
-                "geometry": [item.to_dict() for item in self.geometry]}
+                "geometry": [item.to_dict() for item in self.geometry],
+                "feature_checks": [{"area_name": c.area_name, "axis": c.axis, "text": c.text,
+                    "endpoints": c.endpoints, "confirmed": c.confirmed} for c in self.feature_checks],
+                "scale_mode": self.scale_mode}
 
     @classmethod
     def from_dict(cls, data: object) -> "ArtworkPreset":
         base = {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}
         extra = {"horizontal_points", "vertical_points", "geometry"}
+        current_extra = extra | {"feature_checks", "scale_mode"}
         if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, 2, SCHEMA_VERSION):
             raise ValueError("Preset version is unsupported.")
-        if set(data) != base | (extra if data["version"] >= 2 else set()):
+        allowed = base | (extra if data["version"] >= 2 else set())
+        if not allowed <= set(data) or set(data) - allowed - {"feature_checks", "scale_mode"}:
             raise ValueError("Preset has an invalid schema.")
         def decode(value: object) -> Dimension | None:
             if value is None:
@@ -191,10 +293,14 @@ class ArtworkPreset:
         raw_geometry = data.get("geometry", [])
         if not isinstance(raw_geometry, list):
             raise ValueError("Preset geometry is invalid.")
+        checks = tuple(FeatureCheck(item["area_name"], item["axis"], item["text"],
+                    tuple(tuple(point) for point in item["endpoints"]), item["confirmed"])
+                    for item in data.get("feature_checks", []))
         preset = cls(data["name"], data["source_path"], data["fingerprint"], tuple(size),
                      data["not_to_scale"], decode(data["horizontal"]), decode(data["vertical"]),
                      data["version"], points(data.get("horizontal_points")), points(data.get("vertical_points")),
-                     tuple(ArtworkElement.from_dict(item) for item in raw_geometry))
+                     tuple(ArtworkElement.from_dict(item) for item in raw_geometry), checks,
+                     data.get("scale_mode", "uniform"))
         preset.validate()
         return preset
 
