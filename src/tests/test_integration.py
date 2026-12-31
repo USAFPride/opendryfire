@@ -114,9 +114,9 @@ def test_the_warm_room_alone_produces_no_shots():
 
 def test_a_hit_inside_the_a_zone_scores_a_and_outside_does_not():
     target = PLAN_SETUPS["f-15"]
-    # A-zone at 1/5 scale is 1.18 x 2.20", so half-height is 1.10".
+    # Primary-zone-centered printed coordinates: half extents are 0.591 x 1.102".
     assert target.score(0.0, 1.0)[0] == "A"
-    assert target.score(0.0, 1.3)[0] != "A"
+    assert target.score(0.0, 1.2)[0] != "A"
     assert target.score(0.5, 0.0)[0] == "A"
     assert target.score(0.8, 0.0)[0] != "A"
 
@@ -245,10 +245,11 @@ def test_a_16_9_stream_scored_through_a_4_3_calibration_lands_elsewhere(pose):
             f"the guard would not be worth its weight"
         )
 
-    # And it is not merely a number that shifts: a centred A-zone hit is
-    # reported as a different zone entirely.
-    (px, py), = project_4_3(target, [(0.0, 0.0)], pose)
-    assert target.score(0.0, 0.0)[0] == "A"
+    # A hit near the upper printed edge remains A with matching geometry but
+    # crosses the measured boundary under the wrong 16:9-to-4:3 transform.
+    probe = (0.0, 0.9)
+    (px, py), = project_4_3(target, [probe], pose)
+    assert target.score(*probe)[0] == "A"
     assert target.score(*tf.to_target(*as_16_9(px, py)))[0] != "A"
 
 

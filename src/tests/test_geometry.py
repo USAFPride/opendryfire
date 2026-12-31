@@ -95,7 +95,8 @@ def test_scoring_is_scale_aware():
     because the printed target is a different size."""
     f15 = PLAN_SETUPS["f-15"]  # 1/5
     b = PLAN_SETUPS["b-draw"]  # 1/3
-    # 0.9" above centre: outside a 1/5 A-zone (half-height 1.10"), inside 1/3.
+    # Both coordinates use the primary-zone-centered printed-inch frame.
+    # 1.3" is outside the 1/5 A-zone (half-height 1.102") but inside 1/3.
     assert f15.score(0.0, 1.2)[0] != "A"
     assert b.score(0.0, 1.2)[0] == "A"
 

@@ -3,7 +3,7 @@
 Status: proposal for review. This document proposes behavior and migration;
 it makes no application or test changes.
 
-## IDPA behavioral reference (supersedes earlier IDPA wording below)
+## IDPA behavioral reference
 
 IDPA is the most extensively developed and closest-to-correct target in this
 application. It is the primary behavioral reference for the shared coordinate
@@ -11,20 +11,20 @@ contract, not merely a compatibility case. Preserve its current lock, scoring,
 artwork and overlay behavior; align other targets to the contract demonstrated
 by IDPA where their definition origins differ.
 
-The source and history support that priority. `IDPA.primary_zone` is `-0`, and
-its body `-0` circle is defined at `(0,0)`. Commit `6d0c72a` (“Shift IDPA zones
-so body-0 center is the origin”) moved that circle from `cy=2.0` to `cy=0.0`
-and the head center from `12.375` to `10.0` inches. Commit `41f8587` added
-`TargetFrame.origin_offset`; `simple_train.py` prompts for a fifth click at the
-body-0 center and stores the offset so `to_target()` returns coordinates
-centered on that clicked point. The IDPA score path passes these coordinates to
-`ScaledTarget.score`; because body `-0` is centered at zero, its score is
-aligned. The simple-train overlay multiplies definition-zone centers by scale
-and projects them through the same body-0-centered frame, which is correct for
-IDPA's current definition.
+At MVP baseline `8f1086c`, IDPA's source definition uses the bounding-box
+origin: body `-0` is `(0,2.0)` and the head zone center is `12.375` inches.
+`simple_train.py` asks for a fifth click at body-0 center; `TargetFrame` stores
+an origin offset so mapped app coordinates are centered on that click. Thus
+the app-frame body-0 point is `(0,0)` and the app-frame head center is
+`12.375-2.0 = 10.375` full-scale inches (scaled on the printed target).
+Scoring and overlays must convert definition coordinates relative to this
+clicked origin. The later commit `6d0c72a` changed the source definitions to
+body-0 `(0,0)` / head `10.0`; it is not part of this MVP baseline and must not
+be imported into this remediation. Preserve dimensions and the established
+fifth-click behavior; do not shift IDPA zone definitions a second time.
 
-This makes the shared remediation narrower: preserve the IDPA fifth-click and
-zero-offset primary-zone behavior; correct only generic target-to-application
+This makes the shared remediation narrower: preserve IDPA's fifth-click
+primary-zone behavior; correct generic target-to-application
 conversion and callers that currently pass offset definition coordinates
 directly into an A-zone-centered frame. USPSA body A remains defined at
 `(0,2.0)` in full-scale silhouette-centered coordinates. At 1/5 scale its

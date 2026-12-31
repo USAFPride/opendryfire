@@ -518,13 +518,11 @@ class SimpleTrainController:
         for zone in target.spec.zones:
             color = colors.get(zone.name, (200, 200, 200))
             if zone.kind == "rect":
-                cx, cy = zone.cx * target.scale, zone.cy * target.scale
-                w, h = zone.w * target.scale, zone.h * target.scale
                 corners = [
-                    (cx - w / 2, cy + h / 2),
-                    (cx + w / 2, cy + h / 2),
-                    (cx + w / 2, cy - h / 2),
-                    (cx - w / 2, cy - h / 2),
+                    target.definition_to_printed(zone.cx-zone.w/2, zone.cy+zone.h/2),
+                    target.definition_to_printed(zone.cx+zone.w/2, zone.cy+zone.h/2),
+                    target.definition_to_printed(zone.cx+zone.w/2, zone.cy-zone.h/2),
+                    target.definition_to_printed(zone.cx-zone.w/2, zone.cy-zone.h/2),
                 ]
                 zpts = []
                 for x, y in corners:
@@ -537,7 +535,7 @@ class SimpleTrainController:
             elif zone.kind == "poly" and zone.poly:
                 zpts = []
                 for x, y in zone.poly:
-                    ix, iy = tf.to_image(x * target.scale, y * target.scale)
+                    ix, iy = tf.to_image(*target.definition_to_printed(x, y))
                     zpts.append([int(round(ix)), int(round(iy))])
                 if len(zpts) >= 3:
                     zpts = np.array(zpts, dtype=np.int32)
@@ -547,18 +545,16 @@ class SimpleTrainController:
                     cv2.polylines(out, [zpts], True, color, 1)
                 cv2.polylines(out, [zpts], True, color, 1)
                 # label
-                lx, ly = tf.to_image(cx, cy)
+                lx, ly = tf.to_image(*target.definition_to_printed(zone.cx, zone.cy))
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
             elif zone.kind == "circle":
-                cx, cy = zone.cx * target.scale, zone.cy * target.scale
-                # approximate circle with polygon
-                r = zone.r * target.scale
+                # Approximate the definition-space circle with a polygon.
+                r = zone.r
                 zpts = []
                 for a in range(0, 360, 15):
                     rad = np.deg2rad(a)
-                    x = cx + r * np.cos(rad)
-                    y = cy + r * np.sin(rad)
+                    x, y = target.definition_to_printed(zone.cx + r*np.cos(rad), zone.cy + r*np.sin(rad))
                     ix, iy = tf.to_image(x, y)
                     zpts.append([int(round(ix)), int(round(iy))])
                 zpts = np.array(zpts, dtype=np.int32)
@@ -566,7 +562,7 @@ class SimpleTrainController:
                 cv2.fillPoly(overlay, [zpts], color)
                 cv2.addWeighted(overlay, 0.15, out, 0.85, 0, out)
                 cv2.polylines(out, [zpts], True, color, 1)
-                lx, ly = tf.to_image(cx, cy)
+                lx, ly = tf.to_image(*target.definition_to_printed(zone.cx, zone.cy))
                 cv2.putText(out, zone.name, (int(lx) - 10, int(ly)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
         return out
