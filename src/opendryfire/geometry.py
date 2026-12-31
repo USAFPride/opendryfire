@@ -95,6 +95,8 @@ class TargetFrame:
                 raise ValueError("Calibration target is unknown; recalibrate before scoring.")
             cx, cy = ScaledTarget(spec, self.scale, self.stand_distance_ft).primary_center
             x, y = x + cx*self.scale, y + cy*self.scale
+        ox, oy = getattr(self, "origin_offset", (0.0, 0.0))
+        x, y = x + ox, y + oy
         v = self.inverse @ np.array([x, y, 1.0])
         return float(v[0] / v[2]), float(v[1] / v[2])
 

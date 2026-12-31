@@ -76,6 +76,13 @@ def test_malformed_legacy_homography_is_rejected():
         TargetFrame.from_dict(data)
 
 
+def test_primary_centered_frame_offset_round_trips_for_overlays():
+    frame = TargetFrame(np.eye(3), "a-zone corners", (640, 480),
+                        origin_offset=(0.3, -0.4), target_key="uspsa", scale=0.2)
+    point = (123.0, 456.0)
+    assert frame.to_image(*frame.to_target(*point)) == pytest.approx(point)
+
+
 def test_idpa_primary_center_and_scoring_are_preserved():
     target = ScaledTarget(TARGETS["idpa"], 0.2, 9.0)
     assert target.primary_center == (0.0, 2.0)
