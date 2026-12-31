@@ -11,6 +11,8 @@ silhouette detection is out of scope here.
 from __future__ import annotations
 
 import json
+import hashlib
+from dataclasses import asdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +46,9 @@ class TargetLock:
     profile: str = DEFAULT_PROFILE
     version: int = LOCK_VERSION
     notes: str = ""
+    target_key: str | None = None
+    target_scale: float | None = None
+    geometry_revision: str | None = None
 
     def image_size(self) -> tuple[int, int]:
         return (self.width, self.height)
@@ -58,6 +63,9 @@ class TargetLock:
             "height": self.height,
             "backend": self.backend,
             "notes": self.notes,
+            "target_key": self.target_key,
+            "target_scale": self.target_scale,
+            "geometry_revision": self.geometry_revision,
             "frame": self.frame.to_dict(),
         }
 
@@ -99,6 +107,9 @@ class TargetLock:
             profile=str(data.get("profile", DEFAULT_PROFILE)),
             version=version,
             notes=str(data.get("notes", "")),
+            target_key=data.get("target_key"),
+            target_scale=data.get("target_scale"),
+            geometry_revision=data.get("geometry_revision"),
         )
 
     def save(self, path: Path | None = None, root: Path | None = None) -> Path:
@@ -125,6 +136,9 @@ def build_lock(
     backend: str = "",
     profile: str = DEFAULT_PROFILE,
     notes: str = "",
+    target_key: str | None = None,
+    target_scale: float | None = None,
+    geometry_revision: str | None = None,
 ) -> TargetLock:
     """Attach camera/format identity to a calibrated TargetFrame."""
     if not camera_name.strip():
@@ -148,7 +162,33 @@ def build_lock(
         backend=backend,
         profile=profile,
         notes=notes,
+        target_key=target_key,
+        target_scale=target_scale,
+        geometry_revision=geometry_revision,
     )
+
+
+def target_geometry_revision(target: ScaledTarget) -> str:
+    """Stable revision for the effective scoring geometry used by a lock."""
+    payload = json.dumps(asdict(target.spec), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def validate_lock_against_target(
+    lock: TargetLock, *, target_key: str, target: ScaledTarget,
+) -> list[str]:
+    """Reject locks calibrated against another target, scale, or artwork geometry."""
+    problems: list[str] = []
+    if lock.target_key is None or lock.target_scale is None or lock.geometry_revision is None:
+        return ["saved lock lacks target compatibility metadata; re-lock the target"]
+    if lock.target_key != target_key:
+        problems.append(f"lock target is {lock.target_key!r}; selected target is {target_key!r}")
+    if abs(lock.target_scale - target.scale) > 1e-9:
+        problems.append(f"lock scale is {lock.target_scale:g}; selected target scale is {target.scale:g}")
+    current_revision = target_geometry_revision(target)
+    if lock.geometry_revision != current_revision:
+        problems.append("effective target artwork geometry changed; re-lock the target")
+    return problems
 
 
 def validate_lock_against_camera(

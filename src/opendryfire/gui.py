@@ -19,7 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -472,6 +472,22 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self.pan_mode = enabled
         self._pan_drag_at = None
         self.setCursor(Qt.CursorShape.OpenHandCursor if enabled else Qt.CursorShape.ArrowCursor)
+
+    def set_calibration_cursor(self, enabled: bool) -> None:
+        if not enabled:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        cursor_pixmap = QPixmap(31, 31)
+        cursor_pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(cursor_pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(255, 220, 0, 155), 2))
+        painter.drawLine(15, 1, 15, 10)
+        painter.drawLine(15, 20, 15, 29)
+        painter.drawLine(1, 15, 10, 15)
+        painter.drawLine(20, 15, 29, 15)
+        painter.end()
+        self.setCursor(QCursor(cursor_pixmap, 15, 15))
 
     def _viewport_bounds(self) -> tuple[int, int, int, int]:
         if self.source_size is None:
@@ -1175,6 +1191,12 @@ class MainWindow(QMainWindow):
         self._preview_metrics: PreviewMetrics | None = None
         self._measure_preview = os.environ.get("OPENDRYFIRE_PREVIEW_DIAGNOSTICS") == "1"
         self._closing = False
+        self._preview_diagnostic_signature = None
+        self._overlay_exception_signature = None
+        self._preview_diagnostic_worker_id = None
+        self._preview_pending_since = None
+        self._preview_pending_logged = False
+        self._preview_first_frame_logged = False
         root = QWidget(self)
         layout = QVBoxLayout(root)
         self.navigation = QListWidget(root)
@@ -2852,7 +2874,13 @@ class MainWindow(QMainWindow):
         if ctrl is not None and getattr(ctrl.state, "phase", None) is not None:
             from .simple_train import TrainPhase
             if ctrl.state.phase == TrainPhase.LOCKING:
-                self.preview.setCursor(Qt.CursorShape.CrossCursor)
+                _LOG.info(
+                    "Calibration click accepted point=(%.1f, %.1f) index=%d/5 "
+                    "frame_size=%r lock_present=%s",
+                    x, y, len(ctrl.state.corners) + 1, getattr(ctrl, "_frame_size", None),
+                    ctrl.state.lock is not None,
+                )
+                self.preview.set_calibration_cursor(True)
                 ctrl.add_corner(x, y)
                 return
         if self._verification_capture_active:
@@ -3666,6 +3694,12 @@ class MainWindow(QMainWindow):
             return
         frame = worker.latest_frame()
         if frame is None:
+            worker_id = id(worker)
+            if worker_id != self._preview_diagnostic_worker_id:
+                self._preview_diagnostic_worker_id = worker_id
+                self._preview_pending_since = time.monotonic()
+                self._preview_pending_logged = False
+                self._preview_first_frame_logged = False
             if worker.error:
                 self._set_capture_state("Failed")
                 self._setup_frame_seen = False
@@ -3674,7 +3708,27 @@ class MainWindow(QMainWindow):
                 self.preview.setText(f"Camera error: {worker.error} Stop, check the camera, then retry.")
             elif worker.isRunning() and self.preview.text().startswith("Starting camera"):
                 self.preview.setText("Initializing camera… first frame pending")
+            if (worker.isRunning() and not self._preview_pending_logged
+                    and self._preview_pending_since is not None
+                    and time.monotonic() - self._preview_pending_since >= 2.0):
+                _LOG.warning(
+                    "Preview worker has delivered no frame after 2 seconds worker=%s "
+                    "worker_id=%#x error=%r",
+                    type(worker).__name__, worker_id, worker.error,
+                )
+                self._preview_pending_logged = True
             return
+        worker_id = id(worker)
+        if worker_id != self._preview_diagnostic_worker_id:
+            self._preview_diagnostic_worker_id = worker_id
+            self._preview_first_frame_logged = False
+        if not self._preview_first_frame_logged:
+            _LOG.info(
+                "Preview first frame delivered worker=%s worker_id=%#x shape=%r dtype=%s",
+                type(worker).__name__, worker_id, frame.shape, frame.dtype,
+            )
+            self._preview_first_frame_logged = True
+        self._preview_pending_since = None
         metrics = self._preview_metrics
         gui_started = time.perf_counter() if metrics is not None else 0.0
         ctrl = getattr(self, "_simple_train", None)
@@ -3713,8 +3767,49 @@ class MainWindow(QMainWindow):
             if hasattr(ctrl, "draw_overlay") and ctrl.state.lock is not None:
                 try:
                     display_frame = ctrl.draw_overlay(frame)
+                    self._overlay_exception_signature = None
                 except Exception:
+                    failure = sys.exc_info()[1]
+                    failure_signature = (
+                        type(failure).__name__, str(failure),
+                        getattr(getattr(ctrl.state, "phase", None), "value", ctrl.state.phase),
+                        getattr(ctrl, "target_key", None),
+                        getattr(getattr(ctrl.state.lock, "frame", None), "target_key", None),
+                    )
+                    if failure_signature != self._overlay_exception_signature:
+                        _LOG.exception("Preview overlay rendering failed")
+                        self._overlay_exception_signature = failure_signature
                     display_frame = frame
+            phase = getattr(ctrl.state.phase, "value", ctrl.state.phase)
+            lock_frame = getattr(ctrl.state.lock, "frame", None)
+            lock_target = getattr(lock_frame, "target_key", None)
+            overlay_checkbox = getattr(self, "_simple_train_overlay_checkbox", None)
+            checkbox_checked = (overlay_checkbox.isChecked()
+                                if overlay_checkbox is not None else None)
+            diagnostic_signature = (
+                phase, bool(ctrl.state.show_overlay), bool(ctrl.state.lock),
+                tuple(ctrl.state.lock_problems), len(ctrl.state.corners),
+                getattr(ctrl, "target_key", None), lock_target,
+                checkbox_checked, (width, height),
+            )
+            if diagnostic_signature != self._preview_diagnostic_signature:
+                try:
+                    effective_target = ctrl.target()
+                    effective_identity = effective_target.spec.key
+                    zone_count = len(effective_target.spec.zones)
+                except Exception as exc:
+                    effective_identity = f"ERROR:{type(exc).__name__}: {exc}"
+                    zone_count = 0
+                _LOG.info(
+                    "Preview overlay state phase=%s enabled=%s lock=%s lock_problems=%r "
+                    "lock_target=%r selected_target=%r effective_target=%r zones=%d "
+                    "checkbox=%r corners=%d frame=%dx%d",
+                    phase, bool(ctrl.state.show_overlay), bool(ctrl.state.lock),
+                    tuple(ctrl.state.lock_problems), lock_target,
+                    getattr(ctrl, "target_key", None), effective_identity, zone_count,
+                    checkbox_checked, len(ctrl.state.corners), width, height,
+                )
+                self._preview_diagnostic_signature = diagnostic_signature
         self.preview.set_frame(
             display_frame, markers,
             self._calibration_source_size if markers else None,

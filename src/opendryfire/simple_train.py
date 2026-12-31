@@ -7,6 +7,7 @@ but are not required to complete a string.
 from __future__ import annotations
 
 import random
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -24,11 +25,14 @@ from .target_lock import (
     build_lock,
     lock_path,
     validate_lock_against_camera,
+    validate_lock_against_target,
+    target_geometry_revision,
     validate_lock_scene,
 )
 from .targets import TARGETS, ScaledTarget
 
 ROOT = Path.home() / ".dryfire"
+_LOG = logging.getLogger(__name__)
 
 
 class TrainPhase(str, Enum):
@@ -163,8 +167,12 @@ class SimpleTrainController:
             self._emit()
             return
         self.state.lock = lock
-        self.state.lock_problems = []
-        if self.state.phase in (TrainPhase.NEED_LOCK, TrainPhase.NEED_CAMERA, TrainPhase.READY):
+        self.state.lock_problems = validate_lock_against_target(
+            lock, target_key=self.target_key, target=self.target())
+        if self.state.lock_problems:
+            self.state.phase = TrainPhase.NEED_LOCK
+            self.state.status = self.state.lock_problems[0] + "."
+        elif self.state.phase in (TrainPhase.NEED_LOCK, TrainPhase.NEED_CAMERA, TrainPhase.READY):
             self.state.phase = TrainPhase.READY
             self.state.status = (
                 f"Lock loaded ({lock.width}x{lock.height}). "
@@ -194,6 +202,8 @@ class SimpleTrainController:
                 camera_index=camera_index,
             )
             self.state.lock_problems = problems
+            problems.extend(validate_lock_against_target(
+                self.state.lock, target_key=self.target_key, target=self.target()))
             if problems:
                 self.state.phase = TrainPhase.NEED_LOCK
                 self.state.status = problems[0] + " — re-lock the target."
@@ -248,6 +258,7 @@ class SimpleTrainController:
         self._emit()
 
     def _finish_lock(self) -> None:
+        import numpy as np
         assert self._frame_size is not None
         target = self.target()
         try:
@@ -257,10 +268,17 @@ class SimpleTrainController:
             frame = calibrate_from_head_box(
                 corners, target, self._frame_size, reference="silhouette corners"
             )
-            # Shift origin so body-0 center click maps to (0, 0).
+            # origin_offset is the measured-minus-artwork translation in
+            # primary-zone-centered printed inches. Scoring remains in that
+            # basis; to_target subtracts it and to_image adds it back.
             if body_center is not None:
-                bx, by = frame.to_target(body_center[0], body_center[1])
-                frame.origin_offset = (bx, by)
+                body = next((z for z in target.spec.zones if z.name in ("body-0", "-0")), None)
+                if body is None:
+                    raise ValueError("Selected target has no body-0 zone for fifth-click calibration.")
+                measured = frame.homography @ np.array([body_center[0], body_center[1], 1.0])
+                measured = (float(measured[0] / measured[2]), float(measured[1] / measured[2]))
+                artwork_body = target.definition_to_printed(body.cx, body.cy)
+                frame.origin_offset = (measured[0] - artwork_body[0], measured[1] - artwork_body[1])
             if self._last_frame is not None:
                 try:
                     mask = frame.scoring_mask(self._last_frame.shape)
@@ -275,6 +293,9 @@ class SimpleTrainController:
                 camera_index=self._camera_index,
                 backend=self._backend,
                 profile=self.profile,
+                target_key=self.target_key,
+                target_scale=target.scale,
+                geometry_revision=target_geometry_revision(target),
             )
             path = lock.save(root=self.root)
             # Also write legacy calibration so advanced pages stay compatible.
@@ -920,6 +941,7 @@ def build_train_panel(parent):
     # Buttons
     start_cam = QPushButton("Start camera", panel)
     lock_btn = QPushButton("Lock target", panel)
+    lock_btn.setObjectName("simpleTrainLock")
     start_drill = QPushButton("Start", panel)
     start_drill.setDefault(True)
     cancel_btn = QPushButton("Cancel lock", panel)
@@ -937,6 +959,7 @@ def build_train_panel(parent):
     view = QGroupBox("View", panel)
     view_lay = QVBoxLayout(view)
     show_overlay = QCheckBox("Show overlay", view)
+    show_overlay.setObjectName("simpleTrainShowOverlay")
     show_hits = QCheckBox("Show hits", view)
     show_hits.setChecked(True)
     show_misses = QCheckBox("Show misses", view)
@@ -1046,6 +1069,7 @@ def build_train_panel(parent):
 
         controller = SimpleTrainController(on_change=_refresh)
         window._simple_train = controller
+        window._simple_train_overlay_checkbox = show_overlay
         # Overlay off once a lock exists.
         if controller.state.lock is not None:
             controller.state.show_overlay = False
@@ -1063,6 +1087,12 @@ def build_train_panel(parent):
                 start_cam.setText("Stop camera")
 
         def on_lock() -> None:
+            pan_button = getattr(window, "train_pan", None)
+            if pan_button is not None:
+                pan_button.setChecked(False)
+            if hasattr(window, "preview"):
+                window.preview.set_pan_mode(False)
+                window.preview.set_calibration_cursor(True)
             controller.begin_lock()
             if hasattr(window, "navigate"):
                 window.navigate("train")
@@ -1098,7 +1128,32 @@ def build_train_panel(parent):
         def on_target(index: int) -> None:
             key = target_pick.itemData(index)
             if key:
+                previous = controller.target_key
                 controller.target_key = key
+                lock_target = getattr(getattr(controller.state.lock, "frame", None), "target_key", None)
+                if controller.state.lock is not None:
+                    _LOG.info(
+                        "Train target selected previous=%r selected=%r saved_lock_target=%r; "
+                        "saved lock retained",
+                        previous, key, lock_target,
+                    )
+                    problems = validate_lock_against_target(
+                        controller.state.lock, target_key=key, target=controller.target())
+                    if controller._frame_size is not None:
+                        problems = validate_lock_against_camera(
+                            controller.state.lock,
+                            camera_name=controller._camera_name,
+                            width=controller._frame_size[0], height=controller._frame_size[1],
+                            camera_index=controller._camera_index,
+                        ) + problems
+                    controller.state.lock_problems = problems
+                    if problems:
+                        controller.state.phase = TrainPhase.NEED_LOCK
+                        controller.state.status = problems[0] + ". Re-lock the target."
+                    elif (controller.state.phase == TrainPhase.NEED_LOCK
+                          and controller._frame_size is not None):
+                        controller.state.phase = TrainPhase.READY
+                        controller.state.status = "Camera and lock OK. Enter a drill and press Start."
                 controller._emit()
 
         target_pick.currentIndexChanged.connect(on_target)
@@ -1108,7 +1163,16 @@ def build_train_panel(parent):
         start_drill.clicked.connect(on_start)
         clear_hits.clicked.connect(on_clear)
         stage.currentIndexChanged.connect(on_stage)
-        show_overlay.toggled.connect(lambda c: setattr(controller.state, "show_overlay", bool(c)) or controller._emit())
+        def on_overlay_toggled(checked: bool) -> None:
+            controller.state.show_overlay = bool(checked)
+            _LOG.info(
+                "Overlay checkbox changed checked=%s phase=%s lock=%s selected_target=%r",
+                checked, getattr(controller.state.phase, "value", controller.state.phase),
+                controller.state.lock is not None, controller.target_key,
+            )
+            controller._emit()
+
+        show_overlay.toggled.connect(on_overlay_toggled)
         show_hits.toggled.connect(lambda c: setattr(controller.state, "show_hits", bool(c)) or controller._emit())
         show_misses.toggled.connect(lambda c: setattr(controller.state, "show_misses", bool(c)) or controller._emit())
         sens.valueChanged.connect(lambda v: (
