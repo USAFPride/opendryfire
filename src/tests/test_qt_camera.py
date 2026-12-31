@@ -73,6 +73,7 @@ def test_qt_frame_conversion_owns_pixels_and_rejects_wrong_size(app):
 def test_qt_gui_selection_persists_and_missing_id_blocks_preview(app, monkeypatch, tmp_path):
     from opendryfire import artwork, devices, gui
 
+    monkeypatch.setattr(artwork.Path, "home", lambda: tmp_path)
     identifier = qt_camera.encode_device_id(b"sample-one")
     found = [("Sample camera", identifier)]
     monkeypatch.setattr(devices, "list_devices", lambda: [])

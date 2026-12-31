@@ -11,6 +11,8 @@ from opendryfire.target_lock import (
     build_lock,
     lock_from_corners,
     validate_lock_against_camera,
+    validate_lock_against_target,
+    target_geometry_revision,
 )
 from opendryfire.targets import TARGETS, ScaledTarget
 
@@ -94,3 +96,35 @@ def test_build_lock_rejects_size_mismatch(sample_frame):
             width=1280,
             height=720,
         )
+
+
+def test_lock_target_scale_and_geometry_revision_compatibility(sample_frame, scaled_uspsa):
+    lock = build_lock(
+        sample_frame, camera_name="Cam", width=640, height=480,
+        target_key="uspsa", target_scale=scaled_uspsa.scale,
+        geometry_revision=target_geometry_revision(scaled_uspsa),
+    )
+    assert validate_lock_against_target(lock, target_key="uspsa", target=scaled_uspsa) == []
+    restored = TargetLock.from_dict(lock.to_dict())
+    assert restored.target_key == "uspsa"
+    assert restored.target_scale == pytest.approx(scaled_uspsa.scale)
+    assert restored.geometry_revision == lock.geometry_revision
+    other_scale = ScaledTarget(TARGETS["uspsa"], scale=0.3, stand_distance_ft=9.0)
+    assert any("scale" in p for p in validate_lock_against_target(
+        lock, target_key="uspsa", target=other_scale))
+    assert any("selected target" in p for p in validate_lock_against_target(
+        lock, target_key="idpa", target=scaled_uspsa))
+    changed_geometry = ScaledTarget(
+        TARGETS["uspsa"].__class__(**{
+            **TARGETS["uspsa"].__dict__, "width": TARGETS["uspsa"].width + 0.1,
+        }), scale=scaled_uspsa.scale, stand_distance_ft=9.0)
+    assert target_geometry_revision(changed_geometry) != lock.geometry_revision
+    assert any("geometry changed" in p for p in validate_lock_against_target(
+        lock, target_key="uspsa", target=changed_geometry))
+
+
+def test_legacy_lock_without_compatibility_metadata_requires_relock(sample_frame, scaled_uspsa):
+    lock = build_lock(sample_frame, camera_name="Cam", width=640, height=480)
+    assert validate_lock_against_target(
+        lock, target_key="uspsa", target=scaled_uspsa) == [
+            "saved lock lacks target compatibility metadata; re-lock the target"]

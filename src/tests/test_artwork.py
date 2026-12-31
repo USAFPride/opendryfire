@@ -6,8 +6,9 @@ from dataclasses import replace
 import pytest
 
 from opendryfire.artwork import (
-    ArtworkPreset, Dimension, delete_preset, duplicate_preset, list_presets,
-    load_preset, parse_measurement, preset_path, save_preset, validate_source,
+    ArtworkPreset, Dimension, FeatureCheck, delete_preset, duplicate_preset, list_presets,
+    load_preset, parse_measurement, physical_dimension_to_pixels, relative_center_translation,
+    preset_path, save_preset, validate_source,
 )
 from opendryfire.artwork_geometry import ArtworkElement
 
@@ -48,6 +49,56 @@ def test_scale_confirmation_consistency_and_not_to_scale(tmp_path):
                    vertical=Dimension("40 mm", 50, True)).millimetres_per_pixel is None
     with pytest.raises(ValueError, match="require"):
         replace(preset, vertical=None).validate()
+
+
+def test_independent_axis_scale_and_geometry_feature_report_round_trip(tmp_path):
+    preset = _preset(tmp_path)
+    shape = ArtworkElement("head", "rect", ((20, 20), (120, 40)), area_name="head-box")
+    check = FeatureCheck("head-box", "horizontal", "50 mm", ((20, 30), (120, 30)), True)
+    preset = replace(preset, vertical=Dimension("40 mm", 50, True),
+                     geometry=(shape,), feature_checks=(check,), scale_mode="independent")
+    preset.validate()
+    assert preset.millimetres_per_pixel_xy == pytest.approx((0.5, 0.8))
+    assert preset.feature_report()[0]["actual_mm"] == pytest.approx(50)
+    edited = replace(preset, geometry=(replace(shape, points_px=((20, 20), (110, 40))),))
+    assert edited.feature_report()[0]["actual_mm"] == pytest.approx(45)
+    save_preset(preset, tmp_path)
+    loaded = load_preset(preset.name, tmp_path)
+    assert loaded.scale_mode == "independent"
+    assert loaded.feature_checks == (check,)
+    assert loaded.feature_report() == preset.feature_report()
+
+
+def test_legacy_artwork_preset_defaults_to_uniform_without_migration(tmp_path):
+    preset = _preset(tmp_path)
+    data = preset.to_dict()
+    data.pop("feature_checks")
+    data.pop("scale_mode")
+    loaded = ArtworkPreset.from_dict(data)
+    assert loaded.scale_mode == "uniform"
+    assert loaded.feature_checks == ()
+
+
+def test_physical_dimension_conversion_uses_axis_scale():
+    assert physical_dimension_to_pixels("1 in", 0.5) == pytest.approx(50.8)
+    assert physical_dimension_to_pixels("25.4 mm", 0.8) == pytest.approx(31.75)
+    assert relative_center_translation((100, 100), (100, 300), "0", "9", "in", (25.4, 25.4)) == pytest.approx((0, -191.0))
+
+
+def test_independent_axis_conversion_and_signed_translation_round_trip():
+    # X scale is 0.5 mm/px; Y scale is 1 mm/px.
+    scales = (0.5, 1.0)
+    assert physical_dimension_to_pixels("10 mm", scales[0]) == pytest.approx(20)
+    assert physical_dimension_to_pixels("10 mm", scales[1]) == pytest.approx(10)
+    reference = (100.0, 80.0)
+    moving = (160.0, 140.0)
+    # Requested offsets (-10 mm, +20 mm) mean (-20 px, +20 px).
+    delta = relative_center_translation(reference, moving, "-10", "20", "mm", scales)
+    assert delta == pytest.approx((-80.0, -40.0))
+    translated = (moving[0] + delta[0], moving[1] + delta[1])
+    assert translated == pytest.approx((80.0, 100.0))
+    recovered = (translated[0] - reference[0], translated[1] - reference[1])
+    assert (recovered[0] * scales[0], recovered[1] * scales[1]) == pytest.approx((-10, 20))
 
 
 def test_versioned_preset_crud_and_source_fingerprint(tmp_path):

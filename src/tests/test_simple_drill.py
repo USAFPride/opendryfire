@@ -39,12 +39,20 @@ def test_unordered_progress_completes_any_order():
     assert progress.accept("A")[0] is False
 
 
-@pytest.mark.skip(reason='Zone aliases changed; needs update')
 def test_ordered_progress_enforces_sequence():
     drill = parse_drill("2 body + 1 head", ordered=True)
     progress = DrillProgress(drill)
     ok, reason = progress.accept("A-head")
     assert ok is False and "expected" in reason
+    assert progress.hits == ["A-head"]  # An out-of-order miss consumes that slot.
+
+    progress = DrillProgress(drill)
+    assert progress.accept("A")[0] is True
+    assert progress.accept("A")[0] is True
+    ok, reason = progress.accept("A")
+    assert ok is False and "expected A-head" in reason
+    assert progress.hits == ["A", "A", "A"]
+    progress = DrillProgress(drill)
     assert progress.accept("A")[0] is True
     assert progress.accept("A")[0] is True
     assert progress.accept("A-head")[0] is True

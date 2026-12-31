@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from opendryfire.geometry import TargetFrame, azone_reference_points
+from opendryfire.geometry import TargetFrame, azone_reference_points, calibrate_from_head_box
 from opendryfire.plans import load_plan
 from opendryfire.targets import ScaledTarget, TARGETS
 
@@ -81,6 +81,21 @@ def test_primary_centered_frame_offset_round_trips_for_overlays():
                         origin_offset=(0.3, -0.4), target_key="uspsa", scale=0.2)
     point = (123.0, 456.0)
     assert frame.to_image(*frame.to_target(*point)) == pytest.approx(point)
+
+
+def test_idpa_full_size_fifth_click_translation_round_trips():
+    target = ScaledTarget(TARGETS["idpa"], 1.0, 0.0)
+    # IDPA head box is 6 x 6 in; center-to-body-0 separation is
+    # 12.375 - 2 = 10.375 in. At 20 px/in that is 207.5 px.
+    head_image = [(100., 80.), (220., 80.), (220., 200.), (100., 200.)]
+    frame = calibrate_from_head_box(head_image, target, (640, 480))
+    body0_image = (167., 347.5)
+    baseline_homography = frame.homography.copy()
+    frame.origin_offset = frame.to_target(*body0_image)
+    assert frame.to_target(*body0_image) == pytest.approx((0., 0.), abs=1e-9)
+    assert frame.to_image(0., 0.) == pytest.approx(body0_image, abs=1e-7)
+    assert frame.to_image(0., 10.375) == pytest.approx((167., 140.), abs=1e-7)
+    assert frame.homography == pytest.approx(baseline_homography, abs=0.)
 
 
 def test_idpa_primary_center_and_scoring_are_preserved():

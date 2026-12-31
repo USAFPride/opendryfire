@@ -21,10 +21,16 @@ def isolated_gui_state(monkeypatch, tmp_path):
     from opendryfire import devices
     from opendryfire import gui
     from opendryfire import artwork
+    from opendryfire import simple_train, cli, cli_mvp, game_config
+    monkeypatch.setattr(artwork.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(devices, "list_devices", lambda: [])
     monkeypatch.setattr(gui, "gui_prefs_path", lambda: tmp_path / "gui.json")
     monkeypatch.setattr(gui, "sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "artwork-presets")
+    monkeypatch.setattr(simple_train, "ROOT", tmp_path / ".dryfire")
+    monkeypatch.setattr(cli, "ROOT", tmp_path / ".dryfire")
+    monkeypatch.setattr(cli_mvp, "ROOT", tmp_path / ".dryfire")
+    monkeypatch.setattr(game_config, "games_dir", lambda root=None: tmp_path / ".dryfire" / "games")
 
 
 @pytest.fixture(scope="module")
@@ -32,42 +38,6 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_first_run_requires_rendered_preview_before_saving_setup(app, tmp_path):
-    import numpy as np
-
-    from opendryfire.gui_preferences import load_gui_preferences
-
-    window = MainWindow()
-    assert "Camera preview" in window.setup_guide.text()
-    assert not window.verify_preview_button.isEnabled()
-    window.navigate("settings")
-    assert "select a verified camera" in window.setup_steps.text()
-    window.open_preview_button.click()
-    assert window.navigation.currentRow() == 0
-
-    class FrameWorker:
-        error = None
-        width, height, fps = 1280, 720, 60
-        delivery_status = (1280, 720, 30.0)
-        def isRunning(self): return True
-        def latest_frame(self): return np.zeros((20, 30, 3), dtype=np.uint8)
-        def _elapsed(self, event): pass
-
-    window._worker = FrameWorker()
-    window._illumination_session_active = True
-    window._consume_frame()
-    assert "Camera preview: seen" in window.setup_guide.text()
-    assert window.verify_preview_button.isEnabled()
-    window._worker = None
-    window._update_setup_guide()
-    assert not window.verify_preview_button.isEnabled()
-    window._worker = FrameWorker()
-    window.verify_preview_button.click()
-    assert load_gui_preferences(tmp_path / "gui.json").camera_index == 0
-    assert window._setup_needed  # index mapping is checked again on next startup
-    window._worker = None
-    window.close()
 
 
 def test_invalid_preview_configuration_fails_before_camera_open(app):
@@ -178,57 +148,6 @@ def test_top_navigation_stays_accessible_at_reduced_width(app):
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_home_primary_controls_and_preview_use_available_space(app):
-    from opendryfire.artwork_editor import ArtworkEditor
-
-    window = MainWindow()
-    window.resize(900, 600)
-    window.show()
-    app.processEvents()
-    assert not hasattr(window, "home_shape_preview")
-    assert not hasattr(window, "home_image_preview")
-    assert not hasattr(window, "home_details_scroll")
-    assert not hasattr(window, "open_configuration_button")
-    assert not hasattr(window, "open_diagnostics_button")
-    assert not hasattr(window, "home_artwork_button")
-    assert not window.page_scroll_areas["Home"].isAncestorOf(window.camera_index)
-    assert window.page_scroll_areas["Settings"].isAncestorOf(window.camera_index)
-    assert window.page_scroll_areas["Settings"].isAncestorOf(window.discovered_devices)
-    assert window.page_scroll_areas["Settings"].isAncestorOf(window.delivered_format)
-    assert not window.cancel_preview_selection_button.isVisible()
-    assert not window.preview_interaction_status.isVisible()
-    assert "Camera" in window.capture_status.text()
-    assert window.home_reference_status.text().startswith("Library geometry:")
-    assert window.configuration_status.text().startswith("Calibration:")
-    window.camera_index.setValue(7)
-    assert "index" not in window.camera_choice.currentText().lower()
-    assert len(window.findChildren(ArtworkEditor)) == 1
-    assert window.page_scroll_areas["Home"].horizontalScrollBar().maximum() == 0
-    for control in (window.camera_choice, window.refresh_cameras_button,
-                    window.start_button, window.stop_button):
-        assert control.parentWidget() is window.home_preview_host.parentWidget()
-        assert control.geometry().bottom() < window.home_preview_host.geometry().top()
-    assert not window.page_scroll_areas["Home"].isAncestorOf(window.live_events_start_button)
-    assert window.page_scroll_areas["Play"].isAncestorOf(window.live_events_start_button)
-    assert window.page_scroll_areas["Home"].verticalScrollBar().value() == 0
-    assert window.preview.geometry().bottom() <= window.page_scroll_areas["Home"].viewport().height()
-    window.zoom_in_button.click()
-    assert window.preview.zoom > 1
-    window.zoom_reset_button.click()
-    assert window.preview.zoom == 1
-    window.pan_mode_button.click()
-    assert window.preview.pan_mode
-    window.pan_mode_button.click()
-    assert not window.preview.pan_mode
-    initial_height = window.preview.height()
-    window.resize(1200, 850)
-    app.processEvents()
-    assert window.preview.height() > initial_height
-    window.resize(900, 600)
-    app.processEvents()
-    assert window.preview.height() <= initial_height + 1
-    window.close()
 
 
 def test_preview_zoom_pan_reset_only_change_display_mapping(app):
@@ -273,6 +192,41 @@ def test_preview_zoom_pan_reset_only_change_display_mapping(app):
     preview.close()
 
 
+def test_preview_click_coordinates_remain_camera_pixels_across_zoom_and_pan(app):
+    import numpy as np
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from opendryfire.gui import CalibrationPreview
+
+    preview = CalibrationPreview()
+    preview.resize(640, 480)
+    preview.show()
+    preview.set_frame(np.zeros((480, 640, 3), np.uint8))
+    points = []
+    preview.point_selected.connect(lambda x, y: points.append((x, y)))
+    for zoom, pan, widget_point in (
+        (1.0, (0.5, 0.5), QPoint(100, 120)),
+        (2.0, (0.5, 0.5), QPoint(320, 240)),
+        (2.0, (0.65, 0.4), QPoint(240, 180)),
+        (3.0, (0.3, 0.7), QPoint(400, 300)),
+    ):
+        preview.reset_view()
+        preview.zoom = zoom
+        preview.pan_center = pan
+        preview._redraw()
+        left, top, crop_w, crop_h = preview._viewport_bounds()
+        pixmap = preview.pixmap()
+        scale = min(preview.width() / pixmap.width(), preview.height() / pixmap.height())
+        shown_w, shown_h = pixmap.width() * scale, pixmap.height() * scale
+        pad_x, pad_y = (preview.width() - shown_w) / 2, (preview.height() - shown_h) / 2
+        expected = (left + (widget_point.x() - pad_x) / scale * crop_w / pixmap.width(),
+                    top + (widget_point.y() - pad_y) / scale * crop_h / pixmap.height())
+        QTest.mouseClick(preview, Qt.MouseButton.LeftButton, pos=widget_point)
+        assert points[-1] == pytest.approx(expected, abs=1.0)
+        assert 0 <= points[-1][0] < 640 and 0 <= points[-1][1] < 480
+    preview.close()
+
+
 def test_gui_backup_restore_rejects_invalid_file_without_changing_settings(
         app, tmp_path):
     from opendryfire.gui_preferences import load_gui_preferences
@@ -312,96 +266,12 @@ def test_gui_restore_rejects_platform_incompatible_backup(app, monkeypatch, tmp_
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_main_window_has_placeholder_navigation_and_switches_pages(app):
-    window = MainWindow()
-    assert window.navigation.count() == len(PAGES) == 6
-    assert [window.navigation.item(i).text() for i in range(6)] == [p[0] for p in PAGES]
-    window.navigation.setCurrentRow(3)
-    assert window.pages.currentIndex() == 3
-    label = window.pages.currentWidget().findChild(QLabel, "pageDescription")
-    assert label.text() == PAGES[3][1]
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_named_destinations_share_one_preview_and_keep_recording_on_play(app):
-    from opendryfire.gui import PAGE_IDS, CalibrationPreview
-
-    window = MainWindow()
-    assert tuple(PAGE_IDS) == ("home", "play", "target_library", "game_library", "results", "settings")
-    assert window.live_preview is window.preview
-    assert len(window.findChildren(CalibrationPreview)) == 1
-    assert window.home_start_recording_button is window.live_events_start_button
-    window.navigate("settings")
-    assert window.pages.currentIndex() == PAGE_IDS["settings"]
-    window.navigate("play")
-    window._start_home_recording()
-    assert window.pages.currentIndex() == PAGE_IDS["play"]
-    assert not window._live_events_active
-    assert "confirm the live image" in window.live_event_status.text()
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_home_play_navigation_keeps_selection_and_preview_state(app):
-    import numpy as np
-    from opendryfire.gui import PAGE_IDS
-
-    window = MainWindow()
-    window.resize(900, 600)
-    window.show()
-    app.processEvents()
-    window.home_reference.setCurrentIndex(window.home_reference.findData("builtin:b8"))
-    window.camera_index.setValue(7)
-    preview = window.preview
-    preview.set_frame(np.zeros((240, 320, 3), np.uint8))
-    preview.zoom_by(2)
-    preview.pan_by(0.1, 0.05)
-    view = preview._viewport_bounds()
-    assert window.page_scroll_areas["Home"].verticalScrollBar().maximum() == 0
-    window.navigate("play")
-    app.processEvents()
-    assert window.pages.currentIndex() == PAGE_IDS["play"]
-    assert preview.parentWidget() is window.play_preview_host
-    for control in (window.live_events_start_button, window.live_events_stop_button,
-                    window.session_start_button, window.session_clock_status,
-                    window.live_event_count, window.live_event_history):
-        assert window.page_scroll_areas["Play"].isAncestorOf(control)
-        assert not window.page_scroll_areas["Home"].isAncestorOf(control)
-    assert window.page_scroll_areas["Play"].verticalScrollBar().maximum() == 0
-    assert preview._viewport_bounds() == view
-    window.navigate("target_library")
-    window.navigate("home")
-    app.processEvents()
-    assert window.preview is preview
-    assert preview.parentWidget() is window.home_preview_host
-    assert preview._viewport_bounds() == view
-    assert window.home_reference.currentData() == "builtin:b8"
-    assert window.camera_index.value() == 7
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_home_and_play_remain_usable_at_reduced_window_size(app):
-    window = MainWindow()
-    window.resize(400, 400)
-    window.show()
-    app.processEvents()
-    assert window.size().width() == 400
-    assert window.size().height() == 400
-    for page_id, control in (("home", window.start_button),
-                             ("play", window.live_events_start_button)):
-        window.navigate(page_id)
-        app.processEvents()
-        scroll = window.page_scroll_areas[window.navigation.currentItem().text()]
-        assert scroll.horizontalScrollBar().maximum() == 0
-        scroll.ensureWidgetVisible(control)
-        app.processEvents()
-        assert control.isVisible()
-        assert window.preview.isVisible()
-    assert window.navigation.horizontalScrollBar().maximum() > 0
-    window.close()
 
 
 def test_left_pan_mode_drags_by_displayed_crop_width(app):
@@ -473,84 +343,8 @@ def test_unified_gui_selections_override_stale_legacy_files(app, tmp_path):
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_diagnostics_page_shows_versions_capture_metrics_and_recent_logs(app, caplog):
-    import logging
-    from opendryfire import gui
-    caplog.set_level("INFO", logger="opendryfire.gui")
-
-    window = MainWindow()
-    assert "OpenDryFire" in window.diagnostic_versions.text()
-    assert "OpenCV" in window.diagnostic_versions.text()
-    assert "No preview session" in window.diagnostic_capture.text()
-
-    class Worker:
-        index = 3
-        width, height, fps = 1920, 1080, 30
-        actual_backend = "DSHOW"
-        delivery_status = (1920, 1080, 29.9)
-        startup_duration = 0.934
-        read_failures_total = 2
-        error = None
-        def latest_frame(self): return None
-        def isRunning(self): return False
-        def wait(self): return True
-
-    worker = Worker()
-    window._worker = worker
-    window._illumination_session_active = True
-    gui._LOG.info("Preview worker opening camera index %s", 3)
-    window.navigation.setCurrentRow(5)
-    text = window.diagnostic_capture.text()
-    assert "Camera index: 3" in text
-    assert "Status: Idle" in text
-    assert "Backend: DSHOW" in text
-    assert "Requested: 1920×1080 at 30 FPS" in text
-    assert "1920×1080" in text
-    assert "29.9 FPS" in text
-    assert "0.934 s" in text
-    assert "Read failures: 2" in text
-    assert "Preview worker opening camera index 3" in window.diagnostic_logs.toPlainText()
-    window._worker_finished(worker)
-    assert "Read failures: 2" in window.diagnostic_capture.text()
-    assert "Status: Stopped" in window.diagnostic_capture.text()
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_diagnostics_refresh_only_on_selected_page_and_retains_final_stats(app):
-    window = MainWindow()
-    assert not window._diagnostics_timer.isActive()
-
-    class Worker:
-        index = 1
-        width, height, fps = 1280, 720, 30
-        actual_backend = "MSMF"
-        delivery_status = (1280, 720, 24.0)
-        startup_duration = 1.2
-        read_failures_total = 0
-        error = None
-        def latest_frame(self): return None
-        def isRunning(self): return False
-        def wait(self): return True
-
-    worker = Worker()
-    window._worker = worker
-    window._refresh_diagnostics()
-    assert "No preview session" in window.diagnostic_capture.text()
-    window.navigation.setCurrentRow(5)
-    assert window._diagnostics_timer.isActive()
-    assert "24.0 FPS" in window.diagnostic_capture.text()
-    window.navigation.setCurrentRow(0)
-    assert not window._diagnostics_timer.isActive()
-    worker.read_failures_total = 3
-    window._refresh_diagnostics()
-    assert "Read failures: 0" in window.diagnostic_capture.text()
-    window._worker_finished(worker)
-    window.navigation.setCurrentRow(5)
-    assert "Status: Stopped" in window.diagnostic_capture.text()
-    assert "Read failures: 3" in window.diagnostic_capture.text()
-    window.close()
 
 
 def test_illumination_analyzer_reports_brightness_variation_and_bounded_history():
@@ -570,41 +364,6 @@ def test_illumination_analyzer_reports_brightness_variation_and_bounded_history(
     assert not analyzer.history and analyzer.peak_brightness is None
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_illumination_view_tracks_delivered_frames_and_read_failures(app):
-    import numpy as np
-    window = MainWindow()
-
-    class Worker:
-        index = 0
-        width, height, fps = 640, 480, 30
-        actual_backend = "MSMF"
-        delivery_status = (640, 480, 30.0)
-        startup_duration = 0.5
-        read_failures_total = 2
-        error = None
-        def __init__(self):
-            self.pending = [np.full((40, 60, 3), value, np.uint8) for value in (30, 120)]
-            self.events = []
-        def latest_frame(self):
-            return self.pending.pop(0) if self.pending else None
-        def _elapsed(self, event): self.events.append(event)
-        def isRunning(self): return True
-
-    worker = Worker()
-    window._worker = worker
-    window._illumination_session_active = True
-    window.navigation.setCurrentRow(5)
-    window._consume_frame()
-    window._consume_frame()
-    window._refresh_diagnostics()
-    assert "120.0/255" in window.illumination_current.text()
-    assert "120.0/255" in window.illumination_peak.text()
-    assert "90.0/255" in window.illumination_variation.text()
-    assert "frame-read failures: 2" in window.illumination_timestamps.text()
-    assert "Capture timestamps (monotonic seconds" in window.illumination_timestamps.text()
-    window._worker = None
-    window.close()
 
 
 def test_session_browser_empty_state_and_open_saved_synthetic_record(app, tmp_path):
@@ -769,44 +528,6 @@ def test_multiple_calibration_profiles_save_load_replace_cancel_and_restart(
     final_restart.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_home_reference_selection_restores_and_links_to_workflow(app, monkeypatch, tmp_path):
-    from PySide6.QtGui import QImage
-    from opendryfire import artwork
-
-    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "presets")
-    image_path = tmp_path / "reference.png"
-    image = QImage(100, 50, QImage.Format.Format_RGB32)
-    image.fill(0xFF445566)
-    assert image.save(str(image_path))
-    preset = artwork.ArtworkPreset(
-        "Plan view", str(image_path.resolve()), artwork.validate_source(image_path, 100, 50),
-        (100, 50), True)
-    artwork.save_preset(preset)
-    first = MainWindow()
-    first.show()
-    assert first.navigation.item(0).text() == "Home"
-    assert first.navigation.item(2).text() == "Target Library"
-    assert first.home_reference.itemText(0) == "Built-in targets"
-    assert first.home_reference.itemText(3) == "Imported targets"
-    assert first.home_reference.model().item(0).isEnabled() is False
-    assert first.home_reference.model().item(3).isEnabled() is False
-    first.home_reference.setCurrentIndex(first.home_reference.findData("preset:Plan view"))
-    assert "artwork 'Plan view'" in first.home_reference_status.text()
-    assert not hasattr(first, "home_image_preview")
-    assert not hasattr(first, "home_shape_preview")
-    first.navigate("target_library")
-    assert first.navigation.currentRow() == 2
-    first.navigate("settings")
-    first.open_preview_button.click()
-    assert first.navigation.currentRow() == 0
-    first.close()
-    second = MainWindow()
-    assert second.home_reference.currentData() == "preset:Plan view"
-    assert "artwork 'Plan view'" in second.home_reference_status.text()
-    second.home_reference.setCurrentIndex(second.home_reference.findData("builtin:b8"))
-    assert "Library geometry:" in second.home_reference_status.text()
-    second.close()
 
 
 def test_camera_refresh_preserves_explicit_selection_and_numeric_fallback(
@@ -848,28 +569,6 @@ def test_camera_refresh_preserves_explicit_selection_and_numeric_fallback(
     third.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_verified_camera_identity_restores_only_when_stable_id_matches(app, monkeypatch):
-    from opendryfire import devices
-
-    found = [devices.VideoDevice(3, "Named camera", stable_id="device-a")]
-    monkeypatch.setattr(devices, "list_devices", lambda: found)
-    first = MainWindow()
-    first.camera_choice.setCurrentIndex(first.camera_choice.findData(3))
-    first.close()
-    second = MainWindow()
-    assert second.camera_choice.currentData() == 3
-    assert "Named camera" in second.camera_choice.currentText()
-    found[:] = [devices.VideoDevice(3, "Named camera", stable_id="device-b")]
-    second.refresh_camera_devices()
-    assert second.camera_choice.currentData() == "missing"
-    assert not second.start_button.isEnabled()
-    second.close()
-    third = MainWindow()
-    assert third.camera_choice.currentData() == "missing"
-    assert third.camera_index.value() == 3
-    assert "no longer verified" in third.discovered_devices.text()
-    third.close()
 
 
 def test_duplicate_camera_names_keep_distinct_identity_and_block_reordered_mapping(
@@ -1056,136 +755,10 @@ def test_calibration_maps_independent_rectangular_grid_points(perspective):
             + (perturbed[1] - independent[4][1]) ** 2) ** 0.5 > 0.005
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_gui_grid_verification_reports_independent_point_errors_and_resolution_state(
-        app, monkeypatch, tmp_path):
-    import numpy as np
-    from PySide6.QtCore import Qt, QPoint
-    from PySide6.QtTest import QTest
-    from opendryfire import gui
-
-    frame, independent, project = _perspective_grid_frame()
-    profile_path = tmp_path / "calibration" / "grid.json"
-    frame.save(profile_path)
-    monkeypatch.setattr(gui, "calibration_path",
-                        lambda root=None, name="default": profile_path)
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    window.calibration_profile.setCurrentText("grid")
-    window.load_calibration_button.click()
-    assert not window._calibration_compatible
-    assert "Unverified" in window.calibration_compatibility.text()
-    assert "Selected capture request" in window.calibration_compatibility.text()
-    assert not window.verify_reference_button.isEnabled()
-
-    class FrameWorker:
-        error = None
-        delivery_status = (640, 480, 30.0)
-        width, height, fps = 640, 480, 30
-        read_failures_total = 0
-        def latest_frame(self): return np.zeros((480, 640, 3), dtype=np.uint8)
-        def isRunning(self): return True
-        def _elapsed(self, _event): pass
-
-    window._worker = FrameWorker()
-    window._consume_frame()
-    window._capture_state = "Capturing"
-    assert window._calibration_compatible
-    assert "640×480" in window.calibration_compatibility.text()
-    window.preview.resize(320, 240)
-    app.processEvents()
-    assert window._delivered_frame_size == (640, 480)
-    assert window._calibration_compatible
-    assert window.verify_reference_button.isEnabled()
-
-    known_x, known_y, pixel_x, pixel_y = independent[4]
-    window.verification_x.setValue(known_x)
-    window.verification_y.setValue(known_y)
-    window.verify_reference_button.click()
-    assert window.navigation.currentRow() == 0
-    assert window._verification_capture_active
-    assert window.cancel_preview_selection_button.isEnabled()
-    assert "Independent reference selection active" in window.preview_interaction_status.text()
-    pixmap = window.preview.pixmap()
-    scale = min(window.preview.width() / pixmap.width(),
-                window.preview.height() / pixmap.height())
-    left = (window.preview.width() - pixmap.width() * scale) / 2
-    top = (window.preview.height() - pixmap.height() * scale) / 2
-    click = QPoint(round(left + pixel_x * pixmap.width() * scale / 640),
-                   round(top + pixel_y * pixmap.height() * scale / 480))
-    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
-    assert "Independent points: 1" in window.verification_results.toPlainText()
-    assert "RMS error" in window.verification_results.toPlainText()
-    assert window.calibration_grid_preview.references
-    assert window._verification_results[0][6] < 0.01
-    assert window.calibration_grid_preview.grab().toImage().isNull() is False
-    assert window.navigation.currentRow() == 5
-    assert not window._verification_capture_active
-    assert "Recorded independent point" in window.preview_interaction_status.text()
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_configuration_links_and_verification_live_on_diagnostics(app):
-    window = MainWindow()
-    window.show()
-    assert window.page_scroll_areas["Settings"].widget().isAncestorOf(
-        window.verification_group)
-    assert "Calibration: none" in window.configuration_status.text()
-    window.navigate("target_library")
-    assert window.navigation.currentRow() == 2
-    assert window.artwork_editor.isVisible()
-    window.navigate("settings")
-    assert window.calibration_profile.isVisible()
-    window.open_preview_button.click()
-    assert window.navigation.currentRow() == 0
-    window.navigate("settings")
-    assert window.navigation.currentRow() == 5
-    assert window.verification_group.isVisible()
-    assert "no calibration profile loaded" in window.diagnostics_setup_status.text().lower()
-    window.diagnostics_open_profiles_button.click()
-    assert window.navigation.currentRow() == 5
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_reference_selection_cancel_restores_verification_page(app, monkeypatch, tmp_path):
-    import numpy as np
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from opendryfire import gui
-    from opendryfire.geometry import TargetFrame
-
-    profile_path = tmp_path / "calibration" / "profile.json"
-    TargetFrame(np.eye(3), "fixture", (640, 480),
-                target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.))).save(profile_path)
-    monkeypatch.setattr(gui, "calibration_path",
-                        lambda root=None, name="default": profile_path)
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    window._delivered_frame_size = (640, 480)
-    window.load_calibration()
-    window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
-
-    class ActiveWorker:
-        def isRunning(self): return True
-
-    window._worker = ActiveWorker()
-    window._capture_state = "Capturing"
-    QTest.mouseClick(window.verify_reference_button, Qt.MouseButton.LeftButton)
-    assert window.navigation.currentRow() == 0
-    assert window._verification_capture_active
-    assert "Independent reference selection active" in window.preview_interaction_status.text()
-    QTest.mouseClick(window.cancel_preview_selection_button, Qt.MouseButton.LeftButton)
-    assert window.navigation.currentRow() == 5
-    assert not window._verification_capture_active
-    assert window._verification_results == []
-    assert "cancelled; no point was added" in window.calibration_status.text()
-    window._worker = None
-    window.close()
 
 
 def test_reference_selection_reports_inactive_camera_without_navigation(app, monkeypatch, tmp_path):
@@ -1213,56 +786,6 @@ def test_reference_selection_reports_inactive_camera_without_navigation(app, mon
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_device_settings_controls_are_scroll_accessible_in_constrained_window(app):
-    from PySide6.QtCore import QPoint, QRect
-
-    window = MainWindow()
-    window.resize(620, 400)
-    window.show()
-    app.processEvents()
-    assert window.width() == 620
-    assert window.height() == 400
-    page_controls = (
-        (0, (window.preview, window.camera_choice, window.refresh_cameras_button,
-             window.start_button, window.stop_button)),
-        (1, (window.preview, window.live_events_start_button,
-             window.live_events_stop_button, window.session_start_button,
-             window.live_event_history)),
-        (5, (window.calibration_profile, window.load_calibration_button,
-             window.save_calibration_button, window.begin_calibration_button,
-             window.cancel_calibration_button, window.calibration_compatibility,
-             window.verification_x, window.verification_y,
-             window.verify_reference_button, window.calibration_grid_preview,
-             window.verification_results)),
-    )
-    for page_index, controls in page_controls:
-        window.navigation.setCurrentRow(page_index)
-        app.processEvents()
-        scroll = window.page_scroll_areas[window.navigation.item(page_index).text()]
-        assert scroll.isVisible() and scroll.widgetResizable()
-        if page_index == 5:
-            assert scroll.verticalScrollBar().maximum() > 0
-        for control in controls:
-            scroll.ensureWidgetVisible(control)
-            app.processEvents()
-            top_left = control.mapTo(scroll.viewport(), QPoint(0, 0))
-            visible = QRect(top_left, control.size()).intersected(scroll.viewport().rect())
-            assert control.isVisible() and not visible.isEmpty(), control.objectName()
-    window.navigate("home")
-    assert not hasattr(window, "home_details_scroll")
-    for control in (window.verify_preview_button, window.home_reference_status,
-                    window.setup_guide):
-        assert control.isVisible()
-    diagnostics_content = window.page_scroll_areas["Settings"].widget()
-    grid_top = window.calibration_grid_preview.mapTo(
-        diagnostics_content, QPoint(0, 0))
-    result_top = window.verification_results.mapTo(
-        diagnostics_content, QPoint(0, 0))
-    grid_rect = QRect(grid_top, window.calibration_grid_preview.size())
-    result_rect = QRect(result_top, window.verification_results.size())
-    assert grid_rect.bottom() < result_rect.top()
-    window.close()
 
 
 def test_reference_grid_distinguishes_expected_mapped_and_error_connector(app):
@@ -1288,323 +811,18 @@ def test_reference_grid_distinguishes_expected_mapped_and_error_connector(app):
     grid.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_reference_grid_marks_outside_points_and_clear_button_resets_results(
-        app, monkeypatch, tmp_path):
-    import numpy as np
-    from PySide6.QtCore import Qt, QPoint
-    from PySide6.QtTest import QTest
-    from opendryfire import gui
-    from opendryfire.geometry import TargetFrame
-
-    profile_path = tmp_path / "calibration" / "grid.json"
-    frame = TargetFrame(
-        np.asarray(((1 / 640, 0., 0.), (0., -1 / 480, 1.), (0., 0., 1.))),
-        "grid fixture", (640, 480), target_key="generic-playfield",
-        target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.)),
-    )
-    frame.save(profile_path)
-    monkeypatch.setattr(gui, "calibration_path",
-                        lambda root=None, name="default": profile_path)
-    window = MainWindow()
-    window.show()
-    window.navigation.setCurrentRow(2)
-    window._delivered_frame_size = (640, 480)
-    window.calibration_profile.setCurrentText("grid")
-    window.load_calibration_button.click()
-    window.preview.set_frame(np.zeros((480, 640, 3), dtype=np.uint8))
-    window.navigation.setCurrentRow(5)
-    window.page_scroll_areas["Settings"].ensureWidgetVisible(
-        window.calibration_grid_preview)
-    app.processEvents()
-
-    expected_grid_point = window.calibration_grid_preview.point_for_coordinates(0.3, 0.7)
-    QTest.mouseClick(window.calibration_grid_preview, Qt.MouseButton.LeftButton,
-                     pos=QPoint(round(expected_grid_point.x()), round(expected_grid_point.y())))
-    assert window.verification_x.value() == pytest.approx(0.3, abs=0.01)
-    assert window.verification_y.value() == pytest.approx(0.7, abs=0.01)
-    assert "Expected grid coordinate selected" in window.verification_pick_status.text()
-    assert "Expected reference" in window.calibration_grid_legend.text()
-    assert "Mapped camera point" in window.calibration_grid_legend.text()
-    assert "connector" in window.calibration_grid_legend.text()
-    assert "outside grid" in window.calibration_grid_legend.text()
-
-    class ActiveWorker:
-        def isRunning(self): return True
-
-    window._worker = ActiveWorker()
-    window._capture_state = "Capturing"
-    window.verify_reference_button.click()
-    assert window.navigation.currentRow() == 0
-    pixmap = window.preview.pixmap()
-    scale = min(window.preview.width() / pixmap.width(),
-                window.preview.height() / pixmap.height())
-    left = (window.preview.width() - pixmap.width() * scale) / 2
-    top = (window.preview.height() - pixmap.height() * scale) / 2
-    click = QPoint(round(left + 192 * pixmap.width() * scale / 640),
-                   round(top + 144 * pixmap.height() * scale / 480))
-    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton, pos=click)
-    assert len(window._verification_results) == 1
-    assert window.navigation.currentRow() == 5
-
-    window._verification_results[0] = (192., 144., 0.5, 0.5, 1.25, -0.2, 1.0)
-    window.calibration_grid_preview.set_verification(frame, window._verification_results)
-    assert window.calibration_grid_preview.out_of_bounds_indices == (1,)
-    out_of_bounds_image = window.calibration_grid_preview.grab().toImage()
-    assert any(
-        (lambda color: color.red() > 200 and 90 < color.green() < 200
-         and color.blue() < 80)(out_of_bounds_image.pixelColor(x, y))
-        for y in range(out_of_bounds_image.height())
-        for x in range(out_of_bounds_image.width())
-    )
-    window._record_reference_verification(192., 144.)
-    assert "MAPPED POINT OUTSIDE GRID BOUNDS" in window.verification_results.toPlainText()
-    assert "outside grid bounds: 1" in window.verification_results.toPlainText()
-    window.clear_verification_button.click()
-    assert window._verification_results == []
-    assert window.verification_results.toPlainText() == ""
-    assert window.calibration_grid_preview.references == ()
-    assert window.calibration_grid_preview.out_of_bounds_indices == ()
-    assert "cleared" in window.verification_pick_status.text()
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_incompatible_capture_resolution_disables_calibration_verification(
-        app, monkeypatch, tmp_path):
-    import numpy as np
-    from opendryfire import gui
-    from opendryfire.geometry import TargetFrame
-
-    profile_path = tmp_path / "calibration" / "profile.json"
-    TargetFrame(np.eye(3), "640x480 fixture", (640, 480),
-                target_points=((0., 0.), (1., 0.), (1., 1.), (0., 1.))).save(profile_path)
-    monkeypatch.setattr(gui, "calibration_path",
-                        lambda root=None, name="default": profile_path)
-    window = MainWindow()
-    window.calibration_profile.setCurrentText("profile")
-    window.load_calibration()
-
-    class FrameWorker:
-        error = None
-        delivery_status = (800, 600, 30.0)
-        width, height, fps = 800, 600, 30
-        read_failures_total = 0
-        frames = [np.zeros((600, 800, 3), dtype=np.uint8),
-                  np.zeros((480, 640, 3), dtype=np.uint8),
-                  np.zeros((600, 800, 3), dtype=np.uint8)]
-        def latest_frame(self): return self.frames.pop(0) if self.frames else None
-        def _elapsed(self, _event): pass
-
-    window._worker = FrameWorker()
-    window._consume_frame()
-    assert not window._calibration_compatible
-    assert not window.verify_reference_button.isEnabled()
-    assert "Incompatible calibration" in window.calibration_compatibility.text()
-    assert "640x480" in window.calibration_compatibility.text()
-    assert "800x600" in window.calibration_compatibility.text()
-    window._consume_frame()
-    assert window._calibration_compatible
-    assert window.verify_reference_button.isEnabled()
-    window.preview.resize(320, 240)
-    app.processEvents()
-    assert window._delivered_frame_size == (640, 480)
-    assert window._calibration_compatible
-    window._consume_frame()
-    assert not window._calibration_compatible
-    class SyntheticDetector:
-        def push(self, _frame, _timestamp):
-            return type("Optical", (), {"x": 15.0, "y": 20.0, "t_first": 1.0})()
-    window._optical_detector = SyntheticDetector()
-    window._process_optical_frame(np.zeros((600, 800, 3), dtype=np.uint8), 1.0)
-    event_text = window.live_event_history.toPlainText()
-    assert "pixel=(15.0,20.0)" in event_text
-    assert "playfield=" not in event_text
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_interactive_playfield_calibration_confirms_maps_and_persists(app, monkeypatch, tmp_path):
-    import numpy as np
-    from opendryfire import gui
-    from opendryfire.geometry import TargetFrame
-
-    path = tmp_path / "calibration" / "arcade.json"
-    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": path)
-    window = MainWindow()
-    window._worker = object()  # Models the already-open shared preview worker.
-    window.preview.setPixmap(gui.QPixmap(640, 480))
-    window.preview.source_size = (640, 480)
-    window.begin_calibration()
-    corners = ((100, 80), (500, 80), (500, 400), (100, 400))
-    for x, y in corners:
-        window._calibration_point_clicked(x, y)
-    assert window.confirm_calibration_button.isEnabled()
-    assert "pixel (100.0, 80.0) -> (0.000, 0.000)" in window.calibration_detail.toPlainText()
-    window.confirm_calibration()
-    assert window.save_calibration()
-    saved = TargetFrame.load(path)
-    assert saved.image_size == (640, 480)
-    assert saved.to_target(300, 240) == pytest.approx((0.5, 0.5))
-    assert saved.target_key == "generic-playfield"
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_interactive_calibration_cancel_and_invalid_geometry_do_not_persist(app, monkeypatch, tmp_path):
-    import numpy as np
-    from opendryfire import gui
-
-    path = tmp_path / "calibration" / "default.json"
-    path.parent.mkdir(parents=True)
-    path.write_text('{"original":true}', encoding="utf-8")
-    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": path)
-    window = MainWindow()
-    window._worker = object()
-    window.preview.setPixmap(gui.QPixmap(640, 480))
-    window.preview.source_size = (640, 480)
-    window.begin_calibration()
-    for point in ((20, 20), (620, 20), (620, 460), (20, 460)):
-        window._calibration_point_clicked(*point)
-    window.cancel_calibration()
-    assert path.read_text(encoding="utf-8") == '{"original":true}'
-    assert window._calibration_draft is None
-
-    window.begin_calibration()
-    for point in ((10, 10), (20, 20), (30, 30), (40, 40)):
-        window._calibration_point_clicked(*point)
-    assert not window.confirm_calibration_button.isEnabled()
-    assert "Invalid playfield geometry" in window.calibration_status.text()
-    assert path.read_text(encoding="utf-8") == '{"original":true}'
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_calibration_button_activates_visible_selection_on_live_preview(app):
-    from PySide6.QtCore import Qt, QPoint
-    from PySide6.QtTest import QTest
-    from opendryfire import gui
-
-    class ActiveWorker:
-        error = None
-        def isRunning(self): return True
-        def latest_frame(self): return None
-
-    window = MainWindow()
-    window.show()
-    window._worker = ActiveWorker()
-    window.preview.source_size = (640, 480)
-    window.preview.setPixmap(gui.QPixmap(640, 480))
-    window.pan_mode_button.click()
-    assert window.preview.pan_mode
-    window.navigation.setCurrentRow(2)
-    assert window.begin_calibration_button.isEnabled()
-
-    # Exercise the connected widget signal while a mocked camera worker owns capture.
-    QTest.mouseClick(window.begin_calibration_button, Qt.MouseButton.LeftButton)
-    app.processEvents()
-    assert window.navigation.currentRow() == 0
-    assert window.cancel_calibration_button.isEnabled()
-    assert window.cancel_preview_selection_button.isVisible()
-    assert window.preview_interaction_status.isVisible()
-    assert not window.preview.pan_mode
-    assert "Playfield calibration active" in window.statusBar().currentMessage()
-    assert "Calibration selection active" in window.preview.toolTip()
-
-    # A normal preview refresh must not remove the visible mode indicators.
-    window._consume_frame()
-    assert "Playfield calibration active" in window.statusBar().currentMessage()
-    QTest.mouseClick(window.preview, Qt.MouseButton.LeftButton,
-                     pos=QPoint(window.preview.width() // 2, window.preview.height() // 2))
-    assert len(window._calibration_points) == 1
-    assert "Selected corner 1/4" in window.statusBar().currentMessage()
-    window.cancel_calibration()
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_events_actual_start_control_opens_one_camera_and_renders_shared_frames(app, monkeypatch):
-    import numpy as np
-    from opendryfire import gui
-    opens = []
-    class FakeWorker(QObject):
-        finished = Signal()
-        error = None
-        def __init__(self, index=0, *args, **kwargs):
-            super().__init__(); opens.append(index); self.running = False
-            self.frames = [np.full((48, 64, 3), 80, np.uint8)]
-            self.delivery_status = (64, 48, 30.0)
-            self.width, self.height, self.fps = 64, 48, 30
-            self.startup_duration = 0.1; self.read_failures_total = 0
-        def start(self): self.running = True
-        def isRunning(self): return self.running
-        def latest_frame(self): return self.frames.pop(0) if self.frames else None
-        def stop(self): self.running = False
-        def _elapsed(self, event): pass
-
-    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
-    window = MainWindow()
-    window.navigate("home")
-    window.start_live_events()
-    assert len(opens) == 1 and window._worker is not None
-    assert window._live_events_active
-    assert "Starting:" in window.live_event_status.text()
-    window._capture_state = "Capturing"
-    window._consume_frame()
-    assert window.live_preview.pixmap() is not None
-    assert "Running:" in window.live_event_status.text()
-    window.stop_live_events()
-    assert "Stopping" in window.live_event_status.text()
-    if window._input_event_worker is not None:
-        window._input_event_worker.stop()
-        window._input_event_worker.wait(1000)
-    window._worker = None
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_events_actual_start_reuses_existing_camera_worker(app, monkeypatch):
-    from opendryfire import gui
-    constructions = []
-    class FakeWorker(QObject):
-        finished = Signal()
-        error = None
-        def __init__(self, *args, **kwargs):
-            super().__init__(); constructions.append(1); self.running = True
-        def start(self): self.running = True
-        def isRunning(self): return self.running
-        def latest_frame(self): return None
-        def stop(self): self.running = False
-        def _elapsed(self, event): pass
-
-    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
-    window = MainWindow()
-    window.navigate("play")
-    active_camera = FakeWorker()
-    window._worker = active_camera
-    window._capture_state = "Capturing"
-    window.home_start_recording_button.click()
-    assert not window._live_events_active
-    window._setup_frame_seen = True
-    window.home_start_recording_button.click()
-    assert len(constructions) == 1
-    assert window._worker is active_camera and window._live_events_active
-    assert window.navigation.currentRow() == 1
-    assert "reusing the active camera" in window.live_event_status.text()
-    window.stop_live_events()
-    assert window._worker is active_camera
-    assert window.navigation.currentRow() == 1
-    assert window._preview_timer.isActive()
-    if window._input_event_worker is not None:
-        window._input_event_worker.stop()
-        window._input_event_worker.wait(1000)
-    window._worker = None
-    window.close()
 
 
 def test_calibration_markers_survive_preview_refresh_and_cancel_clears_them(app):
@@ -1660,44 +878,8 @@ def test_session_cancel_clears_detail_and_reporting(app, tmp_path):
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_optical_input_maps_detector_event_through_loaded_calibration(app, monkeypatch):
-    import numpy as np
-    from opendryfire import gui
-
-    class SyntheticDetector:
-        def push(self, frame, timestamp):
-            return type("Optical", (), {"x": 12.0, "y": 8.0, "t_first": 4.25})()
-
-    window = MainWindow()
-    window._optical_detector = SyntheticDetector()
-    window._loaded_calibration = gui.TargetFrame(
-        homography=np.array([[0.5, 0, 0], [0, -0.25, 0], [0, 0, 1.0]]),
-        reference="synthetic", image_size=(640, 480))
-    window._delivered_frame_size = (640, 480)
-    window._update_calibration_compatibility()
-    window._process_optical_frame(np.zeros((480, 640, 3), dtype=np.uint8), 4.25)
-    shown = window.live_event_history.toPlainText()
-    assert "optical_flash" in shown
-    assert "pixel=(12.0,8.0)" in shown
-    assert "playfield=(6.00,-2.00) in" in shown
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_events_show_synthetic_timestamped_history_and_clear(app):
-    window = MainWindow()
-    window.record_input_event(InputEvent("synthetic_press", 12.345, "fixture event"))
-    window.record_input_event(InputEvent("synthetic_release", 12.678))
-    assert window._live_event_count == 2
-    assert "Event count: 2" == window.live_event_count.text()
-    history = window.live_event_history.toPlainText()
-    assert "12.345 | synthetic_press | fixture event" in history
-    assert "12.678 | synthetic_release" in history
-    window.clear_live_events()
-    assert window._live_event_count == 0
-    assert window.live_event_history.toPlainText() == ""
-    window.close()
 
 
 def test_general_session_clock_transitions_timing_cancel_restart_and_reset():
@@ -1743,195 +925,12 @@ def test_session_clock_summaries_are_frozen_and_distinguish_cancel_from_finish()
     assert clock.result_summary == "Session cancelled | elapsed 1.00 s | events 1"
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_gui_session_controls_present_events_cancel_restart_and_shutdown(app):
-    window = MainWindow()
-    window.navigation.setCurrentRow(0)
-    window.session_start_button.click()
-    assert window._session_clock.state == "running"
-    window.record_input_event(InputEvent("synthetic", 1.0))
-    window._refresh_session_clock()
-    assert "Events: 1" in window.session_clock_status.text()
-    window.session_pause_button.click()
-    assert window._session_clock.state == "paused"
-    window.session_resume_button.click()
-    assert window._session_clock.state == "running"
-    window.session_cancel_button.click()
-    assert window._session_clock.state == "cancelled"
-    window.session_start_button.click()
-    assert window._session_clock.state == "running"
-    window.close()
-    assert window._session_clock.state == "cancelled"
-    assert not window._session_display_timer.isActive()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_gui_result_presentation_copy_reset_and_restart(app):
-    window = MainWindow()
-    now = [5.0]
-    window._session_clock = SessionClock(lambda: now[0])
-    window.start_general_session()
-    window.record_input_event(InputEvent("hit", 5.1))
-    now[0] += 3.25
-    window.finish_general_session()
-    result = window.session_result.text()
-    assert result == "Session finished | elapsed 3.25 s | events 1"
-    assert window.session_copy_button.isEnabled()
-    window.copy_session_summary()
-    assert QApplication.clipboard().text() == result
-    now[0] += 50
-    window._refresh_session_clock()
-    assert window.session_result.text() == result
-    window.session_reset_button.click()
-    assert window.session_result.text() == "No completed session."
-    assert not window.session_copy_button.isEnabled()
-    window.start_general_session()
-    window.cancel_general_session()
-    assert window.session_result.text().startswith("Session cancelled |")
-    assert window.session_result.text() != result
-    window.start_general_session()
-    assert window.session_result.text() == "Session running; no completed result yet."
-    window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_integrated_live_workflow_camera_events_configuration_and_results(app, monkeypatch, tmp_path):
-    import threading
-    import time
-    import numpy as np
-    from types import SimpleNamespace
-    from opendryfire import camera as camera_module, gui
-    from opendryfire.geometry import TargetFrame
-
-    config = tmp_path / "calibration" / "default.json"
-    config.parent.mkdir()
-    TargetFrame(np.eye(3), "fixture", (64, 48)).save(config)
-    monkeypatch.setattr(gui, "calibration_path", lambda root=None, name="default": config)
-    camera_state = {"opens": 0, "releases": 0}
-
-    class FakeCamera:
-        stage_timings = []
-        info = SimpleNamespace(backend="MSMF", width=64, height=48)
-        def __init__(self, index): camera_state["opens"] += 1
-        def read(self):
-            time.sleep(0.005)
-            return np.zeros((48, 64, 3), np.uint8), time.monotonic()
-        def release(self): camera_state["releases"] += 1
-
-    monkeypatch.setattr(camera_module, "Camera", FakeCamera)
-    ready = threading.Event()
-    class Producer:
-        def __init__(self): self.n = 0
-        def initialize(self): ready.set()
-        def read_events(self, timeout):
-            time.sleep(0.005); self.n += 1
-            return [InputEvent("synthetic", float(self.n))]
-        def close(self): pass
-
-    window = MainWindow()
-    window.navigate("home")
-    preview = window.preview
-    window._input_event_source = Producer()
-    window.load_calibration()
-    assert "Loaded calibration" in window.calibration_status.text()
-    previous = config.read_bytes()
-    window.cancel_calibration()
-    assert config.read_bytes() == previous
-    clock = SessionClock(lambda: 10.0 + window._live_event_count * 0.0)
-    window._session_clock = clock
-    window.start_general_session()
-    window.start_live_events()
-    assert window.navigation.currentRow() == 0
-    assert window.preview is preview
-    assert ready.wait(1)
-    assert _wait_for(lambda: window._live_event_count >= 3)
-    assert camera_state["opens"] == 1
-    active_worker = window._worker
-    window.navigate("play")
-    assert preview.parentWidget() is window.play_preview_host
-    assert window._worker is active_worker and window._live_events_active
-    window.navigate("home")
-    assert preview.parentWidget() is window.home_preview_host
-    assert window._worker is active_worker and window._live_events_active
-    assert camera_state == {"opens": 1, "releases": 0}
-    window.pause_general_session(); window.resume_general_session()
-    window.finish_general_session()
-    summary = window.session_result.text()
-    completed_count = window._session_clock.event_count
-    assert completed_count >= 3
-    assert f"finished | elapsed 0.00 s | events {completed_count}" in summary
-    window.copy_session_summary()
-    assert QApplication.clipboard().text() == summary
-    window.stop_live_events()
-    assert _wait_for(lambda: window._worker is None and window._input_event_worker is None)
-    assert window.navigation.currentRow() == 0
-    assert window.preview is preview
-    assert camera_state == {"opens": 1, "releases": 1}
-
-    window.start_general_session(); window.start_live_events()
-    assert _wait_for(lambda: window._live_event_count > 3)
-    window.cancel_general_session()
-    assert "cancelled" in window.session_result.text()
-    window.stop_live_events()
-    assert _wait_for(lambda: window._worker is None and window._input_event_worker is None)
-    window.close()
-    assert camera_state == {"opens": 2, "releases": 2}
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_event_source_polling_is_bounded_and_stop_waits_for_worker(app, monkeypatch):
-    from opendryfire import gui
-    monkeypatch.setenv("OPENDRYFIRE_PREVIEW_DIAGNOSTICS", "1")
-
-    class FakeWorker(QObject):
-        finished = Signal()
-        error = None
-        def __init__(self, *args, **kwargs):
-            super().__init__()
-            self.running = False
-        def start(self): self.running = True
-        def stop(self): self.running = False
-        def isRunning(self): return self.running
-        def latest_frame(self): return None
-        def _elapsed(self, event): pass
-
-    import threading
-    class Source:
-        def __init__(self):
-            self.started = 0; self.stopped = 0; self.polled = 0
-            self.ready = threading.Event(); self.closed = threading.Event()
-        def initialize(self): self.started += 1; self.ready.set()
-        def close(self): self.stopped += 1; self.closed.set()
-        def read_events(self, timeout):
-            self.polled += 1
-            return [InputEvent("synthetic", float(self.polled))] if self.polled <= 2 else []
-
-    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
-    window = MainWindow()
-    source = Source()
-    window._input_event_source = source
-    window.start_live_events()
-    assert window._preview_metrics.phase == "recording"
-    assert source.ready.wait(1)
-    assert window._live_events_active and source.started == 1
-    assert _wait_for(lambda: source.polled >= 1)
-    window._poll_live_events()
-    window._poll_live_events()
-    assert window._live_event_count == 2
-    assert source.polled >= 1
-    window.stop_live_events()
-    assert window._preview_metrics.phase == "idle"
-    assert not window._live_event_timer.isActive()
-    assert _wait_for(lambda: source.stopped == 1)
-    assert window._worker is not None
-    assert not window.live_events_start_button.isEnabled()
-    worker = window._worker
-    worker.running = False
-    window._worker_finished(worker)
-    assert window._worker is None
-    assert window.live_events_start_button.isEnabled()
-    assert not window.live_events_stop_button.isEnabled()
-    window.close()
 
 
 def test_input_event_worker_initializes_delivers_bounded_events_and_cleans_up(app):
@@ -1980,44 +979,6 @@ def test_input_event_worker_propagates_source_errors_and_still_cleans_up(app):
     assert closed.is_set()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_live_event_source_can_restart_after_stop(app, monkeypatch):
-    from opendryfire import gui
-
-    class FakeWorker(QObject):
-        finished = Signal()
-        error = None
-        def __init__(self, *args, **kwargs): super().__init__(); self.running = False
-        def start(self): self.running = True
-        def stop(self): self.running = False
-        def isRunning(self): return self.running
-        def latest_frame(self): return None
-        def _elapsed(self, event): pass
-
-    class Producer:
-        def __init__(self): self.initialized = 0; self.closed = 0
-        def initialize(self): self.initialized += 1
-        def read_events(self, timeout): return []
-        def close(self): self.closed += 1
-
-    monkeypatch.setattr(gui, "WebcamCaptureWorker", FakeWorker)
-    window = MainWindow()
-    source = Producer()
-    window._input_event_source = source
-    for _ in range(2):
-        window.start_live_events()
-        event_worker = window._input_event_worker
-        assert event_worker is not None
-        window.stop_live_events()
-        event_worker.wait(1000)
-        window._input_event_worker_finished()
-        camera_worker = window._worker
-        camera_worker.running = False
-        window._worker_finished(camera_worker)
-        assert window._input_event_worker is None
-    assert source.initialized == 2
-    assert source.closed == 2
-    window.close()
 
 
 def test_live_events_reject_invalid_event_and_clean_up_source(app):
@@ -2030,27 +991,6 @@ def test_live_events_reject_invalid_event_and_clean_up_source(app):
     window.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_diagnostics_rejects_path_like_worker_metadata(app):
-    window = MainWindow()
-    private_path = r"C:\private\camera#serial"
-
-    class Worker:
-        index = private_path
-        width, height, fps = private_path, 720, private_path
-        actual_backend = private_path
-        delivery_status = (private_path, 720, private_path)
-        startup_duration = private_path
-        read_failures_total = private_path
-
-    window._worker = Worker()
-    window.navigation.setCurrentRow(5)
-    text = window.diagnostic_capture.text()
-    assert private_path not in text
-    assert "Backend: unknown" in text
-    assert "Measured capture FPS: pending" in text
-    window._worker = None
-    window.close()
 
 
 def test_recent_gui_logs_are_bounded():
@@ -2175,19 +1115,6 @@ def test_gui_save_and_restore_defaults_without_touching_cli_config(app, monkeypa
     restored.close()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_invalid_gui_preferences_show_warning_and_keep_defaults(app, monkeypatch, tmp_path):
-    from opendryfire import gui
-
-    path = tmp_path / "gui.json"
-    path.write_text('{broken', encoding="utf-8")
-    monkeypatch.setattr(gui, "gui_prefs_path", lambda: path)
-    window = MainWindow()
-    assert window.camera_index.value() == 0
-    assert window.backend_selector.currentData() == "default"
-    assert "ignored" in window.preferences_status.text()
-    assert path.read_text(encoding="utf-8") == '{broken'
-    window.close()
 
 
 def test_gui_preferences_save_failure_is_visible(app, monkeypatch, tmp_path):
@@ -2617,39 +1544,6 @@ def test_worker_preview_metrics_count_open_close_and_replaced_frames(monkeypatch
     assert "worker opening" in metrics.report()
 
 
-@pytest.mark.skip(reason='Home/Play/diagnostics pages removed')
-def test_opt_in_preview_metrics_appear_in_existing_diagnostics(app, monkeypatch):
-    import numpy as np
-
-    monkeypatch.setenv("OPENDRYFIRE_PREVIEW_DIAGNOSTICS", "1")
-    window = MainWindow()
-    window._begin_preview_metrics(0)
-
-    class Worker:
-        index, width, height, fps = 0, 1280, 720, 60
-        delivery_status = (64, 48, 30.0)
-        actual_backend = "MSMF"
-        startup_duration = 0.1
-        read_failures_total = 0
-        error = None
-        def latest_frame(self): return np.zeros((48, 64, 3), dtype=np.uint8)
-        def _elapsed(self, event): pass
-        def isRunning(self): return True
-
-    window._worker = Worker()
-    window._consume_frame()
-    window._preview_metrics.set_phase("recording")
-    window._live_events_active = True
-    window._consume_frame()
-    window._snapshot_capture_diagnostics()
-    assert window._preview_metrics.phases["idle"].displayed == 1
-    assert window._preview_metrics.phases["recording"].displayed == 1
-    assert "Idle Home: captured 0" in window._last_capture_diagnostics
-    assert "Recording: captured 0" in window._last_capture_diagnostics
-    assert "runtime identity" in window._last_capture_diagnostics
-    window._worker = None
-    window._live_events_active = False
-    window.close()
 
 
 def test_preview_metrics_count_actual_qt_paint_and_resize_events(app):
@@ -2807,6 +1701,108 @@ def test_preview_consumes_frame_with_aspect_preservation_and_owned_image(app, mo
     assert pixmap is not None
     assert pixmap.width() / pixmap.height() == pytest.approx(2.0)
     window.close()
+
+
+def test_idpa_fifth_click_overlay_reaches_preview_pixmap(app, tmp_path, monkeypatch, capsys):
+    import numpy as np
+    from opendryfire import artwork
+    from opendryfire import simple_train
+
+    monkeypatch.setattr(simple_train, "ROOT", tmp_path / "dryfire")
+    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "dryfire" / "artwork-presets")
+    monkeypatch.setattr(artwork.Path, "home", lambda: tmp_path)
+    artwork.seed_idpa_preset(tmp_path / "dryfire")
+
+    window = MainWindow()
+    ctrl = window._simple_train
+    ctrl.set_camera_live(camera_name="synthetic", width=640, height=480)
+    class Worker:
+        error = None
+        running = True
+        frame = np.full((480, 640, 3), 80, np.uint8)
+        def isRunning(self): return self.running
+        def _elapsed(self, event): pass
+        def latest_frame(self): return self.frame
+    window._worker = Worker()
+    window._capture_state = "Starting"
+    # Exercise the bound checkbox, preview signal, and frame-driven marker refresh.
+    overlay = window.findChild(__import__("PySide6.QtWidgets", fromlist=["QCheckBox"]).QCheckBox,
+                               "simpleTrainShowOverlay")
+    assert overlay is not None
+    overlay.setChecked(True)
+    window.train_pan.setChecked(True)
+    assert window.preview.pan_mode
+    window.findChild(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton,
+                     "simpleTrainLock").click()
+    assert not window.train_pan.isChecked() and not window.preview.pan_mode
+    cursor_image = window.preview.cursor().pixmap().toImage()
+    assert cursor_image.width() == 31
+    assert cursor_image.pixelColor(15, 15).alpha() == 0
+    points = [(100., 80.), (220., 80.), (220., 200.), (100., 200.), (160., 347.5)]
+    marker_pixel_counts = []
+    for count, (x, y) in enumerate(points[:4], 1):
+        window.preview.point_selected.emit(x, y)
+        window._consume_frame()
+        image = window.preview.pixmap().toImage()
+        marker_pixel_counts.append(sum(
+            image.pixelColor(px, py).red() > 245
+            and 200 <= image.pixelColor(px, py).green() <= 235
+            and image.pixelColor(px, py).blue() < 20
+            for py in range(image.height()) for px in range(image.width())))
+        assert ctrl.state.corners and len(ctrl.state.corners) == count
+    assert all(count > 0 for count in marker_pixel_counts)
+    window.preview.point_selected.emit(*points[4])
+    window._consume_frame()
+    window._consume_frame()
+    assert ctrl.state.lock is not None
+    assert window.preview._source_frame.shape == (480, 640, 3)
+    assert window.preview.pixmap() is not None
+    assert ctrl.state.phase == simple_train.TrainPhase.READY
+    assert ctrl.state.corners == []
+    assert np.any(window.preview._source_frame != window._worker.frame)
+    window._worker.running = False
+    window.close()
+
+
+def test_custom_idpa_head_overlay_preserves_body0_fifth_click_origin(app, tmp_path, monkeypatch):
+    import numpy as np
+    from opendryfire import artwork
+    from opendryfire.simple_train import SimpleTrainController
+    from opendryfire.geometry import calibrate_from_head_box
+
+    root = tmp_path / "dryfire"
+    monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "dryfire" / "artwork-presets")
+    monkeypatch.setattr(artwork.Path, "home", lambda: tmp_path)
+    artwork.seed_idpa_preset(root)
+    ctrl = SimpleTrainController(root=root, target_key="idpa", scale=1.0, stand_distance_ft=0.0)
+    target = ctrl.target()
+    assert target.spec.primary_zone == "head-0"
+
+    clicks = [(100., 80.), (220., 80.), (220., 200.), (100., 200.), (160., 347.5)]
+    ctrl.set_camera_live(camera_name="synthetic", width=640, height=480)
+    ctrl.begin_lock()
+    for point in clicks:
+        ctrl.add_corner(*point)
+    frame = ctrl.state.lock.frame
+
+    # Independently derive artwork centers from the customized preset geometry.
+    preset = artwork.load_preset("IDPA", root)
+    head = target.spec.zone("head-0")
+    body = target.spec.zone("body-0")
+    head_def = (head.cx, head.cy)
+    body_def = (body.cx, body.cy)
+    artwork_delta = np.linalg.inv(frame.homography) @ np.array([head_def[0] - body_def[0], head_def[1] - body_def[1], 0.])
+    expected_head = (clicks[4][0] + artwork_delta[0], clicks[4][1] + artwork_delta[1])
+    body_projection = frame.to_image(*target.definition_to_printed(*body_def))
+    head_projection = frame.to_image(*target.definition_to_printed(*head_def))
+    assert body_projection == pytest.approx(clicks[4])
+    assert head_projection == pytest.approx(expected_head)
+    assert frame.to_target(*body_projection) == pytest.approx(target.definition_to_printed(*body_def))
+    saved = frame.to_dict()
+    from opendryfire.geometry import TargetFrame
+    reloaded = TargetFrame.from_dict(saved)
+    assert reloaded.to_image(*target.definition_to_printed(*body_def)) == pytest.approx(body_projection)
+    assert reloaded.to_image(*target.definition_to_printed(*head_def)) == pytest.approx(head_projection)
 
 
 def test_preview_reports_worker_error(app):
