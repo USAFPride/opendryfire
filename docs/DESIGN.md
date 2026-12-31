@@ -1560,3 +1560,53 @@ format fails explicitly. Delivered frame size, pixel format and image conversion
 are checked before a copied frame enters the buffer. The FFmpeg Qt plugin is
 selected for this path; native Windows plugin qualification remains deferred.
 Physical Windows Home/Play acceptance remains outstanding.
+# Coordinate frame validation scope
+
+The IDPA fifth-click translation is validated for full-size 1:1 targets.
+Scaled-target alignment validation is deferred; existing scaled-target
+behavior and tests remain unchanged.
+
+### Physical IDPA overlay acceptance record
+
+On 2026-12-30, the corrected disposable 1:1 customized IDPA preset was
+recalibrated through the desktop camera workflow. The operator observed the
+projected overlay on the physical target after enabling Show Overlay. The
+local, untracked `overlay-acceptance.log` records a delivered 1280x720 camera
+frame, all five accepted preview clicks, transition to READY, and the checkbox
+and controller both changing to enabled. It is local acceptance evidence, not a
+distributed repository artifact. This records one successful reproduction;
+it does not establish that the earlier intermittent visibility failure is
+resolved. The remaining small visual discrepancies were not used to change
+projection or scoring geometry.
+
+Manual overlay adjustment controls and further calibration precision
+enhancements are deferred to a next release. The current calibration preview
+uses a partially transparent open-center crosshair, exits Pan mode on Relock,
+and retains camera-pixel click mapping through preview zoom and pan.
+
+Experimental automatic lock acquisition and its integration with the training
+workflow are deferred. Current locks still require the existing manual
+calibration workflow and target compatibility checks.
+
+### Operator-reported manual acceptance (2026-12-31)
+
+The operator reports these 12 physical acceptance results as PASS:
+
+1. Width/Height labels follow selected units.
+2. Dimensions convert correctly between px, in and mm.
+3. Resizing retains selected units.
+4. Repeated resizing does not enlarge geometry.
+5. Center offset X/Y labels and values convert correctly.
+6. Repositioning retains units and refreshes offsets.
+7. Current offset report displays selected units.
+8. Repeated repositioning does not move geometry further.
+9. Save and reopen preserve corrected geometry.
+10. Relock automatically deselects Pan.
+11. Transparent, open-center crosshair appears before first click.
+12. Physical IDPA overlay displays and remains stable during zooming and panning.
+
+These are operator-reported physical acceptance results, distinct from
+synthetic automated tests. The 2026-12-30 record documents one successful
+physical overlay reproduction, but the earlier intermittent overlay visibility
+failure remains unresolved; this passing run does not establish that the
+intermittent failure is fixed.

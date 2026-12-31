@@ -62,6 +62,8 @@ uv run --frozen --extra gui dryfire-gui
 The existing `dryfire` CLI remains available and unchanged. The GUI provides
 camera preview, guided first-run device setup, preferences and a read-only
 Diagnostics page; it does not run drills or score shots.
+
+For the Target Library workflow, see the [Target Library guide](docs/TARGET_LIBRARY.md).
 On Windows, the generic camera preview offers a backend selector. The default
 uses the existing MSMF capture path. The optional DirectShow (MJPEG 1080p/30)
 mode requests that format at open time and verifies the delivered frame size
