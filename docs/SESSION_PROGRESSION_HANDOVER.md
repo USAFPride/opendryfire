@@ -5,8 +5,9 @@
 - Repository: `C:\projects\opendryfire`
 - Windows release worktree: `C:\projects\opendryfire\.worktrees\windows-x64-rc`
 - Branch: `release/windows-x64-rc`
-- Current source checkpoint: `23156c89cd179e9daf97aa61782c48991e73271c`
-- This handover consolidates the validated source at `4e4e5d69232b809adf7153fcf0ca56f540181b89`, Windows packaging preparation at `3dae52ecf746100a743419563ee66ef6408442fb`, and the Qt licensing/security documentation follow-up at the current checkpoint.
+- Current application source checkpoint: `4a095fd74891f40e771aabdbd7ddc08659c65d34`
+- Current release worktree HEAD after packaging source-isolation validation: `29a708e06f22fd0878cb89d33c0b2861c2a70b4a` (packaging and test files only; no application source changed).
+- Earlier source, packaging, and licensing history remains described by the referenced commits in this handover and the linked release documents.
 - Packaging patterns originated at `66281d8f4c5d3617cef8012a318a5ea36777a216`; only packaging files were ported. Current application source was retained.
 
 ## Verified software and regression status
@@ -32,3 +33,74 @@ The Windows x64 PyInstaller onedir wrappers, spec, build tooling, and packaging 
 ## Physical acceptance limitations
 
 Physical acceptance remains incomplete. Operator-reported issues include occasional missing laser detections, inconsistent physical classification, and an oversized overlay after re-locking. The overlay size symptom has not been reproduced. Synthetic event-lifecycle and overlay-revision tests verify software contracts, not physical detection or classification accuracy. The evidence index and operator observations are recorded in `docs/DESIGN.md` and `C:\projects\opendryfire\OpenDryFire-Acceptance-Evidence\README.md`.
+
+## CLI inventory and release verification
+
+Reviewed against the consolidated application source checkpoint
+`4a095fd74891f40e771aabdbd7ddc08659c65d34`; the packaging-only source-isolation
+commit is `29a708e06f22fd0878cb89d33c0b2861c2a70b4a`. The command registry is
+`src/opendryfire/cli.py:1160-1264`. `dryfire --help` was run from the release
+worktree and displayed the same 12 registered subcommands listed below.
+
+| Current command | Status and documentation |
+| --- | --- |
+| `probe` | Supported; documented in README quick start. Lists camera/microphone devices and measured frame rate (`cli.py:1180`, handler at 261). |
+| `use-camera` | Supported; documented in README quick start. Stores the selected camera (`cli.py:1184`, handler at 328). |
+| `spike` | Supported; documented in README quick start. Measures laser visibility (`cli.py:1188`, handler at 370). |
+| `autocal` | Supported; documented in README quick start and design notes. Derives detector thresholds (`cli.py:1197`, handler at 479). It is omitted from the `cli.py` module’s introductory command synopsis. |
+| `calibrate` | Supported; documented in README quick start. Captures target calibration (`cli.py:1204`, handler at 537). |
+| `run` | Supported; documented in README quick start. Runs a plan block (`cli.py:1211`, handler at 606). Options include `--timer`, `--no-timer`, `--no-audio-gate`, `--no-sound`, and `--dry-run`. |
+| `audiocal` | Supported; documented in README quick start. Measures room noise and striker clicks (`cli.py:1231`, handler at 1044). |
+| `sounds` | Supported and described by CLI help/module synopsis; absent from the README quick-start commands. It previews feedback chimes (`cli.py:1238`, handler at 1082). |
+| `plan` | Supported; documented in the README Plans section. Displays the selected plan (`cli.py:1242`, handler at 1102). |
+| `vault` | Supported; documented in the README session-storage section. Configures optional Markdown export (`cli.py:1245`, handler at 1116). It is omitted from the module synopsis. |
+| `report` | Supported; documented in README quick start. Summarizes saved sessions (`cli.py:1254`, handler at 977). |
+| `targets` | Supported and present in CLI help/module synopsis; README has no direct user command example. Displays geometry and can write marker sheets with `--markers` (`cli.py:1258`, handler at 998). |
+
+The root `--plan PATH` option selects a plan for commands that consume one;
+the `plan` subcommand reports the active selection. They are different actions,
+not duplicate commands (`cli.py:1160-1166`, 1242). The separate `dryfire-gui`
+entry point is registered in `pyproject.toml` and documented in README; it is
+not a `dryfire` subcommand.
+
+### Legacy, undocumented, and potentially obsolete items
+
+- No currently registered subcommand is an alias or a clear duplicate of
+  another. The paired `run --timer` and `run --no-timer` flags express opposite
+  overrides rather than aliases.
+- `run --no-audio-gate` is exposed in parser help (`cli.py:1219-1220`) but is
+  not documented in README. README states that scoring requires both flash and
+  click signals (`README.md:149-151`). This is a user-facing contract mismatch
+  requiring owner/design review; this handover does not change the option or
+  scoring behavior.
+- `sounds` and `targets` are discoverable through CLI help but are lightly
+  documented outside the code. Add user-facing descriptions only after
+  confirming their intended release workflows.
+- `docs/MVP_CLI_WIRING.md` is stale implementation guidance: it instructs
+  wiring `drill` and `lock-status`, but neither is registered by current
+  `cli.py:1160-1264`. The referenced handlers remain in
+  `src/opendryfire/cli_mvp.py:42-72`; current CLI source does not import them.
+  That module is potentially obsolete for the CLI path, but related GUI drill
+  functionality and tests mean its broader removal status is not established.
+  No command or module was removed in this review.
+
+### Isolation and remaining verification
+
+The source-isolation regression passed **4 tests**. It checks allowed import
+roots, rejects an unrelated worktree path and module origin, and verifies that
+Python environment variables are scrubbed. Both `opendryfire.cli` and
+`opendryfire.gui` were independently imported under isolated Python and
+resolved to this worktree’s `src` directory. A simulated
+`PYTHONPATH=session-progression-integrity\src` was rejected by the build
+preflight. The five packaging/test files were committed in
+`29a708e06f22fd0878cb89d33c0b2861c2a70b4a`.
+
+The reviewed 385-file artifact remains unchanged; its saved CLI and GUI
+PyInstaller analysis records point to the release worktree source. No new
+bundle was built. The full PyInstaller build still requires a clean worktree,
+so verify both analyses from the committed source-isolation change before
+producing any replacement artifact. `dryfire --help`, `dryfire plan`, and
+`dryfire targets` passed; the latter two ran with a newly created disposable
+profile and left it empty. Resolve/document the `--no-audio-gate` contract
+before release approval. These CLI checks do not replace outstanding license,
+security, or physical-acceptance gates.
