@@ -2,13 +2,14 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from opendryfire.artwork import (
     ArtworkPreset, Dimension, FeatureCheck, delete_preset, duplicate_preset, list_presets,
     load_preset, parse_measurement, physical_dimension_to_pixels, relative_center_translation,
-    preset_path, save_preset, validate_source,
+    preset_path, save_preset, seed_idpa_preset, validate_source,
 )
 from opendryfire.artwork_geometry import ArtworkElement
 
@@ -27,6 +28,52 @@ def test_parse_measurement(text, millimetres):
 def test_reject_ambiguous_or_invalid_measurements(text):
     with pytest.raises(ValueError):
         parse_measurement(text)
+
+
+def test_factory_idpa_seed_preserves_validated_geometry_and_rebases_image(tmp_path):
+    seed_idpa_preset(tmp_path)
+    preset = load_preset("IDPA", tmp_path)
+
+    assert preset.image_size == (565, 771)
+    assert preset.scale_mode == "independent"
+    assert preset.horizontal.text == '18 1/8"'
+    assert preset.horizontal.span_px == pytest.approx(253.75)
+    assert preset.vertical.text == '30 3/4"'
+    assert preset.vertical.span_px == pytest.approx(430.5)
+    assert [shape.area_name for shape in preset.geometry] == [
+        "head-box", "head-0", "body-0", "body-1", "body-3", "Silhouette"
+    ]
+    assert preset.geometry[0].points_px == ((205.9, 136.52), (289.9, 220.52))
+    assert preset.geometry[1].points_px == (
+        (247.29301212665047, 178.6011868911633),
+        (275.29301212665047, 178.6011868911633),
+    )
+    assert preset.geometry[2].points_px == (
+        (247.29301212665047, 304.6011868911633),
+        (303.29301212665047, 304.6011868911633),
+    )
+    assert preset.geometry[-1].default_arcade_points == -5
+    assert Path(preset.source_path).is_absolute()
+    assert Path(preset.source_path).parent == (tmp_path / "artwork-images").resolve()
+    assert Path(preset.source_path).is_file()
+
+
+def test_factory_idpa_seed_does_not_overwrite_existing_preset(tmp_path):
+    seed_idpa_preset(tmp_path)
+    before = preset_path("IDPA", tmp_path).read_bytes()
+    seed_idpa_preset(tmp_path)
+    assert preset_path("IDPA", tmp_path).read_bytes() == before
+
+
+def test_idpa_factory_resource_is_required_and_packaged():
+    package_dir = Path(__file__).parents[1] / "opendryfire"
+    resource = package_dir / "data" / "idpa-factory-preset.json"
+    spec = Path(__file__).parents[2] / "packaging" / "opendryfire.spec"
+
+    assert resource.is_file()
+    text = spec.read_text(encoding="utf-8")
+    assert 'DATA_DIR / "idpa-factory-preset.json"' in text
+    assert '(str(DATA_DIR), "opendryfire/data")' in text
 
 
 def _preset(tmp_path, *, not_to_scale=False):

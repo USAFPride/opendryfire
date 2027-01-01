@@ -31,6 +31,7 @@ required_inputs = (
     GUI_ENTRY,
     PLANS_DIR / "lean-track.toml",
     DATA_DIR / "idpa.png",
+    DATA_DIR / "idpa-factory-preset.json",
     DATA_DIR / "uspsa.png",
     LICENSE_DIR,
     PROJECT_NOTICE,

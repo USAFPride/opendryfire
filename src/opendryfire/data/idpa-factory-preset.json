@@ -1,0 +1,259 @@
+{
+    "version":  3,
+    "name":  "IDPA",
+    "source_path":  "idpa.png",
+    "fingerprint":  "5fc9c5f84e420f038fa0d6977ad497c59eaecae8cb20b373b2ed9de9952a715f",
+    "image_size":  [
+                       565,
+                       771
+                   ],
+    "not_to_scale":  false,
+    "horizontal":  {
+                       "text":  "18 1/8\"",
+                       "span_px":  253.75,
+                       "confirmed":  true
+                   },
+    "vertical":  {
+                     "text":  "30 3/4\"",
+                     "span_px":  430.5,
+                     "confirmed":  true
+                 },
+    "horizontal_points":  null,
+    "vertical_points":  null,
+    "geometry":  [
+                     {
+                         "key":  "head-box",
+                         "kind":  "rect",
+                         "points_px":  [
+                                           [
+                                               205.9,
+                                               136.52
+                                           ],
+                                           [
+                                               289.9,
+                                               220.52
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "head-box",
+                         "default_arcade_points":  -1,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     },
+                     {
+                         "key":  "head-0",
+                         "kind":  "circle",
+                         "points_px":  [
+                                           [
+                                               247.29301212665047,
+                                               178.6011868911633
+                                           ],
+                                           [
+                                               275.29301212665047,
+                                               178.6011868911633
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "head-0",
+                         "default_arcade_points":  0,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     },
+                     {
+                         "key":  "body-0",
+                         "kind":  "circle",
+                         "points_px":  [
+                                           [
+                                               247.29301212665047,
+                                               304.6011868911633
+                                           ],
+                                           [
+                                               303.29301212665047,
+                                               304.6011868911633
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "body-0",
+                         "default_arcade_points":  0,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     },
+                     {
+                         "key":  "body-1",
+                         "kind":  "poly",
+                         "points_px":  [
+                                           [
+                                               289.63361522198727,
+                                               220.87393258426965
+                                           ],
+                                           [
+                                               331.5448202959831,
+                                               262.63797752808983
+                                           ],
+                                           [
+                                               331.9,
+                                               402.4413483146067
+                                           ],
+                                           [
+                                               289.27843551797037,
+                                               472.16606741573037
+                                           ],
+                                           [
+                                               205.81120507399578,
+                                               472.52
+                                           ],
+                                           [
+                                               164.25517970401688,
+                                               403.85707865168536
+                                           ],
+                                           [
+                                               163.9,
+                                               262.9919101123595
+                                           ],
+                                           [
+                                               205.10084566596194,
+                                               220.51999999999998
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "body-1",
+                         "default_arcade_points":  -1,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     },
+                     {
+                         "key":  "outer-3",
+                         "kind":  "poly",
+                         "points_px":  [
+                                           [
+                                               287.64611600224777,
+                                               221.74884965668878
+                                           ],
+                                           [
+                                               341.4351638839828,
+                                               221.12829453904362
+                                           ],
+                                           [
+                                               369.525,
+                                               262.7054874212711
+                                           ],
+                                           [
+                                               368.92734391242516,
+                                               487.9669951264739
+                                           ],
+                                           [
+                                               328.77785525312487,
+                                               556.52
+                                           ],
+                                           [
+                                               167.14817015457473,
+                                               556.165195597417
+                                           ],
+                                           [
+                                               126.47886939322942,
+                                               487.29046790142763
+                                           ],
+                                           [
+                                               126.27500000000002,
+                                               261.9035560204159
+                                           ],
+                                           [
+                                               153.4321020897661,
+                                               220.51999999999998
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "body-3",
+                         "default_arcade_points":  -3,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     },
+                     {
+                         "key":  "95f00531c3bf4dc5bbf08bb0b2f10b80",
+                         "kind":  "poly",
+                         "points_px":  [
+                                           [
+                                               202.70008478038676,
+                                               131.26999999999998
+                                           ],
+                                           [
+                                               294.0870216198186,
+                                               131.73259511667968
+                                           ],
+                                           [
+                                               292.7496518124123,
+                                               214.99971611902544
+                                           ],
+                                           [
+                                               345.3528642370609,
+                                               214.99971611902544
+                                           ],
+                                           [
+                                               374.775,
+                                               259.40884732027655
+                                           ],
+                                           [
+                                               373.8932760906487,
+                                               492.7598915031334
+                                           ],
+                                           [
+                                               332.02283843520115,
+                                               561.77
+                                           ],
+                                           [
+                                               163.1359131330758,
+                                               561.7699999999998
+                                           ],
+                                           [
+                                               121.02499999999995,
+                                               490.472625738519
+                                           ],
+                                           [
+                                               121.24663638491087,
+                                               258.4111720938933
+                                           ],
+                                           [
+                                               149.22067402306425,
+                                               215.30403851176754
+                                           ],
+                                           [
+                                               202.5703507594965,
+                                               215.1725401081021
+                                           ]
+                                       ],
+                         "parent_id":  null,
+                         "symmetry":  "none",
+                         "rotation_deg":  0.0,
+                         "cutout":  false,
+                         "area_name":  "Silhouette",
+                         "default_arcade_points":  -5,
+                         "group_id":  null,
+                         "visible":  true,
+                         "locked":  false
+                     }
+                 ],
+    "feature_checks":  [
+
+                       ],
+    "scale_mode":  "independent"
+}

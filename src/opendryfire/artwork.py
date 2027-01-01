@@ -435,44 +435,17 @@ def seed_uspsa_preset(root: Path | None = None) -> None:
 
 
 def seed_idpa_preset(root: Path | None = None) -> None:
-    """IDPA preset on the rule-book diagram."""
+    """Seed the recovered, operator-validated IDPA preset when absent."""
     base = root if root is not None else Path.home() / ".dryfire"
     if preset_path("IDPA", base).exists():
         return
     image_path = base / "artwork-images" / "idpa.png"
     digest = _copy_diagram("idpa.png", image_path)
-    # Diagram 565x771. Target roughly centered.
-    # Estimate: head box around x=200-280, y=100-180 based on visual.
-    # Use ~14 px/in as a starting point; user can nudge.
-    ppi = 14.0
-    cx = 282  # approximate center
-
-    def R(name, x, y, w, h):
-        return _geom(name, "rect", [[x, y], [x + w, y + h]])
-
-    def C(name, x, y, r):
-        return _geom(name, "circle", [[x, y], [x + r, y]])
-
-    geometry = [
-        # Head box 6x6
-        R("head-box", cx - 3*ppi, 100, 6*ppi, 6*ppi),
-        # Head -0 circle, 4" diameter, centered in head
-        C("head-0", cx, 100 + 3*ppi, 2*ppi),
-        # Body -0 circle, 8" diameter
-        C("body-0", cx, 280, 4*ppi),
-        # Body -1 region
-        R("body-1", cx - 6*ppi, 200, 12*ppi, 16*ppi),
-        # Outer -3
-        R("outer-3", cx - 8.7*ppi, 180, 17.4*ppi, 24*ppi),
-    ]
-    preset = {
-        "version": 3, "name": "IDPA",
-        "source_path": str(image_path.resolve()), "fingerprint": digest,
-        "image_size": [565, 771], "not_to_scale": False,
-        "horizontal": {"text": '18 1/8"', "span_px": 18.125*ppi, "confirmed": True},
-        "vertical": {"text": '30 3/4"', "span_px": 30.75*ppi, "confirmed": True},
-        "horizontal_points": None, "vertical_points": None,
-        "geometry": geometry,
-    }
+    preset = json.loads(
+        _bundled_image("idpa-factory-preset.json").read_text(encoding="utf-8")
+    )
+    if preset.get("fingerprint") != digest:
+        raise ValueError("Bundled IDPA factory preset does not match its source image.")
+    preset["source_path"] = str(image_path.resolve())
     presets_dir(base).mkdir(parents=True, exist_ok=True)
     preset_path("IDPA", base).write_text(json.dumps(preset, indent=2), encoding="utf-8")

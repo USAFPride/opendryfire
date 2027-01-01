@@ -27,6 +27,8 @@ After changing target geometry, revisit calibration and establish the target coo
 
 For the recorded customized physical-acceptance IDPA artwork, the confirmed actual overall spans were **18 1/8 in across 253.75 px** and **30 3/4 in across 430.5 px**. Both imply **14 px/in**, or about **1.814 mm/px** on each axis. Enter these as the measured horizontal and vertical dimensions and choose **Uniform X/Y scale**. The supplied measurements are observations of that specific physical print, not a claim about a standardized IDPA target specification.
 
+The factory preset preserves the original 565 × 771 image and its SHA-256 fingerprint. Do not crop, resize, translate, or regenerate this artwork to fit the saved geometry: preset points and calibration use source-image coordinates, and image changes can invalidate the fingerprint or make existing geometry and calibration incompatible. The recovered physical measurements, scales, scoring boundaries, and point metadata remain unchanged.
+
 The recorded visible outer polygon measures about **330.34 px by 439.46 px**, which converts to about **23.60 in by 31.39 in** at the confirmed rate. The head-box rectangle is about **109.08 by 109.18 px**, or **7.79 by 7.80 in**. These geometry dimensions do not agree with the measured overall spans. The discrepancy is a reason to inspect and correct geometry against the physical target; do not change the actual measured spans to make the background image or existing geometry appear consistent.
 
 The original reference image remains unchanged when geometry is corrected. If its crop, perspective, or proportions are inaccurate, corrected geometry may visibly fail to follow the image. Verify the result against the physical target and its projected overlay.
