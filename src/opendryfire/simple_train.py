@@ -781,18 +781,22 @@ class SimpleTrainController:
             return True
         tf = lock.frame
         target = self.target()
-        hw = target.printed_width / 2
-        hh = target.printed_height / 2
-        pad = target.printed_width / 3
-        # Four corners of the expanded rectangle in target inches.
-        corners = [
+        # The target definition's rectangle is centered on its own origin,
+        # while the lock frame is centered on the scoring primary zone. Build
+        # the expanded rectangle in definition coordinates, then convert it
+        # into the lock frame before projecting it to the camera image.
+        hw = target.spec.width / 2
+        hh = target.spec.height / 2
+        pad = target.spec.width / 2
+        definition_corners = [
             (-hw - pad, hh + pad),
             (hw + pad, hh + pad),
             (hw + pad, -hh - pad),
             (-hw - pad, -hh - pad),
         ]
         pts = []
-        for tx, ty in corners:
+        for tx, ty in definition_corners:
+            tx, ty = target.definition_to_printed(tx, ty)
             ix, iy = tf.to_image(tx, ty)
             pts.append((ix, iy))
         # Axis-aligned bounds of those projected corners.
