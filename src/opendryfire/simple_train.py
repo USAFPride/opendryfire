@@ -537,6 +537,9 @@ class SimpleTrainController:
             self.state.drill.delay_min_s, self.state.drill.delay_max_s
         )
         self.state.hits.clear()
+        self.state.hit_pixels.clear()
+        self.state.miss_pixels.clear()
+        self.state.shot_pixels.clear()
         self.state.progress = DrillProgress(self.state.drill)
         self._flashes.clear()
         self._flash_pixels.clear()

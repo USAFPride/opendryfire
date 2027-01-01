@@ -155,6 +155,31 @@ def test_finalization_replays_retained_miss_before_ordered_flashes(tmp_path):
     )
 
 
+def test_new_session_start_clears_previous_rows_and_markers_without_deleting_history(tmp_path):
+    seed_idpa_preset(tmp_path)
+    controller = SimpleTrainController(root=tmp_path, target_key="idpa")
+    controller.state.drill = parse_drill("1 body", target_key="idpa")
+    controller.state.lock = SimpleNamespace(frame=_IdentityTargetFrame())
+    controller.state.phase = TrainPhase.DONE
+    controller.state.hits = [SimpleNamespace(zone="body-0", points=0)]
+    controller.state.hit_pixels = [(10.0, 20.0)]
+    controller.state.miss_pixels = [(30.0, 40.0)]
+    controller.state.shot_pixels = [(10.0, 20.0), (30.0, 40.0)]
+    controller.state.drill.delay_min_s = 0.0
+    controller.state.drill.delay_max_s = 0.0
+    history_path = tmp_path / "results.jsonl"
+    history_path.write_text('{"prior":"saved"}\n', encoding="utf-8")
+
+    controller.start_drill()
+
+    assert controller.state.phase == TrainPhase.DELAYING
+    assert controller.state.hits == []
+    assert controller.state.hit_pixels == []
+    assert controller.state.miss_pixels == []
+    assert controller.state.shot_pixels == []
+    assert history_path.read_text(encoding="utf-8") == '{"prior":"saved"}\n'
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 def test_session_event_diagnostics_are_opt_in_and_correlated(tmp_path, monkeypatch, caplog, enabled):
     import logging
