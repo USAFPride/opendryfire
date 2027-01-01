@@ -1640,3 +1640,27 @@ exclusive to pytest artifacts. Cleanup was attempted before this was
 recognized; whether that Malwarebytes log was removed with the temporary
 directory could not be confirmed. Future cleanup must inspect the entire
 disposable home and preserve files created by host software.
+
+### Source handover and latest regression record
+
+The stale-marker correction clears prior result rows and hit/miss/shot marker
+lists together when a new drill starts, before its delay begins. Persisted
+session history is preserved. The transition regression reproduces the stale
+marker state before the correction and verifies the cleared UI state and
+unchanged saved history afterward.
+
+The opt-in event lifecycle diagnostics are enabled only when
+`OPENDRYFIRE_EVENT_DIAGNOSTICS=1` is set before controller creation. They are
+disabled by default. When enabled, `opendryfire.simple_train` emits INFO log
+records for classified, finalized and persisted events, carrying a session
+event ID and available pixel/target coordinates, zone, points, acceptance and
+reason fields. Capture the process log from stderr (for example, PowerShell
+`2>&1 | Tee-Object -FilePath <log>`). Logging is event-triggered; it adds no
+per-frame file writes and does not change the persisted session schema.
+
+Latest isolated regression after the marker correction: **433 passed, 2
+symlink-capability skips, 13 dependency warnings, 0 failed**. The two skips
+reflect host inability to create symlinks. The original profile inventory held
+at 13 files with no SHA-256 changes. This is synthetic/software verification;
+it does not complete physical acceptance or resolve the outstanding operator
+observations above.

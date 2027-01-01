@@ -639,7 +639,7 @@ class SimpleTrainController:
     def _save_run(self) -> None:
         """Append the finished string to ~/.dryfire/results.jsonl."""
         import json
-        from datetime import datetime, timezone
+        from datetime import datetime
         if not self.state.hits:
             return
         path = self.root / "results.jsonl"
