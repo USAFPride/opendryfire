@@ -1805,6 +1805,97 @@ def test_custom_idpa_head_overlay_preserves_body0_fifth_click_origin(app, tmp_pa
     assert reloaded.to_image(*target.definition_to_printed(*head_def)) == pytest.approx(head_projection)
 
 
+def test_simple_train_final_rows_markers_and_saved_events_stay_aligned(app, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QTableWidget
+    from opendryfire.artwork import seed_idpa_preset
+    from opendryfire.simple_drill import DrillProgress, parse_drill
+    from opendryfire.simple_train import TrainPhase
+
+    window = MainWindow()
+    controller = window._simple_train
+    root = controller.root
+    seed_idpa_preset(root)
+
+    class TargetFrame:
+        def to_target(self, _x, _y):
+            return (0.0, -10.0)
+
+        def to_image(self, x, y):
+            return (x, y)
+
+    controller.state.drill = parse_drill("5 body", ordered=False, target_key="idpa")
+    controller.state.drill.limited = False
+    controller.state.progress = DrillProgress(controller.state.drill)
+    controller.state.lock = SimpleNamespace(frame=TargetFrame())
+    controller.state.beep_wall = 100.0
+    controller._in_target_region = lambda _x, _y: True
+
+    events = [
+        ("miss", (105.0, 205.0)),
+        ("hit", (115.0, 208.0)),
+        ("miss", (125.0, 211.0)),
+        ("hit", (135.0, 214.0)),
+    ]
+    for index, (kind, pixel) in enumerate(events):
+        timestamp = 101.0 + index
+        if kind == "miss":
+            controller._record_miss(timestamp, *pixel)
+        else:
+            controller._record_flash(timestamp, *pixel, drift=0.0, frames=1)
+    controller._finish_collect()
+
+    assert controller.state.phase == TrainPhase.DONE
+    assert controller.state.shot_pixels == [pixel for _, pixel in events]
+    table = window.findChild(QTableWidget, "simpleTrainTable")
+    assert table is not None
+    assert table.rowCount() == len(events) + 1
+    assert [table.item(row, 0).text() for row in range(len(events))] == [
+        hit.zone for hit in controller.state.hits
+    ]
+    assert [hit.zone for hit in controller.state.hits if hit.zone == "miss"] == [
+        "miss", "miss"
+    ]
+
+    class Worker:
+        error = None
+
+        def isRunning(self):
+            return True
+
+        def _elapsed(self, _event):
+            pass
+
+        def latest_frame(self):
+            import numpy as np
+            return np.full((480, 640, 3), 80, np.uint8)
+
+        def stop(self):
+            pass
+
+        def wait(self):
+            return True
+
+    controller.state.lock = None
+    window._worker = Worker()
+    window._capture_state = "Capturing"
+    window._consume_frame()
+    assert window.preview._markers == tuple(controller.state.shot_pixels)
+
+    record = json.loads((root / "results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert len(record["hits"]) == len(events)
+    for index, ((kind, pixel), result, saved) in enumerate(
+        zip(events, controller.state.hits, record["hits"])
+    ):
+        assert (saved["px"], saved["py"]) == pytest.approx(pixel)
+        assert saved["zone"] == result.zone
+        assert saved["points"] == result.points
+        assert (result.zone == "miss") == (kind == "miss")
+        assert table.item(index, 0).text() == saved["zone"]
+    window.close()
+
+
 def test_preview_reports_worker_error(app):
     window = MainWindow()
 

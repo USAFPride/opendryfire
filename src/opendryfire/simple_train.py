@@ -110,6 +110,8 @@ class SimpleTrainController:
         self.state = SimpleTrainState()
         self._detector: LaserDetector | None = None
         self._flashes: list[tuple[float, float, float, float, int]] = []
+        self._flash_pixels: list[tuple[float, float]] = []
+        self._miss_events: list[tuple[float, TrainHit, tuple[float, float]]] = []
         self._beep_wall: float | None = None
         self._timer_thread: threading.Thread | None = None
         self._timed_rep = None
@@ -378,6 +380,8 @@ class SimpleTrainController:
         self.state.hits.clear()
         self.state.progress = DrillProgress(self.state.drill)
         self._flashes.clear()
+        self._flash_pixels.clear()
+        self._miss_events.clear()
         self._timed_rep = None
         self._beep_wall = None
         self._delay_deadline = time.perf_counter() + delay
@@ -438,6 +442,8 @@ class SimpleTrainController:
         self._listen_s = max(8.0, 2.5 * self.state.drill.total_hits)
         self._detector = self._load_detector()
         self._flashes.clear()
+        self._flash_pixels.clear()
+        self._miss_events.clear()
         self.state.hit_pixels = []
         self.state.miss_pixels = []
         self.state.shot_pixels = []
@@ -692,10 +698,12 @@ class SimpleTrainController:
         beep = self.state.beep_wall or t
         self.state.miss_pixels.append((x_px, y_px))
         self.state.shot_pixels.append((x_px, y_px))
-        self.state.hits.append(TrainHit(
+        miss = TrainHit(
             zone="miss", x=0.0, y=0.0, accepted=False, reason="miss (-5)",
             time_s=t - beep, points=-5,
-        ))
+        )
+        self.state.hits.append(miss)
+        self._miss_events.append((t, miss, (x_px, y_px)))
         self.state.last_hit_wall = time.time()
         self._emit()
 
@@ -710,6 +718,7 @@ class SimpleTrainController:
             return
         x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         self._flashes.append((t, x_in, y_in, drift, frames))
+        self._flash_pixels.append((x_px, y_px))
         self.state.last_hit_wall = time.time()
         zone, _pts = self.target().score(x_in, y_in)
         if zone == "-5":
@@ -745,7 +754,11 @@ class SimpleTrainController:
 
         assert self.state.drill is not None
         progress = DrillProgress(self.state.drill)
-        hits: list[TrainHit] = []
+        flash_events = sorted(
+            zip(self._flashes, self._flash_pixels),
+            key=lambda event: event[0][0],
+        )
+        hits_with_pixels: list[tuple[float, TrainHit, tuple[float, float]]] = []
         # Prefer a matched click when one is present, but accept the laser flash
         # alone. SIRT strings can be faster than the microphone can resolve, and
         # the detector was originally tuned for real pistols that cannot fire
@@ -753,11 +766,16 @@ class SimpleTrainController:
         # TODO: make laser-only vs required-click fusion a per-trainer option.
         # Rapid trainers (SIRT) want laser-only; real laser cartridges should keep
         # click fusion as confirmation.
-        pairs = pair_events(self._flashes, clicks_wall, window=0.25)
-        for flash, click in pairs:
-            if flash is None:
-                continue
-            t, x_in, y_in, _d, _f = flash
+        pairs = pair_events(
+            [flash for flash, _pixel in flash_events], clicks_wall, window=0.25
+        )
+        # pair_events returns one pair per flash in timestamp order, followed by
+        # unmatched click-only pairs. Keep the parallel pixel association with
+        # each flash rather than indexing into the chronological marker list.
+        flash_pairs = [pair for pair in pairs if pair[0] is not None]
+        for ((t, x_in, y_in, _d, _f), pixel), (_flash, _click) in zip(
+            flash_events, flash_pairs
+        ):
             zone, pts = self.target().score(x_in, y_in)
             # Map artwork zone names to the names the drill expects.
             # Body zones (-0/-1/-3) all satisfy a body requirement ("-0").
@@ -785,18 +803,33 @@ class SimpleTrainController:
                     pts = -5
                     reason = "miss (-5): " + reason
             self._last_shot_wall = t
-            hits.append(
-                TrainHit(
-                    zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason,
-                    time_s=t - beep, points=pts,
+            hits_with_pixels.append(
+                (
+                    t,
+                    TrainHit(
+                        zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason,
+                        time_s=t - beep, points=pts,
+                    ),
+                    pixel,
                 )
             )
 
-        self.state.hits = hits
+        # Fence-rejected flashes were already recorded as -5 TrainHit values.
+        # Merge those with finalized scored flashes in event-time order so the
+        # result rows and their pixel markers remain one-to-one.
+        ordered_events = sorted(
+            [
+                *self._miss_events,
+                *hits_with_pixels,
+            ],
+            key=lambda event: event[0],
+        )
+        self.state.hits = [hit for _t, hit, _pixel in ordered_events]
+        self.state.shot_pixels = [pixel for _t, _hit, pixel in ordered_events]
         self.state.progress = progress
         self.state.phase = TrainPhase.DONE
         self._save_run()
-        accepted = sum(1 for h in hits if h.accepted)
+        accepted = sum(1 for h in self.state.hits if h.accepted)
         elapsed = ""
         if self.state.beep_wall is not None and self.state.last_hit_wall is not None:
             dt = self.state.last_hit_wall - self.state.beep_wall
