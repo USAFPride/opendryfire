@@ -1790,3 +1790,16 @@ conflict with the later missing-shot accounting. **Unverified:** whether
 synthesized misses emit `classified`, `finalized`, and `persisted` diagnostic
 records, and which IDs appear at each lifecycle stage. No successful
 qualification is claimed by this review.
+
+### Windows qualification baseline (`b340a1c`)
+
+The qualification worktree was clean at the start of this baseline. Regression
+commits `289e750`, `8cc156a` and `e4b7512` were verified present. On Python
+3.12.16, frozen dependency installation and all 22 package compatibility
+checks passed.
+
+The full local suite reported 436 passed, 5 failed, 2 skipped and 13 warnings.
+A separate elevated security test run reported 37 passed with no skips.
+Combined coverage reconciles with CI at 438 passed and 5 failed. No newly
+identified failures were found. The existing five failures remain unresolved
+release blockers.
