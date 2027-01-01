@@ -13,6 +13,11 @@ CLI_ENTRY = SPEC_DIR / "cli_entry.py"
 GUI_ENTRY = SPEC_DIR / "gui_entry.py"
 PLANS_DIR = PACKAGE_DIR / "plans"
 DATA_DIR = PACKAGE_DIR / "data"
+DOCS_DIR = ROOT / "docs"
+LICENSE_DIR = ROOT / "LICENSE"
+PROJECT_NOTICE = ROOT / "NOTICE"
+THIRD_PARTY_NOTICE = DOCS_DIR / "THIRD_PARTY_NOTICES.md"
+SECURITY_NOTICE = DOCS_DIR / "RELEASE_SECURITY_NOTICE.md"
 
 required_inputs = (
     CLI_ENTRY,
@@ -20,6 +25,10 @@ required_inputs = (
     PLANS_DIR / "lean-track.toml",
     DATA_DIR / "idpa.png",
     DATA_DIR / "uspsa.png",
+    LICENSE_DIR,
+    PROJECT_NOTICE,
+    THIRD_PARTY_NOTICE,
+    SECURITY_NOTICE,
 )
 for required in required_inputs:
     if not required.is_file():
@@ -30,6 +39,10 @@ for required in required_inputs:
 app_datas = [
     (str(PLANS_DIR), "opendryfire/plans"),
     (str(DATA_DIR), "opendryfire/data"),
+    (str(LICENSE_DIR), "licenses"),
+    (str(PROJECT_NOTICE), "licenses"),
+    (str(THIRD_PARTY_NOTICE), "licenses/THIRD_PARTY_NOTICES.md"),
+    (str(SECURITY_NOTICE), "docs/RELEASE_SECURITY_NOTICE.md"),
 ]
 
 pyside_spec = find_spec("PySide6")

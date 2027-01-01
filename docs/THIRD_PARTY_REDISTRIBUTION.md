@@ -79,8 +79,13 @@ FFmpeg 8.1.1 advisories remain unresolved there; macOS is not qualified by this
 Windows-only remediation. The current PySide6 pin remains 6.12.1. Qt's
 CVE-2026-124632 font information disclosure and CVE-2026-124650 font-loading
 stack overflow both affect 6.12.1; the listed 6.12.2 fix was not published at
-this review date. This Qt security status remains a release blocker for
-distributing the GUI build.
+this review date. The project owner has accepted these two findings as
+temporary residual risks under the exposure assumptions and mitigations in
+[`RELEASE_SECURITY_NOTICE.md`](RELEASE_SECURITY_NOTICE.md). They are not
+absolute blockers while that notice and mitigation ship with a release.
+Recheck and update to a verified compatible fixed PySide release as soon as
+available. This acceptance does not waive native-component scanning, other
+security findings, or redistribution compliance.
 The synchronized Windows wheels expose OpenCV's prebuilt FFmpeg component and
 Qt Multimedia FFmpeg DLLs; Qt's `avcodec`, `avformat`, `avutil`, and
 `swresample` version resources identify FFmpeg 9.0.2 in the installed Qt

@@ -80,7 +80,13 @@ after.
 The pip-audit requirements-install mode failed on this Windows host while
 trying to build CFFI from source because MSVC is unavailable. The installed
 environment mode succeeded with no known Python-package vulnerabilities.
-Native vulnerability review remains separate. The locked Qt 6.12.1 issues are
-an outstanding security blocker, and the final PyInstaller bundle has not been
-built or inspected for license notices. Physical acceptance limitations above
-also remain unresolved. No distribution binaries were produced.
+The owner has temporarily accepted the two Qt 6.12.1 font CVEs under the
+exposure assumptions and user mitigations in
+[`RELEASE_SECURITY_NOTICE.md`](RELEASE_SECURITY_NOTICE.md); update PySide as
+soon as a verified compatible fixed release is available. Native vulnerability
+review remains separate. Source-level notice and LGPL review are documented in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), but the release owner still
+must choose and satisfy the Qt licensing path and reconcile exact bundled
+licenses. The final PyInstaller bundle has not been built or inspected.
+Physical acceptance limitations above also remain unresolved. No distribution
+binaries were produced.

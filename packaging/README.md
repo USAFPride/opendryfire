@@ -64,14 +64,15 @@ Qt/FFmpeg and numerical-library redistribution review is not a substitute for
 inspection of this actual package. Verify installation-free startup, shutdown,
 camera and audio behavior, and user-profile isolation on clean Windows hosts.
 
-This checkpoint is preparation only. Do not build or distribute a bundle while
-the pinned Qt/PySide6 6.12.1 contains the Qt font-handling advisories identified
-in `docs/THIRD_PARTY_REDISTRIBUTION.md`. Recheck for a verified fixed PySide
-wheel, update and test the lock if available, and rescan native components.
-Before building, the release owner must also select the Qt commercial or open
-source licensing path and document the applicable notices, source offer, and
-LGPL relinking/replacement rights for the exact bundle. The license files
-currently collected from development wheels do not establish that compliance.
+The project owner has temporarily accepted the two Qt 6.12.1 font risks under
+the assumptions and mitigations in `docs/RELEASE_SECURITY_NOTICE.md`. Include
+that notice in any Windows bundle. Recheck for a verified fixed PySide wheel,
+update and test the lock if available, and rescan native components. The
+security-risk acceptance does not waive the separate licensing gate: before
+building, select the Qt commercial or open-source licensing path and document
+the applicable notices, source offer, and LGPL relinking/replacement rights
+for the exact bundle. The license files currently collected from development
+wheels do not establish that compliance.
 
 Physical acceptance is also incomplete. Operator-reported issues remain around
 occasional missing laser detections, inconsistent physical classification, and

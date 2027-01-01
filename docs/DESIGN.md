@@ -1688,9 +1688,13 @@ The GUI dependency remains PySide6/Qt 6.12.1. Qt's official advisories list
 CVE-2026-124632 (font information disclosure) and CVE-2026-124650 (font-load
 stack overflow) as affecting 6.12.1. Qt's release plan targets the 6.12.2 fix
 for January 14, after this review date. The Python package scan does not
-cover embedded Qt/FFmpeg native code. Qt 6.12.1 therefore remains an unresolved
-GUI distribution security blocker pending a fixed, available PySide release
-and a fresh Python plus native-component scan.
+cover embedded Qt/FFmpeg native code. The project owner has temporarily
+accepted these two font CVEs for the Windows x64 release under the exposure
+assumptions and mitigation in
+[`RELEASE_SECURITY_NOTICE.md`](RELEASE_SECURITY_NOTICE.md). The planned update
+is to a verified compatible fixed PySide release, followed by a fresh Python
+and native-component scan. Other security findings and redistribution gates
+remain in force.
 
 The Windows offscreen CI command now includes
 `test_gui_artwork_integration.py` with the existing GUI test file. The
