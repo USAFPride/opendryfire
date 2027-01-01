@@ -1664,3 +1664,53 @@ reflect host inability to create symlinks. The original profile inventory held
 at 13 files with no SHA-256 changes. This is synthetic/software verification;
 it does not complete physical acceptance or resolve the outstanding operator
 observations above.
+
+### Windows dependency and redistribution review (2027-01-01)
+
+The Windows dependency review advances OpenCV to `5.1.0.95` on non-Darwin
+platforms and retains `5.0.0.93` on Darwin, whose published wheel supports
+older macOS versions. OpenCV's wheel maintainers report the 5.0.0.93 bundle
+included FFmpeg 8.1.1 and confirmed five FFmpeg CVEs are fixed in FFmpeg 9;
+the separate CVE-2026-8461 is fixed in FFmpeg 8.1.2 and is also covered by
+FFmpeg 9. The 5.1.0.95 wheel publishes FFmpeg 9.0.2. The Darwin wheel remains
+on FFmpeg 8.1.1 and its advisory exposure is an unresolved platform-specific
+security item. The generated lock has both marker-specific versions and passed
+`uv lock --check`, frozen sync, and `uv pip check`. The installed
+Python packages passed `pip-audit 2.9.0 --local --skip-editable --strict` with
+no known Python-package vulnerabilities. The requirements-file audit mode
+could not run on this Windows host because pip attempted to build a CFFI source
+distribution without MSVC; the installed-environment scan completed.
+The synchronized wheels' native version resources identify the Qt Multimedia
+FFmpeg DLL set as FFmpeg 9.0.2; OpenCV 5.1.0.95 exposes its prebuilt FFmpeg
+video I/O component. No distribution bundle was generated or inventoried.
+
+The GUI dependency remains PySide6/Qt 6.12.1. Qt's official advisories list
+CVE-2026-124632 (font information disclosure) and CVE-2026-124650 (font-load
+stack overflow) as affecting 6.12.1. Qt's release plan targets the 6.12.2 fix
+for January 14, after this review date. The Python package scan does not
+cover embedded Qt/FFmpeg native code. Qt 6.12.1 therefore remains an unresolved
+GUI distribution security blocker pending a fixed, available PySide release
+and a fresh Python plus native-component scan.
+
+The Windows offscreen CI command now includes
+`test_gui_artwork_integration.py` with the existing GUI test file. The
+Target Library integration file passed locally (15 passed); the complete
+isolated Windows suite passed (433 passed, 2 symlink-capability skips,
+13 existing NumPy/sounddevice deprecation warnings). CLI help, plan and targets
+checks also passed. Validation ran on a 64-bit Windows 10 Pro host; CI's
+Windows job uses Windows Server 2022. Windows 11 was not separately tested.
+Hashes for all 13 original profile files matched before and after. The Linux
+ARM64 dependency CI job was removed from qualification;
+Raspberry Pi and Linux ARM64 are outside this Windows-only checkpoint and have
+no current CI or hardware qualification claim.
+
+The complete package-level and native redistribution inventory is in
+[`THIRD_PARTY_REDISTRIBUTION.md`](THIRD_PARTY_REDISTRIBUTION.md). The source
+license is Apache-2.0; Qt's LGPL/GPL/commercial terms and the licenses of the
+actual collected native libraries require artifact-specific review. No bundle
+was built in this work. The PyInstaller packaging-only branch at
+`66281d8f4c5d3617cef8012a318a5ea36777a216` is based on `34bbdc5`, not on this
+source checkpoint. Its entry wrappers and packaging recipe can be carried
+forward, but only onto the current source with a newly resolved lock, fresh
+clean-tree build, new native inventory, and license/security reconciliation.
+No old application binaries are valid evidence for this checkpoint.
