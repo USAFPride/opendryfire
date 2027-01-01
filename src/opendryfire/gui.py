@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
+from PySide6.QtCore import QFileSystemWatcher, QPoint, QPointF, QRect, QRectF, QSize, QThread, QTimer, Qt, Slot, Signal, qVersion
 from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
@@ -1992,6 +1992,18 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.currentRowChanged.connect(self._preview_page_changed)
         self.navigate("train")
+        self._artwork_revision_watcher = QFileSystemWatcher(self)
+        self._artwork_revision_timer = QTimer(self)
+        self._artwork_revision_timer.setSingleShot(True)
+        self._artwork_revision_timer.setInterval(120)
+        self._artwork_revision_watcher.directoryChanged.connect(
+            self._artwork_directory_changed
+        )
+        self._artwork_revision_watcher.fileChanged.connect(
+            self._artwork_file_changed
+        )
+        self._artwork_revision_timer.timeout.connect(self._refresh_external_artwork)
+        self._refresh_artwork_watch_paths()
         layout.addWidget(self.navigation)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
@@ -2380,6 +2392,11 @@ class MainWindow(QMainWindow):
 
     def _artwork_library_changed(self, event: str, name: str) -> None:
         """Keep the Home choice stable across library edits and recover after deletion."""
+        controller = getattr(self, "_simple_train", None)
+        if controller is not None:
+            controller.refresh_target_compatibility(
+                f"artwork {event}", preset_name=name
+            )
         previous = self.home_reference.currentData()
         self.refresh_home_references()
         current = self.home_reference.currentData()
@@ -2389,6 +2406,35 @@ class MainWindow(QMainWindow):
             self.game_editor.refresh_artworks()
             if self.game_editor.current is not None:
                 self.game_editor.load_selected(self.game_editor.current.name)
+
+    def _refresh_artwork_watch_paths(self) -> None:
+        watched = set(self._artwork_revision_watcher.directories())
+        watched_files = set(self._artwork_revision_watcher.files())
+        presets = artwork.presets_dir()
+        candidates = (presets.parent, presets)
+        for path in candidates:
+            value = str(path)
+            if path.is_dir() and value not in watched:
+                self._artwork_revision_watcher.addPath(value)
+        if presets.is_dir():
+            for preset_path in presets.glob("*.json"):
+                value = str(preset_path)
+                if preset_path.is_file() and value not in watched_files:
+                    self._artwork_revision_watcher.addPath(value)
+
+    def _artwork_directory_changed(self, _path: str) -> None:
+        self._refresh_artwork_watch_paths()
+        self._artwork_revision_timer.start()
+
+    def _artwork_file_changed(self, _path: str) -> None:
+        # Replacements can remove the file watch; the debounced refresh re-arms it.
+        self._artwork_revision_timer.start()
+
+    def _refresh_external_artwork(self) -> None:
+        controller = getattr(self, "_simple_train", None)
+        if controller is not None:
+            controller.refresh_target_compatibility("external artwork change")
+        self._refresh_artwork_watch_paths()
 
     def _update_calibration_compatibility(self) -> None:
         frame = self._loaded_calibration

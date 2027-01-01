@@ -1,13 +1,16 @@
 """Simple Train finalization tests for event/result coordinate association."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from opendryfire.artwork import seed_idpa_preset
+from opendryfire import artwork
 from opendryfire.simple_drill import DrillProgress, parse_drill
 from opendryfire.simple_train import SimpleTrainController, TrainPhase
+from opendryfire.target_lock import target_geometry_revision
 
 
 class _IdentityTargetFrame:
@@ -109,3 +112,46 @@ def test_finalization_keeps_pixels_with_flashes_when_timestamps_arrive_out_of_or
     assert [
         (hit["px"], hit["py"]) for hit in records[0]["hits"]
     ] == pytest.approx([pixel for _, _, pixel in ordered_events])
+
+
+def test_artwork_change_during_collection_defers_new_geometry_until_session_finishes(tmp_path):
+    seed_idpa_preset(tmp_path)
+    controller = SimpleTrainController(root=tmp_path, target_key="idpa")
+    old_target = controller.target()
+    old_revision = target_geometry_revision(old_target)
+    controller.state.lock = SimpleNamespace(
+        frame=_IdentityTargetFrame(),
+        target_key="idpa",
+        target_scale=controller.scale,
+        geometry_revision=old_revision,
+    )
+    controller.state.phase = TrainPhase.COLLECTING
+    controller.state.drill = parse_drill("1 body", target_key="idpa")
+    controller.state.drill.limited = False
+    controller.state.progress = DrillProgress(controller.state.drill)
+    controller.state.beep_wall = 100.0
+    controller._in_target_region = lambda _x, _y: True
+
+    preset = artwork.load_preset("IDPA", tmp_path)
+    circle = next(shape for shape in preset.geometry if shape.kind == "circle")
+    moved_circle = replace(
+        circle,
+        points_px=((circle.points_px[0][0] + 12.0, circle.points_px[0][1]),
+                   circle.points_px[1]),
+    )
+    artwork.save_preset(replace(
+        preset,
+        geometry=tuple(moved_circle if shape.key == circle.key else shape
+                       for shape in preset.geometry),
+    ), tmp_path)
+
+    controller.refresh_target_compatibility("artwork saved", preset_name="IDPA")
+    assert controller.state.phase == TrainPhase.COLLECTING
+    assert controller.target() is old_target
+    assert controller.state.lock_problems
+
+    controller._record_flash(101.0, 140.0, 212.0, drift=0.0, frames=1)
+    controller._finish_collect()
+    assert len(controller.state.hits) == 1
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+    assert any("geometry changed" in problem for problem in controller.state.lock_problems)

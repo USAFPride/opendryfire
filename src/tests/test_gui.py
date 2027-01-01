@@ -1805,6 +1805,229 @@ def test_custom_idpa_head_overlay_preserves_body0_fifth_click_origin(app, tmp_pa
     assert reloaded.to_image(*target.definition_to_printed(*head_def)) == pytest.approx(head_projection)
 
 
+def test_train_overlay_rejects_saved_calibration_after_live_artwork_revision_change(
+    app, tmp_path, caplog, monkeypatch
+):
+    import numpy as np
+    from dataclasses import replace
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QCheckBox
+    from opendryfire import artwork
+    from opendryfire import targets
+    from opendryfire.simple_train import TrainPhase
+
+    caplog.set_level("INFO", logger="opendryfire.simple_train")
+    window = MainWindow()
+    window.setAttribute(Qt.WA_DeleteOnClose)
+    window.navigate("train")
+    window.show()
+    app.processEvents()
+    controller = window._simple_train
+    root = controller.root
+    artwork.seed_idpa_preset(root)
+    controller.set_camera_live(camera_name="synthetic", width=640, height=480)
+    controller.begin_lock()
+    for point in [(100., 80.), (220., 80.), (220., 200.), (100., 200.), (160., 347.5)]:
+        controller.add_corner(*point)
+    assert controller.state.lock is not None
+    assert not controller.state.lock_problems
+
+    class Worker:
+        error = None
+
+        def isRunning(self):
+            return True
+
+        def _elapsed(self, _event):
+            pass
+
+        def latest_frame(self):
+            return np.full((480, 640, 3), 80, np.uint8)
+
+        def stop(self):
+            pass
+
+        def wait(self):
+            return True
+
+    window._worker = Worker()
+    window._capture_state = "Capturing"
+    checkbox = window.findChild(QCheckBox, "simpleTrainShowOverlay")
+    assert checkbox is not None
+    checkbox.setChecked(True)
+    window._consume_frame()
+    initial_overlay = window.preview._source_frame.copy()
+    assert np.any(initial_overlay != window._worker.latest_frame())
+
+    checkbox.setChecked(False)
+    window._consume_frame()
+    checkbox.setChecked(True)
+    window._consume_frame()
+    assert np.array_equal(window.preview._source_frame, initial_overlay)
+
+    original_from_artwork = targets.from_artwork
+    target_loads = []
+
+    def counted_from_artwork(name, target_root=None):
+        if target_root == root:
+            target_loads.append(name)
+        return original_from_artwork(name, target_root)
+
+    monkeypatch.setattr(targets, "from_artwork", counted_from_artwork)
+    checkbox.setChecked(False)
+    window._consume_frame()
+    checkbox.setChecked(True)
+    window._consume_frame()
+    unchanged_revision_loads = len(target_loads)
+
+    preset = artwork.load_preset("IDPA", root)
+    changed_shape = next(shape for shape in preset.geometry if shape.kind == "circle")
+    changed_points = (
+        (changed_shape.points_px[0][0] + 12.0, changed_shape.points_px[0][1]),
+        changed_shape.points_px[1],
+    )
+    changed_shape = replace(changed_shape, points_px=changed_points)
+    artwork.save_preset(replace(
+        preset,
+        geometry=tuple(changed_shape if shape.key == changed_shape.key else shape
+                       for shape in preset.geometry),
+    ), root)
+    # This is an external writer: no Target Library signal is emitted.
+    QTest.qWait(300)
+    checkbox.setChecked(False)
+    window._consume_frame()
+    checkbox.setChecked(True)
+    window._consume_frame()
+    assert np.array_equal(window.preview._source_frame, window._worker.latest_frame())
+    assert unchanged_revision_loads == 0
+    assert target_loads == ["IDPA"]
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+    assert any("geometry changed" in problem for problem in controller.state.lock_problems)
+    assert controller.state.lock.geometry_revision != controller._effective_geometry_revision
+    controller.start_drill()
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+    assert "preset_path=" in caplog.text
+    assert "effective_revision=" in caplog.text
+    assert "saved_lock_revision=" in caplog.text
+    assert "compatible=False" in caplog.text
+    assert f"effective_revision={controller._effective_geometry_revision}" in caplog.text
+    assert f"saved_lock_revision={controller.state.lock.geometry_revision}" in caplog.text
+    compatibility_log_count = sum(
+        "Target overlay compatibility" in record.message for record in caplog.records
+    )
+    assert compatibility_log_count >= 1
+    assert target_loads == ["IDPA"]
+    checkbox.setChecked(False)
+    window._consume_frame()
+    checkbox.setChecked(True)
+    window._consume_frame()
+    assert sum("Target overlay compatibility" in record.message
+               for record in caplog.records) == compatibility_log_count
+    assert target_loads == ["IDPA"]
+    window.close()
+
+
+def test_external_preset_invalid_delete_and_recreate_revalidate_calibration(app, tmp_path):
+    from dataclasses import replace
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from opendryfire import artwork
+    from opendryfire.simple_train import TrainPhase
+    from opendryfire.target_lock import target_geometry_revision
+    from opendryfire.targets import TARGETS, ScaledTarget, from_artwork
+
+    window = MainWindow()
+    window.setAttribute(Qt.WA_DeleteOnClose)
+    window.navigate("train")
+    window.show()
+    app.processEvents()
+    controller = window._simple_train
+    root = controller.root
+    artwork.seed_idpa_preset(root)
+    original = artwork.load_preset("IDPA", root)
+    controller.set_camera_live(camera_name="synthetic", width=640, height=480)
+    controller.begin_lock()
+    for point in [(100., 80.), (220., 80.), (220., 200.), (100., 200.), (160., 347.5)]:
+        controller.add_corner(*point)
+    original_revision = target_geometry_revision(controller.target())
+    preset_path = artwork.preset_path("IDPA", root)
+
+    def wait_for_revision(expected):
+        for _ in range(40):
+            app.processEvents()
+            if controller._effective_geometry_revision == expected:
+                return
+            QTest.qWait(25)
+        assert controller._effective_geometry_revision == expected
+
+    changed_circle = next(shape for shape in original.geometry if shape.kind == "circle")
+    changed_circle = replace(
+        changed_circle,
+        points_px=((changed_circle.points_px[0][0] + 12.0,
+                    changed_circle.points_px[0][1]), changed_circle.points_px[1]),
+    )
+    changed = replace(
+        original,
+        geometry=tuple(changed_circle if shape.key == changed_circle.key else shape
+                       for shape in original.geometry),
+    )
+    # save_preset writes through a sibling temporary file and atomically replaces the JSON.
+    artwork.save_preset(changed, root)
+    changed_revision = target_geometry_revision(ScaledTarget(
+        from_artwork("IDPA", root),
+        scale=controller.scale,
+        stand_distance_ft=controller.stand_distance_ft,
+    ))
+    wait_for_revision(changed_revision)
+    assert changed_revision != original_revision
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+
+    # A non-atomic external writer can briefly leave invalid JSON; it must fail closed.
+    preset_path.write_text("{ temporarily invalid", encoding="utf-8")
+    for _ in range(40):
+        app.processEvents()
+        if controller._effective_geometry_revision != changed_revision:
+            break
+        QTest.qWait(25)
+    invalid_revision = controller._effective_geometry_revision
+    expected_fallback_revision = target_geometry_revision(ScaledTarget(
+        TARGETS["idpa"],
+        scale=controller.scale,
+        stand_distance_ft=controller.stand_distance_ft,
+    ))
+    assert invalid_revision == expected_fallback_revision
+    assert invalid_revision != changed_revision
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+    assert controller.state.lock_problems
+
+    # Repairing the same preset is observed without an editor signal.
+    artwork.save_preset(changed, root)
+    wait_for_revision(changed_revision)
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+
+    # Deletion selects the built-in fallback and remains calibration-incompatible.
+    preset_path.unlink()
+    for _ in range(40):
+        app.processEvents()
+        if (not controller._file_signature(preset_path)[0]
+                and controller._effective_geometry_revision != changed_revision):
+            break
+        QTest.qWait(25)
+    assert not controller._file_signature(preset_path)[0]
+    fallback_revision = expected_fallback_revision
+    wait_for_revision(fallback_revision)
+    assert fallback_revision != changed_revision
+    assert controller.state.phase == TrainPhase.NEED_LOCK
+
+    # Creation is picked up by the watched presets directory and compatible geometry recovers.
+    artwork.save_preset(original, root)
+    wait_for_revision(original_revision)
+    assert controller.state.phase == TrainPhase.READY
+    assert not controller.state.lock_problems
+    window.close()
+
+
 def test_simple_train_final_rows_markers_and_saved_events_stay_aligned(app, tmp_path):
     import json
     from types import SimpleNamespace

@@ -125,6 +125,15 @@ class SimpleTrainController:
         self._backend = ""
         self._last_frame = None
         self.last_laser_pixel: tuple[float, float] | None = None
+        self._target_cache_key: tuple[str, float, float] | None = None
+        self._effective_target: ScaledTarget | None = None
+        self._effective_preset_path: str | None = None
+        self._preset_file_signature: tuple | None = None
+        self._effective_geometry_revision: str | None = None
+        self._compatibility_log_signature: tuple | None = None
+        self._pending_target_cache: tuple[
+            tuple[str, float, float], ScaledTarget, str, str
+        ] | None = None
         self.try_load_lock()
 
     def _emit(self) -> None:
@@ -133,17 +142,155 @@ class SimpleTrainController:
 
     def target(self) -> ScaledTarget:
         key = self.target_key if self.target_key in TARGETS else "idpa"
+        cache_key = (key, self.scale, self.stand_distance_ft)
+        if self._effective_target is not None and self._target_cache_key == cache_key:
+            return self._effective_target
         # Prefer a saved artwork preset so the user's edited zones score.
+        from . import artwork
         from .targets import from_artwork
         preset_name = {"uspsa": "USPSA", "idpa": "IDPA"}.get(key, key.upper())
         spec = from_artwork(preset_name, self.root)
         if spec is None:
             spec = TARGETS[key]
-        return ScaledTarget(
+        target = ScaledTarget(
             spec,
             scale=self.scale,
             stand_distance_ft=self.stand_distance_ft,
         )
+        self._target_cache_key = cache_key
+        self._effective_target = target
+        self._effective_preset_path = str(artwork.preset_path(preset_name, self.root))
+        self._preset_file_signature = self._file_signature(artwork.preset_path(preset_name, self.root))
+        self._effective_geometry_revision = target_geometry_revision(target)
+        return target
+
+    @staticmethod
+    def _file_signature(path: Path) -> tuple:
+        try:
+            info = path.stat()
+        except OSError:
+            return (False,)
+        return (True, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
+
+    def _log_target_compatibility(
+        self, reason: str, *, preset_path: str | None = None,
+        effective_revision: str | None = None, target: ScaledTarget | None = None,
+    ) -> None:
+        target = target or self.target()
+        preset_path = preset_path or self._effective_preset_path
+        effective_revision = effective_revision or self._effective_geometry_revision
+        lock = self.state.lock
+        saved_revision = getattr(lock, "geometry_revision", None)
+        compatible = lock is not None and not self.state.lock_problems
+        signature = (
+            self.target_key,
+            preset_path,
+            effective_revision,
+            saved_revision,
+            compatible,
+            tuple(self.state.lock_problems),
+        )
+        if signature == self._compatibility_log_signature:
+            return
+        self._compatibility_log_signature = signature
+        _LOG.info(
+            "Target overlay compatibility event=%s target=%s preset_path=%s "
+            "effective_revision=%s saved_lock_revision=%s compatible=%s problems=%r",
+            reason, target.spec.key, preset_path, effective_revision,
+            saved_revision, compatible,
+            tuple(self.state.lock_problems),
+        )
+
+    def refresh_target_compatibility(
+        self, reason: str, *, preset_name: str | None = None,
+    ) -> None:
+        """Refresh the cached artwork target after an explicit library event."""
+        selected_name = {"uspsa": "USPSA", "idpa": "IDPA"}.get(
+            self.target_key, self.target_key.upper()
+        )
+        if preset_name is not None and preset_name.casefold() != selected_name.casefold():
+            return
+        from . import artwork
+        preset_path = artwork.preset_path(selected_name, self.root)
+        file_signature = self._file_signature(preset_path)
+        if file_signature == self._preset_file_signature:
+            return
+        previous_cache = (
+            self._target_cache_key, self._effective_target,
+            self._effective_preset_path, self._effective_geometry_revision,
+        )
+        self._effective_target = None
+        self._target_cache_key = None
+        target = self.target()
+        new_cache = (
+            self._target_cache_key, self._effective_target,
+            self._effective_preset_path, self._effective_geometry_revision,
+        )
+        lock = self.state.lock
+        if lock is not None:
+            problems = []
+            if self._frame_size is not None:
+                problems.extend(validate_lock_against_camera(
+                    lock,
+                    camera_name=self._camera_name,
+                    width=self._frame_size[0],
+                    height=self._frame_size[1],
+                    camera_index=self._camera_index,
+                ))
+            problems.extend(validate_lock_against_target(
+                lock, target_key=self.target_key, target=target
+            ))
+            self.state.lock_problems = problems
+            active = self.state.phase in (TrainPhase.DELAYING, TrainPhase.COLLECTING)
+            if problems and active:
+                self._pending_target_cache = new_cache
+                (self._target_cache_key, self._effective_target,
+                 self._effective_preset_path, self._effective_geometry_revision) = previous_cache
+                self.state.status = (
+                    "Target artwork changed during this drill. The current drill will "
+                    "finish using its locked geometry; re-lock before starting another."
+                )
+                self._log_target_compatibility(
+                    reason, preset_path=new_cache[2],
+                    effective_revision=new_cache[3], target=new_cache[1],
+                )
+                self._emit()
+                return
+            self._pending_target_cache = None
+            if problems:
+                self.state.phase = TrainPhase.NEED_LOCK
+                self.state.status = problems[0] + ". Re-lock the target."
+            elif self.state.phase == TrainPhase.NEED_LOCK and self._frame_size is not None:
+                self.state.phase = TrainPhase.READY
+                self.state.status = "Camera and lock OK. Enter a drill and press Start."
+        self._log_target_compatibility(reason)
+        self._emit()
+
+    def _apply_pending_target_cache(self) -> None:
+        pending = self._pending_target_cache
+        if pending is None:
+            return
+        (self._target_cache_key, self._effective_target,
+         self._effective_preset_path, self._effective_geometry_revision) = pending
+        self._pending_target_cache = None
+        if self.state.lock is not None:
+            problems = []
+            if self._frame_size is not None:
+                problems.extend(validate_lock_against_camera(
+                    self.state.lock,
+                    camera_name=self._camera_name,
+                    width=self._frame_size[0],
+                    height=self._frame_size[1],
+                    camera_index=self._camera_index,
+                ))
+            problems.extend(validate_lock_against_target(
+                self.state.lock, target_key=self.target_key, target=self.target()
+            ))
+            self.state.lock_problems = problems
+            if self.state.lock_problems:
+                self.state.phase = TrainPhase.NEED_LOCK
+                self.state.status = self.state.lock_problems[0] + ". Re-lock the target."
+        self._log_target_compatibility("active drill finished after artwork change")
 
     def try_load_lock(self) -> None:
         path = lock_path(self.profile, self.root)
@@ -157,6 +304,7 @@ class SimpleTrainController:
             ):
                 self.state.phase = TrainPhase.NEED_LOCK
                 self.state.status = "No saved lock. Click Lock target, then four corners of the head box."
+            self._log_target_compatibility("lock load: none")
             self._emit()
             return
         try:
@@ -166,6 +314,7 @@ class SimpleTrainController:
             self.state.lock_problems = [str(exc)]
             self.state.phase = TrainPhase.NEED_LOCK
             self.state.status = f"Saved lock invalid: {exc}"
+            self._log_target_compatibility("lock load: invalid")
             self._emit()
             return
         self.state.lock = lock
@@ -180,6 +329,7 @@ class SimpleTrainController:
                 f"Lock loaded ({lock.width}x{lock.height}). "
                 "Enter a drill and press Start."
             )
+        self._log_target_compatibility("lock load")
         self._emit()
 
     def set_camera_live(
@@ -195,6 +345,8 @@ class SimpleTrainController:
         self._camera_index = camera_index
         self._backend = backend
         self._frame_size = (width, height)
+        self._effective_target = None
+        self._target_cache_key = None
         if self.state.lock is not None:
             problems = validate_lock_against_camera(
                 self.state.lock,
@@ -216,6 +368,7 @@ class SimpleTrainController:
             if self.state.phase == TrainPhase.NEED_CAMERA:
                 self.state.phase = TrainPhase.NEED_LOCK
                 self.state.status = "Camera live. Click Lock target, then four corners of the head box."
+        self._log_target_compatibility("camera live")
         self._emit()
 
     def begin_lock(self) -> None:
@@ -318,6 +471,7 @@ class SimpleTrainController:
         self.state.corners.clear()
         self.state.phase = TrainPhase.READY
         self.state.status = f"Target locked and saved ({path.name}). Enter a drill and press Start."
+        self._log_target_compatibility("target relocked")
         self._emit()
 
     def set_drill_text(
@@ -514,7 +668,8 @@ class SimpleTrainController:
             return frame
         if self.state.phase in (TrainPhase.LOCKING, TrainPhase.DELAYING, TrainPhase.COLLECTING):
             return frame
-        if self.state.lock is None or self.state.lock.frame is None:
+        if (self.state.lock is None or self.state.lock.frame is None or
+                self.state.lock_problems):
             return frame
         out = frame.copy()
         tf = self.state.lock.frame
@@ -841,6 +996,7 @@ class SimpleTrainController:
         if self.state.drill.repeat:
             self.state.status += "  Press Start to repeat."
             self.state.phase = TrainPhase.READY
+        self._apply_pending_target_cache()
         self._emit()
 
 
@@ -1187,6 +1343,7 @@ def build_train_panel(parent):
                           and controller._frame_size is not None):
                         controller.state.phase = TrainPhase.READY
                         controller.state.status = "Camera and lock OK. Enter a drill and press Start."
+                controller._log_target_compatibility("target selection")
                 controller._emit()
 
         target_pick.currentIndexChanged.connect(on_target)
