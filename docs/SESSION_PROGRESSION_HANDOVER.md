@@ -104,3 +104,20 @@ producing any replacement artifact. `dryfire --help`, `dryfire plan`, and
 profile and left it empty. Resolve/document the `--no-audio-gate` contract
 before release approval. These CLI checks do not replace outstanding license,
 security, or physical-acceptance gates.
+
+## Maintenance regression checkpoint
+
+At checkpoint `8ee0e7a962e13317679190256c8c775fffa8d6e6`, the complete
+Windows x64 suite ran with offscreen Qt, a disposable profile, a unique
+basetemp, and pytest cache disabled: **437 passed, 2 skipped, 13 warnings,
+0 failed** in 50.44 seconds. Both skips are host restrictions on symlink
+creation in `test_persisted_settings.py` and `test_security_hardening.py`;
+the 13 warnings are the existing sounddevice/NumPy shape deprecation warning.
+No test-infrastructure, import, or GUI behavior failure was observed, so no
+application change was justified by this run. The pre-existing full-suite
+result above is superseded by this newer count.
+
+`git diff --check` passed after this record. The reviewed Windows artifact,
+compliance evidence, and original user profile were not modified. This is
+synthetic software regression evidence, not physical acceptance or release
+approval.
