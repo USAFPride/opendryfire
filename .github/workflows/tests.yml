@@ -135,15 +135,22 @@ jobs:
           '@ | .\.venv\Scripts\python.exe -I -
 
       - name: Run base regression tests
+        id: base_tests
         run: uv run --frozen --python 3.12 pytest src/tests -q --ignore=src/tests/test_gui.py
 
       - name: Install optional GUI dependencies
+        if: ${{ !cancelled() && (steps.base_tests.outcome == 'success' || steps.base_tests.outcome == 'failure') }}
+        id: gui_install
         run: uv sync --frozen --python 3.12 --extra gui
 
       - name: Check installed GUI dependencies
+        if: ${{ !cancelled() && steps.gui_install.outcome == 'success' }}
+        id: gui_check
         run: uv pip check --python .venv\Scripts\python.exe
 
       - name: Verify Qt imports
+        if: ${{ !cancelled() && steps.gui_check.outcome == 'success' }}
+        id: qt_imports
         run: |
           @'
           import importlib
@@ -156,6 +163,7 @@ jobs:
           '@ | .\.venv\Scripts\python.exe -I -
 
       - name: Run offscreen GUI tests
+        if: ${{ !cancelled() && steps.qt_imports.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: uv run --frozen --python 3.12 --extra gui pytest src/tests -q
