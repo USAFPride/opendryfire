@@ -2,12 +2,18 @@
 
 from importlib.util import find_spec
 from pathlib import Path
+import sys
+
+SPEC_DIR = Path(SPECPATH).resolve()
+ROOT = SPEC_DIR.parent
+sys.path.insert(0, str(SPEC_DIR))
+from source_isolation import validate_runtime
+
+validate_runtime(ROOT, ROOT / "src")
 
 from PyInstaller.utils.hooks import collect_submodules
 from PySide6.QtCore import QLibraryInfo
 
-SPEC_DIR = Path(SPECPATH).resolve()
-ROOT = SPEC_DIR.parent
 PACKAGE_DIR = ROOT / "src" / "opendryfire"
 CLI_ENTRY = SPEC_DIR / "cli_entry.py"
 GUI_ENTRY = SPEC_DIR / "gui_entry.py"

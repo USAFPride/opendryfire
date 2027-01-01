@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "opendryfire.spec"
 NATIVE_SUFFIXES = {".dll", ".exe", ".pyd"}
+sys.path.insert(0, str(ROOT / "packaging"))
+from source_isolation import isolated_build_environment, validate_runtime
 
 
 def run_git(*args: str) -> str:
@@ -64,6 +66,13 @@ def main() -> int:
     if sys.platform != "win32" or platform.machine().casefold() not in {"amd64", "x86_64"}:
         raise SystemExit("The portable build must run on Windows x64; PyInstaller does not cross-compile.")
 
+    # Check the live interpreter before reading or analyzing any application
+    # module. This catches both environment-injected paths and stale editable
+    # installs, and checks the CLI and GUI module origins independently.
+    module_origins = validate_runtime(ROOT, ROOT / "src")
+    for name, origin in module_origins.items():
+        print(f"Approved import origin: {name} -> {origin}")
+
     status = run_git("status", "--porcelain=v1", "--untracked-files=all")
     if status:
         raise SystemExit("Refusing a non-clean source tree; commit packaging changes before building.")
@@ -81,10 +90,12 @@ def main() -> int:
         raise SystemExit(f"Build output already exists; preserve it and choose a fresh build id: {dist_root}")
 
     dist_root.mkdir(parents=True)
-    environment = os.environ.copy()
-    environment["PYINSTALLER_CONFIG_DIR"] = str(ROOT / "build" / "pyinstaller-config")
+    environment = isolated_build_environment(
+        os.environ.copy(), ROOT / "build" / "pyinstaller-config"
+    )
     command = [
         sys.executable,
+        "-I",
         "-m",
         "PyInstaller",
         "--clean",

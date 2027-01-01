@@ -18,6 +18,20 @@ to overwrite a previous output. Build output is placed below
 its local configuration are placed below `build/`. Both locations are ignored
 by Git.
 
+Before analysis, the build checks that `opendryfire`, `opendryfire.cli`, and
+`opendryfire.gui` resolve inside this checkout's `src` directory. It rejects
+Python import paths outside the checkout, active interpreter, standard library,
+and installed dependency locations. The PyInstaller child runs with Python
+isolated mode (`-I`) and a scrubbed environment so inherited `PYTHONPATH`,
+`PYTHONHOME`, and other `PYTHON*` variables cannot select code from another
+worktree. The spec repeats the source-origin check before constructing either
+analysis. These checks are covered by `src/tests/test_packaging_source_isolation.py`.
+Run that focused regression with:
+
+```powershell
+uv run --frozen --extra gui --group packaging pytest src/tests/test_packaging_source_isolation.py -q
+```
+
 The spec includes only repository-owned runtime inputs: all bundled plan TOML
 files and the default USPSA and IDPA diagram images. It does not scan or copy
 `~/.dryfire`, home directories, test profiles, logs, captures, or other
