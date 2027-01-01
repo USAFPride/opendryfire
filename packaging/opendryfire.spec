@@ -1,8 +1,9 @@
-"""Windows x64 PyInstaller onedir bundle for the current application."""
+﻿"""Windows x64 PyInstaller onedir bundle for the current application."""
 
 from importlib.util import find_spec
 from pathlib import Path
 import sys
+import os
 
 SPEC_DIR = Path(SPECPATH).resolve()
 ROOT = SPEC_DIR.parent
@@ -20,7 +21,7 @@ GUI_ENTRY = SPEC_DIR / "gui_entry.py"
 PLANS_DIR = PACKAGE_DIR / "plans"
 DATA_DIR = PACKAGE_DIR / "data"
 DOCS_DIR = ROOT / "docs"
-LICENSE_DIR = ROOT / "LICENSE"
+LICENSE_DIR = ROOT / "packaging" / "licenses"
 PROJECT_NOTICE = ROOT / "NOTICE"
 THIRD_PARTY_NOTICE = DOCS_DIR / "THIRD_PARTY_NOTICES.md"
 SECURITY_NOTICE = DOCS_DIR / "RELEASE_SECURITY_NOTICE.md"
@@ -37,7 +38,7 @@ required_inputs = (
     SECURITY_NOTICE,
 )
 for required in required_inputs:
-    if not required.is_file():
+    if not required.exists():
         raise FileNotFoundError(f"Required packaging input is missing: {required}")
 
 # These are the only non-code application inputs included in the bundle.
@@ -111,6 +112,20 @@ gui_analysis = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Exclude unused Qt Virtual Keyboard (GPLv3/commercial only)
+gui_analysis.binaries = [x for x in gui_analysis.binaries if 'VirtualKeyboard' not in x[0] and 'qtvirtualkeyboard' not in x[0].lower()]
+gui_analysis.datas = [x for x in gui_analysis.datas if 'VirtualKeyboard' not in x[0] and 'qtvirtualkeyboard' not in x[0].lower()]
+cli_analysis.binaries = [x for x in cli_analysis.binaries if 'VirtualKeyboard' not in x[0] and 'qtvirtualkeyboard' not in x[0].lower()]
+cli_analysis.datas = [x for x in cli_analysis.datas if 'VirtualKeyboard' not in x[0] and 'qtvirtualkeyboard' not in x[0].lower()]
+
+# Exclude unused ASIO-enabled PortAudio DLLs (Steinberg redistribution unresolved;
+# application uses sounddevice's default backends only).
+_asio_filter = lambda x: 'asio' not in os.path.basename(x[0]).lower()
+gui_analysis.binaries = [x for x in gui_analysis.binaries if _asio_filter(x)]
+gui_analysis.datas = [x for x in gui_analysis.datas if _asio_filter(x)]
+cli_analysis.binaries = [x for x in cli_analysis.binaries if _asio_filter(x)]
+cli_analysis.datas = [x for x in cli_analysis.datas if _asio_filter(x)]
 
 cli = EXE(
     PYZ(cli_analysis.pure),
