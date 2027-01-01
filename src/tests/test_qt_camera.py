@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
+pytest.importorskip("PySide6")
 from PySide6.QtCore import QSize
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage

@@ -158,4 +158,4 @@ jobs:
       - name: Run offscreen GUI tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run --frozen --python 3.12 --extra gui pytest src/tests/test_gui.py src/tests/test_gui_artwork_integration.py -q
+        run: uv run --frozen --python 3.12 --extra gui pytest src/tests -q
