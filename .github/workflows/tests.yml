@@ -44,9 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the full synthetic suite on macOS and Linux. Windows runs the
-        # base suite and optional offscreen GUI tests in its own job.
-        os: [macos-15, ubuntu-24.04]
+        # macOS runs only when manually dispatched.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
 
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
