@@ -18,6 +18,10 @@ qualification is deferred; physical acceptance is separate.
 
 ## Licensing and corresponding source
 
+- [x] Windows x64 licensing evidence review completed. Ten version-matched
+  source archives are retained locally; their checksums are recorded in the
+  owner-provided `SOURCE-SHA256SUMS.csv`. Local retention is not a public
+  corresponding-source offer.
 - [x] OpenDryFire Apache-2.0 `LICENSE` hash verified against the repository
   copy; `NOTICE` is present.
 - [x] Copied Qt LGPLv3, PySide LGPLv3, OpenCV wheel, OpenCV third-party, and
@@ -29,25 +33,30 @@ qualification is deferred; physical acceptance is separate.
   These establish source-module attribution provenance, not compiled-binary
   correspondence.
 - [x] NumPy/SciPy OpenBLAS, LAPACK, and GCC runtime notices identified.
-- [x] Visual Studio 2026 Community 18.13.2 installation recorded. Its
-  redistribution grant is conditional; confirm all applicable requirements
-  for the specific Microsoft runtime files in the public bundle.
+- [x] Visual Studio 2026 Community 18.13.2 installation and conditional
+  redistribution grant recorded from owner confirmation; precise terms have
+  not been independently reviewed.
 - [x] All five Qt FFmpeg DLLs declare LGPL 2.1 or later; GPL, nonfree, and
-  version3 build flags are absent from the inspected metadata. Exact build
-  correspondence and component-level licensing still require artifact proof.
-- [ ] Public binary release gate: complete artifact-level component mapping,
-  resolve ASIO disposition, and verify that each bundled Microsoft runtime
-  file qualifies under the applicable conditional Visual Studio Community
-  redistribution grant and its requirements. This is not a local development
-  blocker.
-- [ ] Establish exact wheel/DLL source revisions, patches, and FFmpeg build
-  configuration. Matching version labels or source archive hashes alone do
-  not prove binary correspondence.
-- [ ] Establish exact corresponding-source obligations and provide source or
-  a compliant source offer under distributor control, including applicable
-  distributor patches.
-- [ ] Verify LGPL library replacement and relaunch against a copy of the final
-  portable bundle; provide installation information where required.
+  version3 build flags are absent from the inspected metadata. Qt upstream
+  confirmations are owner-reported; precise terms were not independently
+  reviewed.
+- [x] OpenCV FFmpeg correspondence recorded by owner confirmation: source
+  commit `7e0f58e459a06b8a9ae6247923d619d24582fe79`, binary commit
+  `11bef4e1575a7f3c1577e726c1d7845ea02bce45`, matching binary hash, and
+  retained corresponding source archive.
+- [x] LGPL documentation identifies recipient modification and limited
+  reverse-engineering rights, library replacement rights, and local source
+  retention. README prominently points to third-party notices. OpenDryFire
+  remains Apache-2.0.
+- [ ] Public distribution condition: establish a recipient-facing source URL
+  or compliant written source offer, including applicable build revisions and
+  patches. Locally retained archives alone do not meet this condition.
+- [ ] Public distribution condition: verify LGPL library replacement and
+  relaunch on the final bundle and provide required installation information.
+- [ ] Public distribution condition: resolve ASIO disposition and verify
+  Microsoft runtime files under the conditional Visual Studio 2026 Community
+  18.13.2 redistribution grant. Microsoft and Qt upstream confirmations are
+  owner-reported; their precise terms were not independently reviewed.
 
 ## Security
 

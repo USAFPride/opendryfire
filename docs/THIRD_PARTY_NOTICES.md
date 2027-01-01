@@ -104,13 +104,15 @@ full license texts and copyright notices. FFmpeg build options and precise
 binary provenance remain unresolved, so its applicable license and
 corresponding-source set are not fully established.
 
-For LGPL-covered libraries, provide the applicable license text, notices, and
+For LGPL-covered libraries, recipients may modify the covered library and
+reverse engineer the combined work solely to debug their modifications to that
+library, subject to the applicable LGPL terms. Preserve recipients' ability to
+replace/relink libraries. Provide the applicable license text, notices, and
 corresponding source (including distributor patches) or a compliant source
-offer. Preserve recipients' ability to replace/relink libraries. Provide
-installation information where the applicable LGPL terms and distribution
-circumstances require it. Test replacement and relaunch using a copy of the
-final Windows onedir bundle. These obligations are distinct from Virtual
-Keyboard's GPL/commercial issue.
+offer. Provide installation information where the applicable LGPL terms and
+distribution circumstances require it. Test replacement and relaunch using a
+copy of the final Windows onedir bundle. These obligations are distinct from
+Virtual Keyboard's GPL/commercial issue.
 
 ## Corresponding-source availability
 
@@ -119,10 +121,18 @@ FFmpeg 9.0.2, OpenCV Python 5.1.0.95, and SciPy 1.18.0 source archives. The
 Qt/PySide archive checksums and source provenance are in the external
 `C:\Users\usafp\Documents\OpenDryFire-Compliance\windows-x64\SOURCE-MANIFEST.txt`;
 the copied license-text hashes are in the repository provenance manifest.
-Version agreement does not establish that the reviewed DLLs/wheels came from
-those exact commits or patches. Qt/PySide wheel build revisions, downstream
-patches, and Qt Multimedia FFmpeg configuration remain unavailable. The
-OpenCV and SciPy license files match installed wheel files, but those matches
-do not independently prove native binary build correspondence. Preserve and
-offer source for distributor changes if any are made; none are recorded in
-this source checkpoint.
+The OpenCV FFmpeg source commit is
+`7e0f58e459a06b8a9ae6247923d619d24582fe79`; the binary commit is
+`11bef4e1575a7f3c1577e726c1d7845ea02bce45`. The owner confirms the binary hash
+match and retention of the corresponding source archive. Qt/PySide wheel build
+revisions, downstream patches, and Qt Multimedia FFmpeg configuration remain
+unavailable. OpenCV and SciPy license files match installed wheel files.
+Ten version-matched source archives are retained locally; checksums are listed
+in the owner-provided `SOURCE-SHA256SUMS.csv`.
+
+Corresponding-source archives and attribution materials are retained locally
+for review. A public source URL, written source offer, or other recipient-facing
+distribution arrangement has not been established. Therefore local retention
+must not be represented as public source availability; document and provide an
+applicable recipient-facing arrangement, including relevant build revisions
+and patches, before public binary distribution.

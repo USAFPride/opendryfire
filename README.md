@@ -275,3 +275,9 @@ commands say which.
 
 Apache-2.0. The copyright notice, the licence and the contents of `NOTICE`
 travel with the code and with any derivative work.
+
+**Third-party licensing:** Windows application dependencies include libraries
+under additional licenses, including LGPL terms. Review
+[`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) and the bundled
+license and notice files for applicable terms, source information, and
+recipient rights. OpenDryFire itself remains Apache-2.0.
