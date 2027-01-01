@@ -1050,6 +1050,19 @@ class SimpleTrainController:
                 )
         self.state.hits = [hit for _t, hit, _pixel in ordered_events]
         self.state.shot_pixels = [pixel for _t, _hit, pixel in ordered_events]
+        # A completed rep is expected to contain the drill's required number
+        # of shots. If the optical detector missed flashes, preserve the
+        # shortfall as explicit misses. Their order and pixels are unknown, so
+        # append them after the events that were actually observed.
+        missing_shots = max(0, self.state.drill.total_hits - len(ordered_events))
+        last_time_s = max((hit.time_s for hit in self.state.hits), default=0.0)
+        for _ in range(missing_shots):
+            self._event_sequence += 1
+            self.state.hits.append(TrainHit(
+                zone="miss", x=0.0, y=0.0, accepted=False,
+                reason="undetected expected shot; order unknown (-5)",
+                time_s=last_time_s, points=-5, event_id=self._event_sequence,
+            ))
         self.state.progress = progress
         self.state.phase = TrainPhase.DONE
         self._save_run()
