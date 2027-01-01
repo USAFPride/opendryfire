@@ -63,24 +63,33 @@ That manifest records matches to collected Qt/PySide license texts and
 installed OpenCV/SciPy wheel files. Exact binary-to-source correspondence is
 still unverified.
 
-The reviewed artifact inventory contains Qt 6.12.1 Virtual Keyboard library
-and plugin files. Qt documents Virtual Keyboard under commercial terms or
-GPLv3, not LGPLv3. The LGPLv3 route therefore does not cover those files. The
-review did not establish a commercial license or GPLv3 distribution basis, so
-their inclusion remains a distribution blocker. A future bundle must either
-exclude them with a package-content check and runtime validation, or establish
-and satisfy a valid license path.
+The reviewed artifact was verified to contain no Qt Virtual Keyboard files.
+This resolves the prior component-presence finding for that artifact; the
+clean replacement artifact must retain the exclusion.
 
-The exclusion check must cover both `Qt6VirtualKeyboard.dll` and
-`plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll`, plus any
-VirtualKeyboard Python extension, QML module, translation, resource, or
-transitive native dependency that the final inventory associates with this
-module. The recorded application source has no VirtualKeyboard import or QML
-use. This supports treating the module as unnecessary to application source,
-but the prior analysis included it through Qt/PyInstaller collection; a clean
-replacement analysis must prove the exclusion and GUI startup must still be
-validated. Do not describe exclusion as complete until that artifact check is
-done.
+The exclusion verification covered the reviewed artifact inventory. The
+recorded application source has no Virtual Keyboard import or QML use. Keep a
+package-content check for `Qt6VirtualKeyboard.dll`,
+`plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll`, and any associated
+Python extension, QML module, translation, resource, or transitive native
+dependency in future replacement builds.
+
+Qt 6.12.1 source attribution records were selectively collected from the
+version-matched source archive: 94 files across QtBase, QtDeclarative,
+QtMultimedia, and QtImageFormats. PySide/Shiboken 6.12.1 contributed five
+source records. Their exact source paths and hashes are in the per-version
+collection indexes under `packaging/licenses/Qt-6.12.1/` and
+`packaging/licenses/PySide-6.12.1/`, with provenance also recorded in
+`packaging/licenses/PROVENANCE-MANIFEST.txt`. These are source-module
+attribution records and do not prove correspondence to the compiled artifact.
+
+The reviewed NumPy/SciPy materials identify OpenBLAS, LAPACK, and GCC runtime
+notices. The five Qt FFmpeg DLLs each report LGPL 2.1 or later; GPL, nonfree,
+and version3 build flags are absent from the inspected metadata. This does not
+resolve exact binary/build correspondence or every component-specific notice.
+Remaining licensing work includes ASIO disposition, Microsoft runtime
+redistribution eligibility, exact corresponding-source obligations, and
+verification of LGPL library replacement and relaunch on the final bundle.
 
 Before distribution, map every shipped Qt/PySide module and plugin, FFmpeg
 library, OpenCV component, Python runtime, numerical native library, audio

@@ -1,0 +1,11 @@
+﻿PySide/Shiboken 6.12.1 source attribution collection
+Archive: pyside-setup-everywhere-src-6.12.1.tar.xz
+Official URL: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz
+Archive SHA-256: 0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300 (existing SOURCE-MANIFEST.txt verification)
+Source attribution only; no compiled-binary correspondence implied.
+Exact members and copied hashes:
+| pyside-setup-everywhere-src-6.12.1/sources/pyside6/COPYING | SHA-256 3700b1c56fae3813dfaaef1cba101b6ec108167f36b19f4b2cc8824cc829aa2b | 26428 bytes | exact archive member |
+| pyside-setup-everywhere-src-6.12.1/sources/shiboken6/COPYING | SHA-256 9bf82b3636570e28118ee558ddab479b8f183d3e20327b7685a7479df52d6493 | 18086 bytes | exact archive member |
+| pyside-setup-everywhere-src-6.12.1/sources/shiboken6/libshiboken/qt_attribution.json | SHA-256 1b643e281a9ccb592cfb5df7fc457b9b466f35de6e91ccce76589e85e047573c | 610 bytes | exact archive member |
+| pyside-setup-everywhere-src-6.12.1/sources/shiboken6/shibokenmodule/files.dir/shibokensupport/signature/qt_attribution.json | SHA-256 6197e61575b0f1a65fc4a32647e48c6a4897aa104ad9e5e397cec8fecdcc2f59 | 591 bytes | exact archive member |
+| pyside-setup-everywhere-src-6.12.1/sources/shiboken6_generator/ApiExtractor/COPYING | SHA-256 9bf82b3636570e28118ee558ddab479b8f183d3e20327b7685a7479df52d6493 | 18086 bytes | exact archive member |

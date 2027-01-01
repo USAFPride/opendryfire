@@ -18,29 +18,30 @@ qualification is deferred; physical acceptance is separate.
 
 ## Licensing and corresponding source
 
-- [x] OpenDryFire Apache-2.0 `LICENSE` and `NOTICE` retained.
+- [x] OpenDryFire Apache-2.0 `LICENSE` hash verified against the repository
+  copy; `NOTICE` is present.
 - [x] Copied Qt LGPLv3, PySide LGPLv3, OpenCV wheel, OpenCV third-party, and
   SciPy license texts and provenance hashes recorded in
   `packaging/licenses/PROVENANCE-MANIFEST.txt`.
-- [x] Qt Virtual Keyboard disposition documented: Qt 6.12 lists commercial or
-  GPLv3 licensing, not LGPLv3. The reviewed artifact includes its DLL and
-  platform input-context plugin. Application source has no direct use, but
-  packaging exclusion is not yet demonstrated.
-- [ ] Either exclude Virtual Keyboard's library, plugin, QML/resource files,
-  and associated dependencies, with package-content checks and GUI validation,
-  or establish a valid commercial/GPLv3 distribution basis.
-- [ ] Map every binary in the final native inventory to exact component,
-  applicable license, copyright notices, and corresponding source. Add missing
-  full texts/notices for Qt/PySide, FFmpeg, OpenCV, Python, numerical/audio
-  libraries, and runtime components as applicable to that inventory.
+- [x] Qt Virtual Keyboard absence verified in the reviewed artifact.
+- [x] Qt 6.12.1 source attribution: 94 files collected and hash-verified.
+  PySide/Shiboken 6.12.1 source records: five collected and hash-verified.
+  These establish source-module attribution provenance, not compiled-binary
+  correspondence.
+- [x] NumPy/SciPy OpenBLAS, LAPACK, and GCC runtime notices identified.
+- [x] All five Qt FFmpeg DLLs declare LGPL 2.1 or later; GPL, nonfree, and
+  version3 build flags are absent from the inspected metadata. Exact build
+  correspondence and component-level licensing still require artifact proof.
+- [ ] Complete artifact-level component mapping and resolve ASIO disposition
+  and Microsoft runtime redistribution eligibility.
 - [ ] Establish exact wheel/DLL source revisions, patches, and FFmpeg build
   configuration. Matching version labels or source archive hashes alone do
   not prove binary correspondence.
-- [ ] Provide corresponding source or a compliant source offer under
-  distributor control, including any distributor patches.
-- [ ] Document LGPL replacement/relinking rights and test replacement plus
-  relaunch against a copy of the final portable bundle. Provide installation
-  information where required by the LGPL and the distribution circumstances.
+- [ ] Establish exact corresponding-source obligations and provide source or
+  a compliant source offer under distributor control, including applicable
+  distributor patches.
+- [ ] Verify LGPL library replacement and relaunch against a copy of the final
+  portable bundle; provide installation information where required.
 
 ## Security
 
