@@ -114,6 +114,47 @@ def test_finalization_keeps_pixels_with_flashes_when_timestamps_arrive_out_of_or
     ] == pytest.approx([pixel for _, _, pixel in ordered_events])
 
 
+def test_finalization_replays_retained_miss_before_ordered_flashes(tmp_path):
+    """A prior live miss consumes the first Mozambique slot at finalization too."""
+    seed_idpa_preset(tmp_path)
+    controller = SimpleTrainController(root=tmp_path, target_key="idpa")
+    controller.state.drill = parse_drill(
+        "2 body + 1 head", ordered=True, target_key="idpa"
+    )
+    controller.state.drill.limited = True
+    controller.state.progress = DrillProgress(controller.state.drill)
+
+    class BodyThenHeadFrame:
+        def to_target(self, x_px, _y_px):
+            return (0.0, -10.0) if x_px < 150 else (0.0, 0.0)
+
+    controller.state.lock = SimpleNamespace(frame=BodyThenHeadFrame())
+    controller.state.beep_wall = 100.0
+    controller._in_target_region = lambda _x, _y: True
+
+    controller._record_miss(101.0, 70.0, 210.0)
+    live_after_miss = list(controller.state.progress.hits)
+    controller._record_flash(102.0, 100.0, 210.0, drift=0.0, frames=1)
+    controller._record_flash(103.0, 200.0, 210.0, drift=0.0, frames=1)
+
+    controller._finish_collect()
+
+    assert live_after_miss == ["-0"]
+    assert [hit.zone for hit in controller.state.hits] == [
+        "miss", "body-0", "head-0"
+    ]
+    assert [hit.accepted for hit in controller.state.hits] == [False, True, True]
+    assert [hit.points for hit in controller.state.hits] == [-5, 0, 0]
+    assert controller.state.progress.hits == ["-0", "-0", "head"]
+
+    record = json.loads((tmp_path / "results.jsonl").read_text(encoding="utf-8"))
+    assert [hit["accepted"] for hit in record["hits"]] == [False, True, True]
+    assert [hit["points"] for hit in record["hits"]] == [-5, 0, 0]
+    assert [(hit["px"], hit["py"]) for hit in record["hits"]] == pytest.approx(
+        [(70, 210), (100, 210), (200, 210)]
+    )
+
+
 def test_artwork_change_during_collection_defers_new_geometry_until_session_finishes(tmp_path):
     seed_idpa_preset(tmp_path)
     controller = SimpleTrainController(root=tmp_path, target_key="idpa")

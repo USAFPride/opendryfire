@@ -944,25 +944,12 @@ class SimpleTrainController:
             elif low == "head-1":
                 drill_zone = "head-1"
             beep = self.state.beep_wall or t
-            # Off-target (-5) is recorded and keeps the clock running, but
-            # does not satisfy a body or head requirement.
-            if zone == "-5":
-                ok, reason = False, "miss (-5)"
-                pts = -5
-                # A miss still spends a round in limited mode.
-                if progress.drill.limited:
-                    progress._fired = getattr(progress, "_fired", 0) + 1
-            else:
-                ok, reason = progress.accept(drill_zone)
-                if not ok:
-                    pts = -5
-                    reason = "miss (-5): " + reason
             self._last_shot_wall = t
             hits_with_pixels.append(
                 (
                     t,
                     TrainHit(
-                        zone=zone, x=x_in, y=y_in, accepted=ok, reason=reason,
+                        zone=zone, x=x_in, y=y_in, accepted=False, reason="pending finalization",
                         time_s=t - beep, points=pts,
                     ),
                     pixel,
@@ -979,6 +966,32 @@ class SimpleTrainController:
             ],
             key=lambda event: event[0],
         )
+        # Rebuild drill progression from the same chronological stream that
+        # supplies finalized rows and markers. Misses are retained events too:
+        # ordered drills must spend their slots before later classified hits.
+        for _event_time, hit, _pixel in ordered_events:
+            if hit.zone in ("miss", "-5"):
+                if progress.drill.ordered:
+                    progress.accept("-5")
+                elif progress.drill.limited:
+                    progress._fired = getattr(progress, "_fired", 0) + 1
+                hit.accepted = False
+                hit.reason = "miss (-5)"
+                hit.points = -5
+                continue
+            drill_zone = hit.zone
+            low = hit.zone.lower()
+            if low.startswith("body") or low in ("-0", "-1", "-3"):
+                drill_zone = "-0"
+            elif low in ("head-0", "head-box", "head", "a-head"):
+                drill_zone = "head"
+            elif low == "head-1":
+                drill_zone = "head-1"
+            ok, reason = progress.accept(drill_zone)
+            hit.accepted = ok
+            hit.reason = reason if ok else "miss (-5): " + reason
+            if not ok:
+                hit.points = -5
         self.state.hits = [hit for _t, hit, _pixel in ordered_events]
         self.state.shot_pixels = [pixel for _t, _hit, pixel in ordered_events]
         self.state.progress = progress
