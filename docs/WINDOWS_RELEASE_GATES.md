@@ -29,11 +29,17 @@ qualification is deferred; physical acceptance is separate.
   These establish source-module attribution provenance, not compiled-binary
   correspondence.
 - [x] NumPy/SciPy OpenBLAS, LAPACK, and GCC runtime notices identified.
+- [x] Visual Studio 2026 Community 18.13.2 installation recorded. Its
+  redistribution grant is conditional; confirm all applicable requirements
+  for the specific Microsoft runtime files in the public bundle.
 - [x] All five Qt FFmpeg DLLs declare LGPL 2.1 or later; GPL, nonfree, and
   version3 build flags are absent from the inspected metadata. Exact build
   correspondence and component-level licensing still require artifact proof.
-- [ ] Complete artifact-level component mapping and resolve ASIO disposition
-  and Microsoft runtime redistribution eligibility.
+- [ ] Public binary release gate: complete artifact-level component mapping,
+  resolve ASIO disposition, and verify that each bundled Microsoft runtime
+  file qualifies under the applicable conditional Visual Studio Community
+  redistribution grant and its requirements. This is not a local development
+  blocker.
 - [ ] Establish exact wheel/DLL source revisions, patches, and FFmpeg build
   configuration. Matching version labels or source archive hashes alone do
   not prove binary correspondence.

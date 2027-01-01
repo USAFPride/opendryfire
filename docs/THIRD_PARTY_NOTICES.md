@@ -88,8 +88,13 @@ notices. The five Qt FFmpeg DLLs each report LGPL 2.1 or later; GPL, nonfree,
 and version3 build flags are absent from the inspected metadata. This does not
 resolve exact binary/build correspondence or every component-specific notice.
 Remaining licensing work includes ASIO disposition, Microsoft runtime
-redistribution eligibility, exact corresponding-source obligations, and
-verification of LGPL library replacement and relaunch on the final bundle.
+redistribution eligibility for a public binary release, exact
+corresponding-source obligations, and verification of LGPL library replacement
+and relaunch on the final bundle. Visual Studio 2026 Community 18.13.2 is
+installed. Its redistribution grant is conditional, so the specific bundled
+Microsoft runtime files and grant requirements must be checked before public
+distribution. This remains a public binary release gate, not a local
+development blocker.
 
 Before distribution, map every shipped Qt/PySide module and plugin, FFmpeg
 library, OpenCV component, Python runtime, numerical native library, audio
