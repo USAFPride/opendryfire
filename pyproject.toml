@@ -19,13 +19,17 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=2.5.2",
-    "opencv-python>=5.0.0.93",
+    # OpenCV 5.1 wheels move macOS support to 15. Keep the earlier Darwin
+    # wheel range until the minimum supported macOS version is decided; use
+    # the FFmpeg 9 fixed wheel on Windows and Linux.
+    "opencv-python>=5.1.0.95; sys_platform != 'darwin'",
+    "opencv-python>=5.0.0.93,<5.1.0.95; sys_platform == 'darwin'",
     # macOS only. Used for camera enumeration by name and for reading/
     # disabling Continuity Camera video effects. devices.py imports it
     # defensively and falls back to system_profiler, then to plain device
-    # indices, so other platforms lose naming but keep working.
+    # indices. Windows discovery uses SetupAPI separately; unverified native
+    # names are never assigned to OpenCV indices.
     "pyobjc-framework-avfoundation>=12.2.2; sys_platform == 'darwin'",
-    "reportlab>=5.0.0",
     "scipy>=1.18.0",
     "sounddevice>=0.5.6",
 ]
@@ -34,10 +38,17 @@ dependencies = [
 # The package is opendryfire; the command stays short, because it is
 # typed constantly and the brand belongs on the package.
 dryfire = "opendryfire.cli:main"
+dryfire-gui = "opendryfire.gui:main"
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials==6.12.1", "PySide6-Addons==6.12.1"]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
+]
+packaging = [
+    "pyinstaller==6.19.0",
 ]
 
 [build-system]

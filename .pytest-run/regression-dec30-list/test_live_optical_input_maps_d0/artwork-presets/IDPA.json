@@ -1,0 +1,140 @@
+{
+  "version": 3,
+  "name": "IDPA",
+  "source_path": "C:\\Users\\usafp\\.dryfire\\artwork-images\\idpa.png",
+  "fingerprint": "5fc9c5f84e420f038fa0d6977ad497c59eaecae8cb20b373b2ed9de9952a715f",
+  "image_size": [
+    565,
+    771
+  ],
+  "not_to_scale": false,
+  "horizontal": {
+    "text": "18 1/8\"",
+    "span_px": 253.75,
+    "confirmed": true
+  },
+  "vertical": {
+    "text": "30 3/4\"",
+    "span_px": 430.5,
+    "confirmed": true
+  },
+  "horizontal_points": null,
+  "vertical_points": null,
+  "geometry": [
+    {
+      "key": "head-box",
+      "kind": "rect",
+      "points_px": [
+        [
+          240.0,
+          100
+        ],
+        [
+          324.0,
+          184.0
+        ]
+      ],
+      "area_name": "head-box",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "head-0",
+      "kind": "circle",
+      "points_px": [
+        [
+          282,
+          142.0
+        ],
+        [
+          310.0,
+          142.0
+        ]
+      ],
+      "area_name": "head-0",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "body-0",
+      "kind": "circle",
+      "points_px": [
+        [
+          282,
+          280
+        ],
+        [
+          338.0,
+          280
+        ]
+      ],
+      "area_name": "body-0",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "body-1",
+      "kind": "rect",
+      "points_px": [
+        [
+          198.0,
+          200
+        ],
+        [
+          366.0,
+          424.0
+        ]
+      ],
+      "area_name": "body-1",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "outer-3",
+      "kind": "rect",
+      "points_px": [
+        [
+          160.2,
+          180
+        ],
+        [
+          403.8,
+          516.0
+        ]
+      ],
+      "area_name": "outer-3",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    }
+  ]
+}

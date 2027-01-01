@@ -134,7 +134,7 @@ def draw_overlay(
                 colour = (0, 220, 255)
             if zone.kind == "rect":
                 hw, hh = (zone.w / 2) * target.scale, (zone.h / 2) * target.scale
-                cx, cy = zone.cx * target.scale, zone.cy * target.scale
+                cx, cy = target.definition_to_printed(zone.cx, zone.cy)
                 pts = [
                     (cx - hw, cy + hh), (cx + hw, cy + hh),
                     (cx + hw, cy - hh), (cx - hw, cy - hh),
@@ -144,8 +144,7 @@ def draw_overlay(
             elif zone.kind == "circle":
                 ring = [
                     tf.to_image(
-                        zone.r * target.scale * np.cos(a),
-                        zone.r * target.scale * np.sin(a),
+                        *target.definition_to_printed(zone.cx + zone.r * np.cos(a), zone.cy + zone.r * np.sin(a)),
                     )
                     for a in np.linspace(0, 2 * np.pi, 48)
                 ]
@@ -187,10 +186,11 @@ def scoreboard(
         colour = (0, 200, 235) if zone.name == spec.primary_zone else (70, 70, 70)
         if zone.kind == "rect":
             hw, hh = (zone.w / 2) * target.scale, (zone.h / 2) * target.scale
-            cx, cy = zone.cx * target.scale, zone.cy * target.scale
+            cx, cy = target.definition_to_printed(zone.cx, zone.cy)
             cv2.rectangle(canvas, to_px(cx - hw, cy + hh), to_px(cx + hw, cy - hh), colour, 1)
         elif zone.kind == "circle":
-            cv2.circle(canvas, to_px(0, 0), int(zone.r * target.scale * ppi), colour, 1)
+            cx, cy = target.definition_to_printed(zone.cx, zone.cy)
+            cv2.circle(canvas, to_px(cx, cy), int(zone.r * target.scale * ppi), colour, 1)
 
     for i, (x, y, zone) in enumerate(shots):
         colour = (0, 255, 0) if zone == spec.primary_zone else (60, 120, 255)

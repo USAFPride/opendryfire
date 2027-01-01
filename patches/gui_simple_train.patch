@@ -1,0 +1,4 @@
+Apply with: patch -p0 < patches/gui_simple_train.patch
+from repo root after checking out feature/mvp-target-lock-v2.
+
+Or give Codex: apply patches/gui_simple_train.patch to src/opendryfire/gui.py

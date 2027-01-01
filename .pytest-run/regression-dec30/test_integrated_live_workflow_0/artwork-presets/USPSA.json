@@ -1,0 +1,176 @@
+{
+  "version": 3,
+  "name": "USPSA",
+  "source_path": "C:\\Users\\usafp\\.dryfire\\artwork-images\\uspsa.png",
+  "fingerprint": "8fb945f6cfc2029a83df282658e7b3654336434f6ca4f85ab344b514d3722c52",
+  "image_size": [
+    498,
+    540
+  ],
+  "not_to_scale": false,
+  "horizontal": {
+    "text": "17.72\"",
+    "span_px": 188.0,
+    "confirmed": true
+  },
+  "vertical": {
+    "text": "29.53\"",
+    "span_px": 311.0,
+    "confirmed": true
+  },
+  "horizontal_points": null,
+  "vertical_points": null,
+  "geometry": [
+    {
+      "key": "silhouette",
+      "kind": "poly",
+      "points_px": [
+        [
+          187,
+          110
+        ],
+        [
+          250,
+          110
+        ],
+        [
+          250,
+          170
+        ],
+        [
+          312,
+          195
+        ],
+        [
+          312,
+          360
+        ],
+        [
+          283,
+          415
+        ],
+        [
+          218,
+          420
+        ],
+        [
+          154,
+          415
+        ],
+        [
+          125,
+          360
+        ],
+        [
+          125,
+          195
+        ],
+        [
+          187,
+          170
+        ]
+      ],
+      "area_name": "silhouette",
+      "default_arcade_points": 0,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "A-head",
+      "kind": "rect",
+      "points_px": [
+        [
+          197.6,
+          115
+        ],
+        [
+          239.4,
+          165
+        ]
+      ],
+      "area_name": "A-head",
+      "default_arcade_points": 5,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "A",
+      "kind": "rect",
+      "points_px": [
+        [
+          187.2,
+          200
+        ],
+        [
+          249.8,
+          316.8
+        ]
+      ],
+      "area_name": "A",
+      "default_arcade_points": 5,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "C",
+      "kind": "rect",
+      "points_px": [
+        [
+          156.0,
+          195
+        ],
+        [
+          281.1,
+          364.6
+        ]
+      ],
+      "area_name": "C",
+      "default_arcade_points": 3,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "key": "D",
+      "kind": "rect",
+      "points_px": [
+        [
+          125,
+          195
+        ],
+        [
+          313,
+          428.2
+        ]
+      ],
+      "area_name": "D",
+      "default_arcade_points": 1,
+      "parent_id": null,
+      "symmetry": "none",
+      "rotation_deg": 0.0,
+      "cutout": false,
+      "group_id": null,
+      "visible": true,
+      "locked": false
+    }
+  ]
+}

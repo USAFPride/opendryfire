@@ -1,0 +1,16 @@
+{
+  "version": 3,
+  "name": "Plan view",
+  "source_path": "C:\\projects\\opendryfire\\.pytest-run\\regression-dec30\\test_home_reference_selection_0\\reference.png",
+  "fingerprint": "c47bff3abc7c9d016c49e3d8c9af079cf089aca5cc367d964a546f5f8cfe3aa5",
+  "image_size": [
+    100,
+    50
+  ],
+  "not_to_scale": true,
+  "horizontal": null,
+  "vertical": null,
+  "horizontal_points": null,
+  "vertical_points": null,
+  "geometry": []
+}

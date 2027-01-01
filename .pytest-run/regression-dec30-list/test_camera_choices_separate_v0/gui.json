@@ -1,0 +1,14 @@
+{
+  "camera_index": 2,
+  "backend": "default",
+  "width": 1280,
+  "height": 720,
+  "fps": 60,
+  "window_geometry": null,
+  "target": "builtin:uspsa",
+  "camera_label": "Verified camera",
+  "camera_stable_id": null,
+  "setup_confirmed": false,
+  "window_maximized": false,
+  "qt_device_id": null
+}

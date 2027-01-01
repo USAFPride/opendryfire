@@ -1,0 +1,14 @@
+{
+  "camera_index": 3,
+  "backend": "default",
+  "width": 1280,
+  "height": 720,
+  "fps": 60,
+  "window_geometry": null,
+  "target": "builtin:uspsa",
+  "camera_label": "Named camera",
+  "camera_stable_id": "device-a",
+  "setup_confirmed": false,
+  "window_maximized": false,
+  "qt_device_id": null
+}

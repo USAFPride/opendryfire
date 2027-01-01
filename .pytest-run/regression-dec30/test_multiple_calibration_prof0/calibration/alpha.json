@@ -1,0 +1,30 @@
+{
+  "homography": [
+    [
+      1.0,
+      0.0,
+      3.0
+    ],
+    [
+      0.0,
+      1.0,
+      8.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference": "updated alpha",
+  "image_size": [
+    640,
+    480
+  ],
+  "target_key": "alpha-updated",
+  "scale": 1.0,
+  "stand_distance_ft": 0.0,
+  "image_points": [],
+  "target_points": [],
+  "drift_signature": []
+}

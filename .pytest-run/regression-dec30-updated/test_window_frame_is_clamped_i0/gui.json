@@ -1,0 +1,19 @@
+{
+  "camera_index": 0,
+  "backend": "default",
+  "width": 1280,
+  "height": 720,
+  "fps": 60,
+  "window_geometry": [
+    719,
+    -10,
+    700,
+    500
+  ],
+  "target": null,
+  "camera_label": null,
+  "camera_stable_id": null,
+  "setup_confirmed": false,
+  "window_maximized": false,
+  "qt_device_id": null
+}

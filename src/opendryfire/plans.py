@@ -196,14 +196,14 @@ def load_plan(path: str | Path | None = None, root: Path | None = None) -> Plan:
         p = Path(path).expanduser()
         if not p.exists():
             raise PlanError(f"no plan file at {p}")
-        return parse_plan(tomllib.loads(p.read_text()), p)
+        return parse_plan(tomllib.loads(p.read_text(encoding="utf-8")), p)
 
     user = (root or Path.home() / ".dryfire") / "plan.toml"
     if user.exists():
-        return parse_plan(tomllib.loads(user.read_text()), user)
+        return parse_plan(tomllib.loads(user.read_text(encoding="utf-8")), user)
 
     bundled = BUNDLED_DIR / f"{DEFAULT_PLAN_NAME}.toml"
-    return parse_plan(tomllib.loads(bundled.read_text()), bundled)
+    return parse_plan(tomllib.loads(bundled.read_text(encoding="utf-8")), bundled)
 
 
 def bundled_plans() -> list[Path]:

@@ -1,0 +1,14 @@
+{
+  "camera_index": 2,
+  "backend": "dshow_mjpg",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "window_geometry": null,
+  "target": null,
+  "camera_label": null,
+  "camera_stable_id": null,
+  "setup_confirmed": false,
+  "window_maximized": false,
+  "qt_device_id": null
+}

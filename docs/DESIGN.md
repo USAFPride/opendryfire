@@ -185,6 +185,75 @@ one, so the legacy API is the correct one to match against.
 
 Fallbacks: pyobjc → `system_profiler SPCameraDataType` → bare indices.
 
+### Cross-platform discovery records
+
+Discovery results use `VideoDevice` as a platform-neutral record: display name,
+OpenCV index, backend hint, optional stable identifier, advertised formats, and
+an `IdentityStatus`. Existing positional construction and numeric `--camera`
+selection remain supported. Duplicate display names are ambiguous and must be
+resolved with a more specific name or a numeric index.
+
+The status describes evidence for the device-to-index mapping. `verified`
+means the platform adapter has a demonstrated mapping to the selected OpenCV
+backend; `unverified` means a native device was enumerated but index ordering
+has not been proven; `unavailable` means discovery could not establish an
+identity. A stable identifier is metadata, not proof that OpenCV opened that
+device. Unknown mappings must never be presented as verified.
+
+The current macOS AVFoundation ordering, format-based identity check,
+`system_profiler` fallback and Continuity Camera effects remain intact. Windows
+Linux native enumeration remains deferred to a separate batch. Windows Batch
+20B uses the OS-provided SetupAPI camera-interface list, with friendly name or
+device-description text and the interface path as an optional stable ID. This
+requires no new Python package. SetupAPI enumeration order is not OpenCV's
+DirectShow order, so every Windows record is `unverified`; names are useful for
+display and selection diagnostics but do not prove which OpenCV index they
+address. Numeric index selection remains the explicit fallback. Linux should
+evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Any future optional
+executable or library must receive a separate redistribution and license
+review.
+
+SetupAPI calls must declare ctypes argument and return types, especially the
+pointer-sized `HANDLE` return from `SetupDiGetClassDevsW`; default ctypes integer
+returns can truncate handles on 64-bit Windows. The first detail query is a
+size probe and normally reports `ERROR_INSUFFICIENT_BUFFER` (122), which is
+expected. `ERROR_NO_MORE_ITEMS` (259) from interface enumeration means a valid
+empty/end result; other failures are surfaced as sanitized operation names and
+numeric Windows error codes. The device-info set is always destroyed in a
+`finally` block. The camera interface GUID is KSCATEGORY_VIDEO_CAMERA and
+enumeration uses `DIGCF_PRESENT | DIGCF_DEVICEINTERFACE`.
+
+For comparison with Windows PnP tools, camera-interface enumeration should be
+checked against present devices in the imaging/camera device classes. These
+lists can differ: SetupAPI's camera interface category describes interfaces
+usable for capture, while a PnP class listing can include nodes with no active
+capture interface. Their order is never evidence for OpenCV index mapping.
+
+Acceptance tests for platform adapters:
+
+- mock native enumeration success, empty results, exceptions and malformed
+  records; failures return no misleading devices and keep numeric selection
+  usable;
+- verify repeated and duplicate display names remain ambiguous;
+- verify stable identifiers are optional metadata and do not imply verified
+  OpenCV mapping;
+- verify records retain backend hints and report unverified mappings until an
+  adapter proves the index relationship;
+- retain macOS AVFoundation ordering, system_profiler fallback, unique-format
+  identity checks and Continuity preflight behavior;
+- on Windows and Linux ARM64 hardware, compare listed devices with actual
+  OpenCV opens, including multiple cameras, reconnect/reorder, delivered
+  formats, and stable-ID persistence; record backend and OS versions;
+- verify numeric indices still open through the existing capture path on all
+  supported platforms.
+- Windows: mock SetupAPI enumeration, friendly-name fallback, duplicate names,
+  empty/error results, and verify returned device paths are stable metadata
+  while OpenCV identity remains unverified. Hardware acceptance must compare
+  each listed device to OpenCV opens without relying on enumeration order.
+
+These are discovery and identity tests only. They do not alter frame capture,
+laser detection, calibration, timing, or scoring.
+
 ### Center Stage is a correctness bug, not a cosmetic one
 
 Continuity Camera's Center Stage crops and pans the frame to follow people. Under
@@ -792,3 +861,868 @@ because its prominence test is a ratio rather than a level, but it is running
 with nothing like the margin that was there when its thresholds were set. That
 is a lead, not a root cause, and 32 instrumented reps failed to reproduce an
 actual miss.
+
+## 21. Webcam preview completion is independent of queued frames
+
+The generic desktop preview reads on a QThread and the GUI consumes a
+one-frame queue on a timer. Stop cancels further capture and stops the timer
+while the worker releases its camera. A native read already in progress can
+still return a frame after the stop request.
+
+A synthetic Windows test reproduced the reported stuck Stop state with that
+last frame pending. The real Qt finished signal reached the window on the main
+thread, and the worker reference was cleared, but the completion branch for a
+pending frame skipped restoring the controls. Earlier event-loop tests used
+workers that produced no frames and therefore missed this branch. Completion
+now stops the timer and restores the controls regardless of whether a final
+frame is discarded. Camera release still precedes final window closure.
+
+Completion diagnostics distinguish signal emission from delivery, record
+Python and Qt thread identity, and report the pending-frame and control state.
+Subsequent Windows hardware validation confirmed successful asynchronous
+shutdown, repeated start/stop and deferred closure.
+
+## 22. Optional DirectShow preview format
+
+The Windows GUI preview exposes a backend selector. Its default retains the
+shared `Camera` path and existing MSMF behavior. The optional DirectShow path
+opens index 0 with width, height, FPS and MJPG supplied together to OpenCV;
+it verifies MJPG readback and the first delivered frame's 1920×1080 dimensions.
+Failure releases the camera and reports an actionable error. This adapter is
+confined to the generic GUI preview: CLI capture defaults and calibration paths
+are unchanged. The selector is fixed while a worker is active, including during
+asynchronous stop, and becomes available after the worker releases the camera.
+
+The C922 measurement in the engineering audit found 29.97 measured FPS over
+30 seconds with that DirectShow format and 1.04 seconds to first frame. This is
+a candidate for wider validation, not a claim that every Windows camera offers
+MJPG at 1080p. MSMF remains the compatibility option.
+
+## 23. Generic preview settings and delivered format
+
+The preview exposes numeric camera selection, verified device names, a requested
+resolution and frame rate, and the backend choice. Native device names whose
+OpenCV index is unverified are listed separately and cannot be selected by
+enumeration order. Numeric index remains the fallback. All settings are fixed
+from worker start through asynchronous camera release, preventing a control
+change from being mistaken for an active capture change.
+
+The default preview selection still calls shared `Camera` with its original
+defaults. Other requests pass explicit dimensions and FPS to that constructor;
+the DirectShow adapter passes the same choices with MJPG at open time and checks
+the first delivered size. The worker measures capture FPS from successful reads
+over a bounded window, before the GUI's latest-frame queue drops frames. The
+GUI reports size from the delivered frame and measured capture FPS, not driver
+property claims or timer repaint frequency. These settings affect generic
+preview only; no calibration or scoring format is changed.
+
+## 24. GUI-only persistent preview preferences
+
+The desktop shell stores explicit preview settings and window geometry in
+`~/.dryfire/gui.json`, separate from the CLI's `config.json`. A strict schema
+accepts only numeric camera index 0–99, supported backend, listed resolution
+and FPS choices, and bounded window coordinates and size. This reuses the
+project's atomic JSON writer. Malformed, unsupported or unreadable preferences
+leave the GUI at defaults with a visible warning and do not overwrite the file.
+DirectShow preferences are rejected on other platforms. Saved window positions
+outside all available screens are ignored.
+
+Save is explicit. Restore Defaults changes controls and window geometry in
+memory; Save is needed to replace the stored choices. Both actions are disabled
+while capture or asynchronous shutdown owns the camera. The saved camera
+selection is a numeric index, so native names with unverified index mappings
+are never persisted as if their identity had been established. These settings
+do not modify shared capture defaults, calibration or scoring state.
+
+## 25. Read-only GUI diagnostics
+
+Settings diagnostics read capture measurements published by the webcam worker.
+It shows package, Python, OpenCV, Qt and NumPy versions; the opened backend;
+actual frame dimensions; requested and measured FPS; elapsed time to the first
+captured frame; and cumulative read failures. Lifecycle status distinguishes
+Idle, Starting, Capturing, Stopping, Closing, Stopped and Failed. The last
+session's measurements remain visible after camera release. A bounded in-memory
+handler retains the latest 80 GUI INFO or higher log messages. Only allowlisted
+backend labels and numeric capture metadata are logged; arbitrary driver
+exception text and camera names are excluded. The Qt timer refreshes only while
+Settings is selected. Completion snapshots final statistics even
+if the page is hidden. No frame contents or log files are stored by the page.
+
+An isolated C922 diagnostic compared the existing MSMF preview format with
+DirectShow/MJPEG using readbacks and aggregate grayscale statistics only. Both
+produced nearly uniform dark frames even with the camera aimed at a lit room.
+This points to a shared camera or scene state rather than a DirectShow-only
+rendering effect, but the readbacks do not establish the cause. Exposure, gain,
+brightness and automatic exposure remain unchanged until support and behavior
+can be verified independently. Subsequent manual checks found normal brightness
+in Windows Camera, standalone OpenCV and GUI preview. The earlier darkness is
+no longer reproducible and its cause remains unknown. A requested 30 FPS
+delivered 15, 24 or 30 FPS depending on lighting and preceding lighting state;
+driver or exposure behavior is plausible, but an application defect has not
+been established.
+
+Settings diagnostics also provide a general illumination view from frames
+already delivered to the GUI preview. It reports mean grayscale brightness on
+a 0–255 scale, session peak, absolute change from the previous delivered frame,
+and a bounded 120-sample monotonic-time history. Frames larger than 320 pixels
+on the longest side are downsampled before analysis. The view uses the existing
+one-frame latest-frame queue; it does not add capture work or block the worker.
+Six recent capture timestamps and cumulative worker read failures provide
+context. These measurements describe overall image illumination; they do not
+identify a light source, alter exposure, correct image brightness, or feed the
+laser detector, calibration or scoring paths. History resets on preview start
+and final read-failure counts remain available after the worker stops.
+
+## 26. Guided setup, preview recovery and GUI preference backup
+
+The Sessions page lists JSON records from the existing `~/.dryfire/sessions`
+directory and opens a selected record through `Session.load`. It displays the
+saved session summary, rep validity and timing, shot positions, zones, points,
+pairing status and notes. Empty folders show an explicit empty state. Malformed
+records remain unchanged and produce a visible error with the filename. The
+browser reads the existing session schema, including legacy records that omit
+optional fields; it does not introduce a new persistence format or edit saved
+sessions. Tests redirect the session directory to temporary storage and use
+synthetic records.
+
+Home uses the same asynchronous webcam worker and latest-frame queue for
+preview and recording. It displays the persistent live image and accepts generic
+`InputEvent` records from an injectable source. `InputEventWorker` initializes,
+owns and closes that source on a dedicated thread; producers implement
+`initialize`, bounded `read_events(timeout)` and `close`. Events cross to the
+GUI through a 100-item queue that drops the oldest on overflow, and the GUI
+drains at most 25 per timer tick. Empty reads use a stop-aware backoff to avoid
+a busy loop. Source failures are reduced to exception type and shown without
+driver text. Event timestamps, kind and short detail text appear in a bounded
+200-line history with a counter and clear action. Start and Stop share the
+existing camera ownership rules; a second capture cannot overlap, Stop returns
+to idle only after camera and event-source cleanup, and close follows deferred shutdown. The
+default event source is passive; this page does not invoke detector, calibration,
+scoring or session-writing services. Synthetic GUI tests validate event display,
+history clearing, invalid event rejection, asynchronous stop and control restore.
+
+The first GUI launch shows a setup guide on Home and step-by-step
+instructions under Settings. Verified discovery records can be selected
+by index; unverified native names remain informational and require a numeric
+index. The user confirms setup only after an actual frame reached Qt and the
+capture worker has released the camera. Before opening a worker, preview
+settings pass through the existing strict GUI preference schema. A failed
+capture clears the setup verification state, so a failed session cannot satisfy
+the guide. Legacy saved GUI preferences continue to load.
+
+Settings can load an existing named calibration profile using the
+shared `calibration_path` and `TargetFrame.load` services. Profile names are
+restricted to safe filename characters. The view reports the validated
+reference, target, image size, scale, distance and reprojection error. Saving
+the loaded record revalidates it with `TargetFrame.from_dict` and uses the
+shared atomic JSON writer while preserving the existing calibration schema.
+Failed saves leave the previous file intact and report the error. This is
+record management only; the GUI does not run camera calibration.
+
+Interactive general-purpose playfield calibration is selected from the existing
+Camera preview. The preview preserves aspect ratio and maps click positions
+back to source-frame pixels. Users select four corners in top-left, top-right,
+bottom-right, bottom-left order. The shared `build_homography` service maps
+them to normalized playfield coordinates; non-finite, degenerate and too-small
+quadrilaterals are rejected. Mapped corner coordinates are shown before
+confirmation. Cancel discards the draft without touching the saved profile;
+confirmed drafts use the existing `TargetFrame` schema and atomic profile
+writer. Calibration selection never opens another camera, so the preview worker
+retains sole camera ownership.
+
+Results uses the saved `Session` model for lifecycle viewing and
+summary reporting. Opening a record displays its persisted details and existing
+`Session.summary`; Cancel selection clears the current view without altering
+the file. These controls do not launch drills or write session data.
+
+Play recording feeds delivered preview frames to the existing `LaserDetector`
+and displays completed optical flashes as generic input events. If a validated
+`TargetFrame` profile is loaded, pixel coordinates are mapped to printed
+playfield inches through its existing homography. The same `WebcamCaptureWorker`
+owns the camera; detection consumes its delivered frame in the GUI event loop,
+and input event delivery remains on the bounded event-source queue. This path
+does not create a second capture or invoke firearm session scoring. The GUI
+does not yet provide an arcade timer, game rules, neutral result model or
+arcade report; existing `Session`/`ShotRecord` persistence contains training
+semantics and is not silently repurposed for game results.
+
+Home includes a general in-memory session clock with explicit
+idle, running, paused, finished and cancelled states. Start resets elapsed time
+and event count; pause/resume excludes paused duration; finish and cancel freeze
+the monotonic elapsed value. A 100 ms Qt timer refreshes presentation without
+blocking capture. Generic input events increment the count only while running.
+Reset returns to idle, Start after a terminal state begins a fresh run, and
+application close stops the timer and cancels an active clock. This lifecycle
+does not modify saved `Session` records or implement drills, game rules or
+scoring.
+
+Finish and Cancel freeze a plain-text result summary containing terminal
+status, monotonic elapsed duration and generic event count. The result remains
+visible after the display timer stops and can be copied with the system
+clipboard. Reset clears it; starting again clears the old result and begins a
+new lifecycle. Cancelled results are explicitly labelled and cannot be
+confused with completed results. The existing training `Session.summary` is
+not used because its clean-rep wording does not describe generic events.
+
+Built-in target geometry remains available for Home selection and for the
+existing scoring path. Target Library uses the artwork editor for imported
+reference images and generic shapes; it does not reproduce built-in target
+regions as a separate preview. Loading a saved `TargetFrame` still restores
+its `image_points` as numbered camera preview references, scaled for display
+when delivered frame dimensions differ from the recorded `image_size`.
+The persisted calibration format and scoring path are unchanged.
+
+The Preferences page exports only validated saved GUI settings. Import checks
+the same schema and rejects a DirectShow backend on non-Windows hosts before
+using the existing same-directory atomic JSON writer. A malformed file or
+failed write does not change the active `gui.json` or on-screen selection.
+Import and export stay disabled while capture owns the worker. No CLI settings,
+shared capture defaults, calibration or scoring state is included.
+
+The GUI configuration flow starts at Home, which shows capture state, loaded
+calibration profile and delivered-format compatibility together. Settings holds
+calibration profile management, independent reference-grid verification and
+capture diagnostics. Target Library holds the reusable artwork editor.
+Calibration point selection uses the existing Home preview and returns to
+Settings after recording or cancellation. Home, Play and Settings scroll when
+space is limited. The camera worker, saved `TargetFrame` and geometry mapping
+service remain shared across the workflow.
+
+
+### P3 artwork editor acceptance and boundaries
+
+`artwork_editor.ArtworkEditor` is the production `QWidget` mounted once in
+Target Library. `tools/artwork_editor_prototype.py` launches that same class for
+development and regression tests; it contains no second editor implementation.
+The 70/30 Graphics View and properties split has local toolbar and properties
+scrolling, with no Target Library page scroll. Reference visibility, fit, zoom,
+pan and opacity (0-100% in 5% steps) are editor-only view controls. The source
+image file is never altered by geometry or preset edits. Undo/redo covers
+geometry, grouping, cutouts, visibility, locking and area metadata; saving
+writes schema 3, while schema 1 and 2 remain readable. Measurement endpoints
+and pixel spans stay in source-image coordinates and do not establish a physical
+print scale.
+
+Home refreshes imported preset choices after editor create, save, duplicate or
+delete. It retains an available active choice and falls back to a built-in target
+when that choice is deleted. Calibration profile management and point-selection
+entry controls live in Settings; Home and Play keep their shared camera preview
+and acquisition lifecycle. The editor does not acquire a camera.
+
+The Windows native access violation investigation found that rebuilding the
+Objects/Layers tree synchronously from `QTreeWidget.itemChanged` could delete
+the clicked C++ item before its mouse event returned. A Qt single-shot callback
+bound to the editor defers rebuilding; stale object keys are checked before the
+edit is applied. This lifetime protection remains in the shared widget.
+Offscreen mouse and keyboard checks covered drawing, selection, movement,
+resizing, rotation, grouping, cutouts, layer controls, undo/redo and save/reload.
+Manual acceptance drove the polygon, handle, selection and layer fixes. The
+integrated 1200x850 and 1920x1080 captures were inspected for duplicate widgets,
+overlap and page scrolling. Focused artwork, geometry, editor and MainWindow
+checks passed (162 tests); the integrated overlapping-layer mouse regression
+passed 12 separate faulthandler-enabled subprocesses with normal exits.
+These synthetic checks do not constitute camera or print hardware validation.
+
+Outstanding work: verify dimensions against the actual printed artwork;
+develop general-purpose geometric registration from image to live camera;
+define intentional overlap resolution and separate game configurations that
+reference persistent area IDs and may override default arcade points. Windows
+camera identity still cannot always be mapped reliably to an OpenCV index before
+capture. Qt Multimedia capture feasibility and Raspberry Pi hardware behavior
+remain deferred investigations. No live camera registration, scoring or game
+execution is implied by the artwork editor.
+
+### Dimensioned raster artwork presets
+
+Train run replay stores hit positions in primary-zone-centered printed inches.
+The Results replay converts those coordinates back to source artwork pixels
+using the saved run scale and the same primary zone used by scoring. Each new
+run stores its validated artwork preset snapshot so later Target Library edits
+do not move historical shot markers. Observed misses keep their measured target
+coordinates and can render outside the target outline; expected shots with no
+detected location are explicitly marked location-unknown and are not plotted.
+
+The Target Library artwork editor accepts PNG, JPEG, BMP and GIF reference
+drawings. The canvas keeps source pixel coordinates through zoom and pan.
+Source validation rejects invalid dimensions, sources above 40 megapixels and
+files above 100 MB. The operator selects two image endpoints for each measured
+pixel span. The operator types a physical dimension
+with an explicit imperial or metric unit, reviews it, and confirms each retained
+measurement. Editing either the text or span clears its confirmation.
+
+`artwork.py` parses decimal and fractional lengths to millimetres. It accepts
+mm, cm, m, in and ft, and rejects unitless, nonpositive or malformed values.
+A scaled preset requires confirmed horizontal and vertical spans whose derived
+millimetres-per-pixel values agree within 2%. This is a consistency check, not
+a claim that the drawing is orthographic or printed at actual size. The operator
+can mark a drawing "not to scale"; confirmed physical dimensions are retained
+without assigning a global image scale.
+
+Presets are versioned JSON under `~/.dryfire/artwork-presets`, written with the
+existing atomic JSON helper. They contain a name, absolute local source path,
+SHA-256 fingerprint, decoded image size, scale mode and reviewed measurements.
+Schema 2 also stores selected measurement endpoints and generic rectangle,
+circle and polygon vertices in source-image pixels. Schema-1 presets remain
+readable. When a schema-1 preset has the standalone prototype's companion
+endpoint JSON with a matching image fingerprint and dimensions, loading imports
+the endpoints; the next save writes them into the current schema and removes the companion.
+Schema 3 adds stable area IDs, descriptive names, default arcade point values,
+group IDs and shape rotation. Schema-1 and schema-2 files remain readable and
+are upgraded only when saved. Duplicating a preset assigns fresh area and group
+IDs while preserving names, points and compound parent relationships. Future
+game rules may reference an area ID and override its point value in their own
+configuration; artwork presets contain only defaults.
+Each area also records visibility and locking; older schema-3 objects default
+to visible and unlocked. The Objects/Layers tree presents group and cutout
+relationships and selects individual overlapping areas. Only selected, unlocked
+areas show handles. Visibility and locking are undoable preset edits.
+Artwork geometry stays in pixels even for drawings marked not to scale, so it
+does not assign a physical size or enter the scoring pipeline.
+The shared editor canvas maps mouse positions through the Graphics View transform
+before recording points. Polygon vertices and connecting lines appear during
+drawing; C or Enter closes a valid polygon and Escape cancels it. Shape and
+vertex drags use movable Graphics View items, then record the resulting source
+coordinates as undoable edits. Pan is an explicit mode. Reference opacity is
+restricted to 5% steps, including mouse and keyboard changes.
+The contextual panel edits image-pixel bounds and shape metadata. Group movement
+and rotation preserve relative centers; compound cutout children are subtracted
+from their parent's displayed path. Every applied edit is an undo command.
+Layer checkbox changes defer the tree rebuild until after Qt finishes the
+item-change event. Clearing `QTreeWidget` inside that callback can destroy the
+clicked native item while Qt still uses it and caused an intermittent Windows
+access violation in the offscreen interaction test.
+Users can create, load, edit, duplicate and delete presets; deletion keeps the source
+image. Missing or changed sources require locating the image and reconfirming
+measurements before saving. These presets are independent of camera calibration,
+target scoring and GUI preferences. No OCR, SVG or PDF interpretation is used.
+
+### Home setup and Play workflow
+
+Home owns setup: one active Target selection, one camera selection, camera
+Start/Stop and Refresh, calibration readiness, and display zoom, pan and reset.
+Play owns recording Start/Stop, general session controls, event count, clock,
+result summary and history. One camera worker and latest-frame queue serve both
+pages. One `CalibrationPreview` widget moves between page hosts on navigation;
+its frame, view state, markers and source-coordinate click mapping survive the
+move. Navigation does not restart capture, change selections, stop recording or
+reset the session. Recording starts after a delivered frame has been checked on
+Home and reuses the running worker. Built-in target definitions and imported
+artwork remain distinct. Target Library edits local artwork geometry and
+reviewed measurements without creating camera calibration or entering scoring.
+
+Six named destinations—Home, Play, Target Library, Game Library, Results and
+Settings—use a horizontal top navigation bar. The selected page is highlighted;
+the bar scrolls horizontally at reduced widths. Home keeps its active Target
+selector, short camera and calibration readiness messages, camera selector,
+Refresh and camera Start/Stop immediately above the live preview. Play places
+recording and general session controls around the same preview widget. A
+separate large Target preview is not shown on Home.
+Numeric camera index remains under advanced Settings and discovery identity
+details appear with Settings diagnostics. Home uses one camera dropdown and
+shows its selected name beside camera status. The live preview
+receives spare vertical space on either page. Home has no nested details scroll;
+session history scrolls on Play at reduced sizes. Both pages fit normal window
+sizes without unnecessary outer scrolling.
+
+The compact preview toolbar provides Zoom +, Zoom -, Pan and Reset. Pan is an
+explicit mode: left-button dragging moves the displayed crop; outside Pan mode,
+left clicks retain their source-coordinate point-selection behavior. The mouse
+wheel also zooms. Dragging
+uses global pointer movement and the displayed crop size, so widget relayout
+and letterboxing do not skew the pan distance. The view
+clips a region of the already delivered frame and maps left clicks back through
+that region to original source-frame pixels. Live capture dimensions, saved
+calibration points, markers and scoring geometry retain their source coordinates.
+Reset restores the full frame; zoom and pan persist while new frames arrive in
+the same preview session and across Home/Play navigation. These view controls
+do not request a new camera format
+or change acquisition, calibration or detection behavior.
+
+Home shows separate camera readiness, library geometry and calibration status.
+Saved camera preferences confirm the chosen preview options, not geometric
+calibration. Capture and delivery measurements remain in Settings diagnostics.
+The point-selection entry buttons for playfield corners and independent
+reference verification are in Settings. Their handlers require an
+active camera frame; verification also requires a compatible loaded calibration.
+They then navigate to Home to receive source-frame clicks. Home has no entry
+control or handler that starts either selection workflow, so point selection
+cannot currently be initiated there. The inactive cancel control and selection
+instructions remain hidden during normal setup.
+
+Only names with a verified index mapping are selectable. Duplicate names receive
+numbered labels and retain separate stable IDs. Refresh does not interrupt
+capture. A saved named selection survives only while its index, display name
+and stable ID match; a missing or changed mapping blocks preview start until
+the operator chooses again. Home then shows the live image, and after stopping
+preview the operator can confirm the image and save camera preferences while
+preview remains active. Saving other settings does not confirm an unseen image.
+Numeric fallback preferences restore the chosen index and options, but require
+a fresh live-image check after each startup because the index cannot prove
+which device opened. The numeric index override remains under advanced Settings
+for cameras without verified mapping. Windows
+SetupAPI provides friendly names and stable interface paths, but its interface
+order does not reliably match OpenCV MSMF or DirectShow numeric indexes. Neither
+capture backend exposes the opened SetupAPI path through this pipeline, so a
+Windows name is diagnostic information, never a verified dropdown mapping.
+Automatic named-device identification is an outstanding architectural
+limitation: mapping Windows native identity to OpenCV index requires a capture
+interface that opens by stable device identifier. A changed device at the same
+index cannot be detected before capture with the current pipeline.
+Saved camera preferences do not establish geometric calibration. Target and camera
+selection now share `gui.json` with preview options and setup confirmation.
+Existing `reference-choice.json` and `camera-choice.json` values migrate when
+their unified fields are absent. Those legacy files, artwork, calibration and
+saved sessions remain untouched.
+
+Target Library hosts one reusable artwork editor widget in a 70/30 canvas and
+properties split. Its standalone launcher hosts that same widget for development
+and tests. The Target Library page has no outer scroll; its toolbar and properties
+panel scroll locally when space is limited. Preset changes refresh Home while
+preserving an available active selection. Settings owns calibration profile
+management, advanced camera options, preference backup and restore, capture
+diagnostics and independent geometry verification. Game Library describes the
+currently available general session. Results browses saved sessions. The Home layout scrolls in
+reduced windows. The existing camera defaults and opt-in diagnostics remain.
+
+Future general-purpose arcade games require explicit game definitions and
+rules, timer and state transitions, a neutral event/result schema and reports
+separate from firearm training records. Each game must define how targets and
+generic input events map to actions, and how runs start, pause and end. The
+current general session remains an in-memory clock and event count; it does
+not imply game scoring or saved arcade results.
+
+### Opt-in camera preview measurements
+
+Set `OPENDRYFIRE_PREVIEW_DIAGNOSTICS=1` before launching the GUI to collect
+bounded, in-memory aggregates for each preview session. Settings diagnostics
+separates idle preview from active optical event recording. It reports captured
+and displayed FPS, arrival and display intervals, time spent preparing Qt
+pixmaps, total GUI frame handling time, actual preview paint duration and
+paint/resize event counts, queue replacements, failed reads, camera
+open/release counts, and
+state transitions. Only state changes are logged; no frame contents or per-frame
+measurements are written to disk. Without the setting, frame timing and paint
+counting are disabled. This is an investigation aid, not a capture-rate target.
+
+Delivered dimensions come from frames. The initial format check is the camera
+service's startup verification when available. The GUI still opens the camera
+by numeric index, so a name verified during discovery does not prove hardware
+identity at open; Settings diagnostics explicitly labels runtime identity unverified.
+GUI preparation timing includes conversion and scaling but excludes the later
+Qt paint event. Queue replacements count frames overwritten before display;
+failed reads count calls that returned no frame. Neither number alone proves a
+driver fault. Compare the two phases on the same camera and requested format
+before changing capture or repaint behavior.
+
+## P4 generic artwork game infrastructure
+
+The existing `artwork.ArtworkPreset` owns the imported image, reviewed reference
+measurements, source-pixel geometry and persistent area identifiers. Physical
+print size belongs to a `game_config.GameConfig`, so one artwork preset can be
+used at several proportional print sizes without changing any object ID or
+reference endpoint. `PrintSize.proportional` derives printed height from an
+explicit unit-bearing width and the image aspect ratio. The two persisted
+physical dimensions are checked against that ratio within 0.01%; this bound is
+larger than the rounding error from storing the derived height to six
+significant digits. It is not a printer calibration or a camera registration.
+Display zoom and camera coordinates do not enter this calculation.
+
+`game_config.py` provides versioned JSON validation and CRUD under a
+separate `games` directory. Configurations reference artwork by preset name
+and objectives by persistent area ID. Stage and objective order, point overrides,
+explicit overlap policy, optional round duration, repeat delay and marker
+retention are configuration metadata. Loading a deleted image or area reports
+a concrete missing-reference problem; the game file remains available for
+repair. The reusable `GameEditor` QWidget presents these options in Game
+Library. New and duplicate reject existing names; save and delete require
+confirmation. Artwork preset files and original images are not modified.
+
+`generic_session.py` owns a monotonic, independently testable idle/running/
+waiting/stopped lifecycle. A duration closes a round; a repeat delay schedules
+the next round. Synthetic events increment the active round only. Temporary
+UI state is separate from immutable, versioned round and session records.
+Records use their own `generic-sessions` directory and atomic JSON writes,
+separate from firearm training `session.Session`. Results lists, opens,
+deletes with confirmation and exports generic records to CSV, reporting bad
+records without altering them. Game Library contains lifecycle controls to
+preserve the accepted Play layout and shared camera ownership. Synthetic event
+injection remains a programmatic test hook and a development-only harness; the
+production interface has no event injection button.
+No configuration objective or overlap policy is executed against live events;
+there is no camera alignment, live scoring or game execution engine.
+
+Focused service and GUI checkpoints use temporary artwork, game and record
+stores and neutral geometry. The existing Home, Play, Target Library and
+Settings paths retain their original capture and editor ownership. Further
+manual review should exercise actual print output, objective reordering,
+missing-reference repair and larger histories on supported desktop platforms.
+
+### Batch 1 acceptance corrections
+
+Objective point metadata is held on each Objects tree item under its persistent
+area ID. `None` means inherit the current artwork default; an integer means an
+explicit game override, even if it equals the default. The displayed spin box
+is a view of that metadata and can be recreated after Qt moves a row. Dragging
+reorders objective IDs and load restores that order; duplication and save keep
+both order and inherited/overridden values. The offscreen Qt drag-enter,
+drag-move and drop regression covers distinct values and save/reload.
+
+The normal Game Library offers a generic start/stop/reset lifecycle, with event
+input clearly marked pending. `tools/generic_session_harness.py` and automated
+tests retain synthetic event injection without placing it in the production
+interface. Results uses full-page Generic and Training tabs. The Generic tab
+expands session history and a selected-session summary/round table with window
+size; inspection, confirmed deletion and CSV export remain available.
+
+### Ordered stage configuration (game schema 2)
+
+Game configurations now store an ordered `stages` array. Each stage and each
+objective entry has a UUID that persists through reordering, moving between
+stages, save and reload. Duplicating a stage, entry or entire game assigns new
+IDs to the copies while preserving area references and point overrides.
+Repeated references to one artwork area are permitted; source geometry remains
+in its single artwork preset. Entry `points: null` inherits the artwork default,
+while an integer is an explicit override.
+
+A stage records its completion rule as Any One, All, Any N or Ordered. Any N
+requires a positive count no greater than that stage's entry count. These are
+configuration rules only; the generic session lifecycle does not execute them.
+Schema-1 flat files load into one deterministic-ID stage. The original entry
+order, optional point overrides, print size, overlap policy, timing and marker
+preferences remain unchanged in memory. Reading does not rewrite the file;
+explicit save writes schema 2. Legacy `ordered=true` maps to an Ordered stage,
+and `ordered=false` maps to Any One without claiming an unimplemented rule.
+
+Game Library shows stage boundaries and rule metadata in a hierarchical Qt
+item view. Native drag/drop events reorder stages and entries and move entries
+between stages. Point data lives with entry IDs, so recreating cell widgets
+during a move cannot lose inherited defaults or overrides. Move Up/Down also
+crosses a stage boundary for entries. Add, rename, duplicate and delete stage
+controls and add, duplicate and remove entry controls edit the same model.
+Offscreen Qt drag-enter/move/drop tests cover moves after selection changes,
+duplication and reload. Desktop pointer dragging remains a manual acceptance
+check. Results and camera behavior are unchanged.
+
+### Game Library drag and empty-stage acceptance corrections
+
+The stage tree owns its editable item hierarchy until save; the persisted
+`GameConfig` is unchanged during a drag. An accepted drop transfers the same
+`QTreeWidgetItem` exactly once and then recreates its point-value widget from
+item metadata. Qt's default `QAbstractItemView.startDrag` can remove source
+rows after `MoveAction` returns; that second removal explains why physical
+pointer dragging could make an entry disappear even though isolated drop-event
+tests passed. `StageTree.startDrag` now starts `QDrag` directly, so its
+`dropEvent` is the only removal/insert path. Invalid targets and cancelled
+drags leave the tree unchanged. An entry can only be a direct child of a stage.
+Stage and entry IDs, area references and point overrides stay on the item.
+
+Editing may temporarily have zero stages. Removing the final stage shows an
+Add Stage empty state and does not recreate a stage. Validation still rejects
+save until at least one stage exists, leaving the previous saved configuration
+untouched. Rule help describes Any One, All, Any N and Ordered as metadata.
+Stages are objective configuration; rounds are timed session records. Repeated
+references have distinct entry IDs, but how one observed event would satisfy
+multiple references is deliberately undefined until rule execution is designed.
+No live stage execution is introduced here.
+
+### Cross-stage drag and window placement
+
+The direct `QDrag` path remains the sole source of tree item transfer. A drag
+keeps its original source item until completion, even if Qt changes the current
+tree row while the pointer crosses a stage. For entries, empty viewport space
+after a stage header resolves to that stage; otherwise it could resolve to no
+item and append the entry to its old stage. Accepted drops transfer the same
+item once. Rejected and cancelled drops do not remove it. Area to Add, its
+selector and Add Entry share a compact row at both accepted window sizes.
+
+MainWindow checks its native frame after showing, when decoration margins are
+available. It chooses the available rectangle on the most-overlapped screen,
+reduces an oversized frame if necessary and moves only frames outside that
+rectangle. Qt reports these rectangles in logical coordinates, so display
+scaling and taskbar reservations remain with the platform. GUI preferences
+retain maximized state and the normal window geometry; older preferences
+default to a normal window. Valid onscreen positions and sizes are preserved.
+
+## P6A. Qt Multimedia camera feasibility gate
+
+The accepted production camera path remains `WebcamCaptureWorker` plus
+`camera.Camera` or `DirectShowPreviewCamera`. Its single-slot queue passes owned
+NumPy BGR frames to the shared Home/Play preview and diagnostics. Windows
+`devices.list_devices()` supplies native descriptions and stable interface IDs,
+but cannot prove a SetupAPI enumeration position is an OpenCV index. Any future
+Qt backend must select by `QCameraDevice.id()`, never by list position or name,
+and must preserve the same downstream BGR frame contract. Qt Multimedia creates
+camera, capture session and sink objects in the Qt main thread in this probe;
+cross-thread transfer and production ownership remain unproven.
+
+`tools/qt_multimedia_probe.py` is an isolated experiment using Addons,
+Essentials and Shiboken 6.12.1. It enumerates `QMediaDevices`, selects an exact
+device ID, starts `QCamera` through `QMediaCaptureSession` and `QVideoSink`,
+converts `QVideoFrame.toImage()` to a copied BGR array, and keeps only the latest
+frame for display. The raw device ID is never written to diagnostics; a hash is
+used to compare runs. A device absent from enumeration is rejected. The C270
+was seen by Qt and Windows SetupAPI, while the C922 was unavailable. Qt exposed
+the C270 description and 312 camera format records across 19 sizes, 5-30 fps,
+and YUYV, NV12 and JPEG formats. It did not expose a separate manufacturer
+field. The hashed ID was stable in repeated processes. The Qt default loaded
+`ffmpegmediaplugin.dll`; `QT_MEDIA_BACKEND=windows` loaded
+`windowsmediaplugin.dll`. Both delivered frames on this C270.
+
+| C270 request and path | First frame | First display | Capture FPS | BGR conversion mean | Process CPU / elapsed | Working set start → end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 640×480/30 Qt native, first 4.3 s cycle | 524 ms | 730 ms | 29.5 | 3.29 ms | 0.69 / 4.28 s | 70.5 → 118.7 MB |
+| 640×480/30 OpenCV DirectShow/MJPG, 6.0 s | 1727 ms | 1730 ms | about 30 after first frame | not applicable | 1.11 / 6.03 s | 65.8 → 102.3 MB |
+| 1280×720/30 Qt native, 4.3 s | 1133 ms | 1332 ms | 29.8 | 4.82 ms | 0.92 / 4.27 s | 70.3 → 133.6 MB |
+| 1280×720/30 OpenCV DirectShow/MJPG, 6.0 s | 1640 ms | 1644 ms | about 30 after first frame | not applicable | 2.11 / 6.01 s | 66.1 → 117.3 MB |
+
+These are small, separate subprocess runs rather than controlled statistical
+samples. Qt's timer displayed 71 of 104 captured 640×480 frames in the first
+native cycle; the OpenCV loop displayed each of 129 captured frames after its
+later first frame. The paths have different preview scheduling, so CPU and
+display counts are indicative, not proof of a better backend. First-frame Qt
+conversion reached 206 ms in the native cycle; later-cycle maximum was 6.3 ms.
+Qt start/stop repeated twice in one process with `QCamera.isActive()` false
+after each stop. Physical disconnect and switch between different cameras were
+not testable. The sandbox hid all cameras from Qt enumeration; hardware runs
+required a separate unsandboxed subprocess and were checked for normal exit.
+
+**P6B gate: hold.** One C270 cannot establish duplicate-device behavior,
+disconnect recovery, switching between the C270 and C922, or stable production
+Home/Play ownership. Display cadence and higher working-set use need direct
+desktop review. No Qt camera code, backend choice or dependency was added to
+production; OpenCV defaults and saved preferences remain unchanged. The Addons
+6.12.1 Windows wheel is 40.5 MB. Qt for Python offers LGPLv3/GPL/commercial
+licensing and a distribution would require review of the applicable Qt module,
+FFmpeg and plugin notices and LGPL replacement rights. Its ARM64 Linux wheel
+requires glibc 2.39; current Raspberry Pi OS Trixie uses Debian 13 (glibc
+2.41), while legacy Bookworm (glibc 2.36) cannot use that wheel. Pi camera
+enumeration, GStreamer/FFmpeg backend availability and hardware performance
+remain untested. The isolated tool is the continuation point; it does not
+imply an ARM64 port or a change to existing capture.
+
+To repeat the isolated Windows probe without touching the production virtual
+environment or lockfile:
+
+```powershell
+.\.venv\Scripts\python.exe -m venv .qtmm-env
+.\.qtmm-env\Scripts\python.exe -m pip install PySide6-Addons==6.12.1 PySide6-Essentials==6.12.1 shiboken6==6.12.1 numpy==2.5.2 opencv-python==5.0.0.93
+.\.qtmm-env\Scripts\python.exe -X faulthandler -m unittest discover -s tools -p test_qt_multimedia_probe.py -v
+.\.qtmm-env\Scripts\python.exe -X faulthandler tools\qt_multimedia_probe.py enumerate
+.\.qtmm-env\Scripts\python.exe -X faulthandler tools\qt_multimedia_probe.py qt --id-hash YOUR_HASH --width 640 --height 480 --fps 30 --seconds 6 --cycles 2
+```
+
+Run the hardware commands from a normal Windows desktop session with camera
+permission. Use `QT_MEDIA_BACKEND=windows` in that process to test the native
+plugin; leaving it unset tests the Qt default. The probe records no images or
+raw device IDs. It never writes application preferences.
+
+### P6A continuation: two-camera hardware gate
+
+The follow-up probe saw both `Logi C270 HD WebCam` and `Logitech C922 Pro Stream
+Webcam`. Their hashed native IDs stayed stable across processes, C922 unplug and
+reconnect, and moving the C922 to a rear USB port. Qt advertised 312 C270 and
+338 C922 formats. The OpenCV DirectShow indices were 0 for C922 and 1 for C270
+when both were connected, but the C270 became index 0 when the C922 was removed.
+The Qt ID therefore must remain separate from OpenCV index selection. Missing
+Qt IDs fail explicitly. In-process C270/C922 switching and repeated starts and
+stops returned inactive cameras and normal subprocess exits. A physical C922
+unplug during FFmpeg preview emitted a device-removed notification and camera
+error, then stopped normally.
+
+`tools/qt_multimedia_benchmark.py` compares each backend with a 33 ms render
+timer and a one-frame replaceable buffer. Sustained 60-second runs at C270
+640x480 and 1280x720 and C922 1280x720 and 1920x1080 delivered approximately
+30 capture fps on both Qt plugins and OpenCV DirectShow/MJPG when the C922 used
+a rear USB port. The shared renderer displayed approximately 21 fps, replacing
+about 510-535 frames per minute. Thus capture throughput and preview cadence
+are distinct measurements; neither backend is shown to improve display rate.
+Qt NV12 conversion cost about 5.3-5.5 ms at 1280x720 and 10.3 ms at 1920x1080.
+Qt YUYV conversion cost about 2.6 ms at 640x480. Working set stabilized after
+startup, release took roughly 0.25-0.41 seconds, and all required rear-port
+benchmark processes exited normally. The native Windows plugin is deprecated;
+FFmpeg remains the Qt default in the isolated probe.
+
+The front USB connection was materially unstable: the C922 delivered about
+12.5 fps through OpenCV at 1920x1080 and about 8 fps through Qt FFmpeg NV12;
+some JPEG frames could not be decoded. A wrong OpenCV index also delivered an
+unexpected size/format, so the benchmark now rejects format mismatch rather
+than treating such output as a valid comparison. The rear-port improvement
+identifies a connection-sensitive failure, but a production backend must still
+prove resource ownership and recovery under the accepted Home/Play lifecycle.
+**P6B remains gated.** No production backend, dependency, default or camera
+preference changes follow from this experiment. The existing OpenCV path and
+saved camera selection remain intact. See the engineering audit for measured
+per-format results and remaining Windows acceptance work.
+
+### P6B optional Qt FFmpeg acquisition
+
+P6B implements the previously gated optional path after acceptance of the P6A
+measurements and native identification. OpenCV remains the default. A separate
+Qt camera source implements the preview worker's one-frame owned NumPy BGR
+contract on the GUI thread, where Qt creates and releases `QCamera`, capture
+session and video sink. The existing Home/Play preview, diagnostics and
+start/stop controls consume that contract. Settings enumerates native Qt camera
+descriptions; selection persists the exact encoded `QCameraDevice.id()` plus
+the existing requested resolution and frame rate. A missing ID or unsupported
+format fails explicitly. Delivered frame size, pixel format and image conversion
+are checked before a copied frame enters the buffer. The FFmpeg Qt plugin is
+selected for this path; native Windows plugin qualification remains deferred.
+Physical Windows Home/Play acceptance remains outstanding.
+# Coordinate frame validation scope
+
+The IDPA fifth-click translation is validated for full-size 1:1 targets.
+Scaled-target alignment validation is deferred; existing scaled-target
+behavior and tests remain unchanged.
+
+### Physical IDPA overlay acceptance record
+
+On 2026-12-30, the corrected disposable 1:1 customized IDPA preset was
+recalibrated through the desktop camera workflow. The operator observed the
+projected overlay on the physical target after enabling Show Overlay. The
+local, untracked `overlay-acceptance.log` records a delivered 1280x720 camera
+frame, all five accepted preview clicks, transition to READY, and the checkbox
+and controller both changing to enabled. It is local acceptance evidence, not a
+distributed repository artifact. This records one successful reproduction;
+it does not establish that the earlier intermittent visibility failure is
+resolved. The remaining small visual discrepancies were not used to change
+projection or scoring geometry.
+
+Manual overlay adjustment controls and further calibration precision
+enhancements are deferred to a next release. The current calibration preview
+uses a partially transparent open-center crosshair, exits Pan mode on Relock,
+and retains camera-pixel click mapping through preview zoom and pan.
+
+Experimental automatic lock acquisition and its integration with the training
+workflow are deferred. Current locks still require the existing manual
+calibration workflow and target compatibility checks.
+
+### Operator-reported manual acceptance (2026-12-31)
+
+The operator reports these 12 physical acceptance results as PASS:
+
+1. Width/Height labels follow selected units.
+2. Dimensions convert correctly between px, in and mm.
+3. Resizing retains selected units.
+4. Repeated resizing does not enlarge geometry.
+5. Center offset X/Y labels and values convert correctly.
+6. Repositioning retains units and refreshes offsets.
+7. Current offset report displays selected units.
+8. Repeated repositioning does not move geometry further.
+9. Save and reopen preserve corrected geometry.
+10. Relock automatically deselects Pan.
+11. Transparent, open-center crosshair appears before first click.
+12. Physical IDPA overlay displays and remains stable during zooming and panning.
+
+These are operator-reported physical acceptance results, distinct from
+synthetic automated tests. The 2026-12-30 record documents one successful
+physical overlay reproduction, but the earlier intermittent overlay visibility
+failure remains unresolved; this passing run does not establish that the
+intermittent failure is fixed.
+
+### Session progression and diagnostic acceptance follow-up
+
+The operator reports that the session-progression correction was verified
+during later physical acceptance. The diagnostic build also reported matching
+event identifiers at classification, finalization, and persistence for the
+events it logged. These reports confirm event tracing and progression behavior
+for the observed runs; they do not establish that every camera event was
+detected or recorded.
+
+The later seven-session evidence index records the operator's session 01
+statement that event 1 should score -3; its lifecycle excerpt instead records
+`miss / -5`, while events 2 and 3 are accepted. This confirms a reported
+classification discrepancy, not the correct physical classification. Session
+02 follows five accepted re-lock calibration clicks; the operator reports
+scoring correct and the overlay oversized. That overlay symptom remains
+unresolved. Sessions 06 and 07 contain two and one logged events respectively;
+the operator reports two misses not recorded but shown in the final paired
+runs. The supplied excerpts do not independently establish expected event
+counts or which run contained the reported events. The lifecycle diagnostics
+show matching IDs for events that reached logging, but cannot establish whether
+unlogged detections were missed, filtered, or lost later. Preserve the supplied
+acceptance evidence and runtime logs for follow-up.
+
+Test-isolation incident: the disposable test home unexpectedly contained a
+`Malwarebytes\Logs\MBAMSI.log` file. The test directory was therefore not
+exclusive to pytest artifacts. Cleanup was attempted before this was
+recognized; whether that Malwarebytes log was removed with the temporary
+directory could not be confirmed. Future cleanup must inspect the entire
+disposable home and preserve files created by host software.
+
+### Source handover and latest regression record
+
+The stale-marker correction clears prior result rows and hit/miss/shot marker
+lists together when a new drill starts, before its delay begins. Persisted
+session history is preserved. The transition regression reproduces the stale
+marker state before the correction and verifies the cleared UI state and
+unchanged saved history afterward.
+
+The opt-in event lifecycle diagnostics are enabled only when
+`OPENDRYFIRE_EVENT_DIAGNOSTICS=1` is set before controller creation. They are
+disabled by default. When enabled, `opendryfire.simple_train` emits INFO log
+records for classified, finalized and persisted events, carrying a session
+event ID and available pixel/target coordinates, zone, points, acceptance and
+reason fields. Capture the process log from stderr (for example, PowerShell
+`2>&1 | Tee-Object -FilePath <log>`). Logging is event-triggered; it adds no
+per-frame file writes and does not change the persisted session schema.
+
+Latest isolated regression after the marker correction: **433 passed, 2
+symlink-capability skips, 13 dependency warnings, 0 failed**. The two skips
+reflect host inability to create symlinks. The original profile inventory held
+at 13 files with no SHA-256 changes. This is synthetic/software verification;
+it does not complete physical acceptance or resolve the outstanding operator
+observations above.
+
+### Windows dependency and redistribution review (2027-01-01)
+
+The Windows dependency review advances OpenCV to `5.1.0.95` on non-Darwin
+platforms and retains `5.0.0.93` on Darwin, whose published wheel supports
+older macOS versions. OpenCV's wheel maintainers report the 5.0.0.93 bundle
+included FFmpeg 8.1.1 and confirmed five FFmpeg CVEs are fixed in FFmpeg 9;
+the separate CVE-2026-8461 is fixed in FFmpeg 8.1.2 and is also covered by
+FFmpeg 9. The 5.1.0.95 wheel publishes FFmpeg 9.0.2. The Darwin wheel remains
+on FFmpeg 8.1.1 and its advisory exposure is an unresolved platform-specific
+security item. The generated lock has both marker-specific versions and passed
+`uv lock --check`, frozen sync, and `uv pip check`. The installed
+Python packages passed `pip-audit 2.9.0 --local --skip-editable --strict` with
+no known Python-package vulnerabilities. The requirements-file audit mode
+could not run on this Windows host because pip attempted to build a CFFI source
+distribution without MSVC; the installed-environment scan completed.
+The synchronized wheels' native version resources identify the Qt Multimedia
+FFmpeg DLL set as FFmpeg 9.0.2; OpenCV 5.1.0.95 exposes its prebuilt FFmpeg
+video I/O component. No distribution bundle was generated or inventoried.
+
+The GUI dependency remains PySide6/Qt 6.12.1. Qt's official advisories list
+CVE-2026-124632 (font information disclosure) and CVE-2026-124650 (font-load
+stack overflow) as affecting 6.12.1. Qt's release plan targets the 6.12.2 fix
+for January 14, after this review date. The Python package scan does not
+cover embedded Qt/FFmpeg native code. The project owner has temporarily
+accepted these two font CVEs for the Windows x64 release under the exposure
+assumptions and mitigation in
+[`RELEASE_SECURITY_NOTICE.md`](RELEASE_SECURITY_NOTICE.md). The planned update
+is to a verified compatible fixed PySide release, followed by a fresh Python
+and native-component scan. Other security findings and redistribution gates
+remain in force.
+
+The Windows offscreen CI command now includes
+`test_gui_artwork_integration.py` with the existing GUI test file. The
+Target Library integration file passed locally (15 passed); the complete
+isolated Windows suite passed (433 passed, 2 symlink-capability skips,
+13 existing NumPy/sounddevice deprecation warnings). CLI help, plan and targets
+checks also passed. Validation ran on a 64-bit Windows 10 Pro host; CI's
+Windows job uses Windows Server 2022. Windows 11 was not separately tested.
+Hashes for all 13 original profile files matched before and after. The Linux
+ARM64 dependency CI job was removed from qualification;
+Raspberry Pi and Linux ARM64 are outside this Windows-only checkpoint and have
+no current CI or hardware qualification claim.
+
+The complete package-level and native redistribution inventory is in
+[`THIRD_PARTY_REDISTRIBUTION.md`](THIRD_PARTY_REDISTRIBUTION.md). The source
+license is Apache-2.0; Qt's LGPL/GPL/commercial terms and the licenses of the
+actual collected native libraries require artifact-specific review. No bundle
+was built in this work. The PyInstaller packaging-only branch at
+`66281d8f4c5d3617cef8012a318a5ea36777a216` is based on `34bbdc5`, not on this
+source checkpoint. Its entry wrappers and packaging recipe can be carried
+forward, but only onto the current source with a newly resolved lock, fresh
+clean-tree build, new native inventory, and license/security reconciliation.
+No old application binaries are valid evidence for this checkpoint.

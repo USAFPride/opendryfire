@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 uv sync                                   # install (Python 3.12+, uv required)
-uv run pytest src/tests -q                # full suite, 154 tests, no hardware needed
+uv run pytest src/tests -q                # full synthetic suite, no hardware needed
 uv run pytest src/tests/test_detect.py -q                        # one file
 uv run pytest src/tests/test_detect.py::test_finds_a_dot_and_locates_it -q   # one test
 uv run pytest src/tests -q -k "chime or click"                   # by name
@@ -20,7 +20,8 @@ There is no linter or formatter configured — don't invent a `ruff`/`black` ste
 
 The importable package is `opendryfire`; the installed command is `dryfire`
 (entry point `opendryfire.cli:main`). CI (`.github/workflows/tests.yml`) runs the
-suite on macOS and Ubuntu.
+full synthetic suite on macOS and Ubuntu, the base suite and offscreen GUI tests
+on Windows, and dependency checks on Linux ARM64.
 
 ## The central idea
 
@@ -53,7 +54,12 @@ common way to break this codebase subtly:
 | `feedback.py` | Outcome chimes, constrained so the click detector cannot hear them. |
 | `devices.py` / `camera.py` | Camera discovery by *name*, Continuity Camera preflight, capture that reports what the driver actually granted. |
 | `ui.py` | The calibration click window (with magnifier) and the live drill overlay. |
-| `cli.py` | Every subcommand; the only place modules are wired together. |
+| `artwork.py` / `artwork_geometry.py` | Versioned artwork presets, measurement validation, and source-pixel geometry. |
+| `artwork_editor.py` | Reusable Target Library editor widget; the standalone launcher uses this same widget. |
+| `game_config.py` / `game_editor.py` | Versioned neutral game metadata and reusable Game Library editor. |
+| `generic_session.py` | Synthetic round lifecycle and independent generic result records. |
+| `gui.py` | MainWindow navigation, shared Home/Play camera preview, and Settings calibration controls. |
+| `cli.py` | CLI subcommands and their wiring. |
 | `vault.py` | Optional Markdown/Obsidian export, off by default. |
 
 ## Coordinate and scale chain

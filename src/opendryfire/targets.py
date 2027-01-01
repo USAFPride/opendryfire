@@ -6,14 +6,16 @@ scoring rules are written once and the scale factor cannot be applied twice.
 
 Sources for the numbers:
 
-* USPSA/IPSC Metric target — overall 460 x 760 mm (18.11" x 29.92"), A-zone
-  150 x 280 mm (5.906" x 11.024"). The A-zone is the number that matters: at
-  1/5 scale it gives 1.18" x 2.20", the size commonly quoted for scaled
+* USPSA/IPSC Metric target — overall 460 x 760 mm (18.11\" x 29.92\"), A-zone
+  150 x 280 mm (5.906\" x 11.024\"). The A-zone is the number that matters: at
+  1/5 scale it gives 1.18\" x 2.20\", the size commonly quoted for scaled
   practice targets.
   https://rules.uspsa.org/uspsa/appendix/B1
 * NRA B-8 rings (diameters, inches): X 1.695, 10 3.36, 9 5.54, 8 8.00,
-  7 11.00, 6 14.80, 5 19.68. The black is the 9-ring outward, i.e. 5.54".
+  7 11.00, 6 14.80, 5 19.68. The black is the 9-ring outward, i.e. 5.54\".
   https://www.indecorous.com/bullseye/rings.html
+* IDPA official target — overall ~18\" x 30\", head box 6\" x 6\". Scoring zones
+  from the published diagram (head -0, upper-body circle -0, then -1, then -3).
 
 The A-zone rectangle and the B-8 rings are exact. The USPSA *silhouette outline*
 is a documented approximation used only for on-target/off-target calls, never
@@ -24,6 +26,8 @@ while doing so.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import math
 from dataclasses import dataclass, field
@@ -82,6 +86,9 @@ class TargetSpec:
         for z in self.zones:
             if z.contains(x, y):
                 return z.name, z.points
+        # Off-target is a miss. IDPA scores it as -5.
+        if self.key == "idpa":
+            return "-5", -5
         return "miss", 0
 
     def zone(self, name: str) -> Zone:
@@ -100,6 +107,12 @@ _USPSA_W, _USPSA_H = 460 / MM_PER_INCH, 760 / MM_PER_INCH  # 18.11" x 29.92"
 # down than up. Offsets below place the A-zone so the outline lands correctly.
 _A_CENTER_FROM_TOP = 11.6  # inches from the top edge to the A-zone center
 
+# Official USPSA/IPSC metric, inches from the published diagram.
+# Overall 17.72 x 29.53. Head box 5.91 wide; head A is 3.94 wide.
+# Body A is 5.91 x 11.02. Origin is the center of the bounding box.
+_USPSA_W, _USPSA_H = 17.72, 29.53
+_USPSA_HEAD_W, _USPSA_HEAD_H = 5.91, 5.91
+_USPSA_HEAD_CY = _USPSA_H / 2 - _USPSA_HEAD_H / 2  # head box centered in the top 5.91"
 USPSA_METRIC = TargetSpec(
     key="uspsa",
     name="USPSA/IPSC Metric",
@@ -107,14 +120,54 @@ USPSA_METRIC = TargetSpec(
     height=_USPSA_H,
     primary_zone="A",
     zones=(
-        Zone("A", 5, "rect", 0.0, 0.0, _A_W, _A_H),
-        # Head A-zone sits above the shoulders.
-        Zone("A-head", 5, "rect", 0.0, 9.06, 3.94, 2.36),
-        Zone("C", 3, "rect", 0.0, 0.0, 11.02, 17.72),
-        Zone("D", 1, "rect", 0.0, -1.5, _USPSA_W, 23.0),
+        # Head A (3.94" wide) inside the head box. Checked first.
+        Zone("A-head", 5, "rect", 0.0, _USPSA_HEAD_CY, 3.94, 4.0),
+        # Rest of the head box.
+        Zone("head", 5, "rect", 0.0, _USPSA_HEAD_CY, _USPSA_HEAD_W, _USPSA_HEAD_H),
+        # Body A: 5.91 x 11.02, upper chest.
+        Zone("A", 5, "rect", 0.0, 2.0, 5.91, 11.02),
+        # C flanks the A.
+        Zone("C", 3, "rect", 0.0, 0.0, 11.81, 17.72),
+        # D is the outer cardboard.
+        Zone("D", 1, "rect", 0.0, -1.0, _USPSA_W, 24.0),
     ),
     max_points=5,
-    notes="A-zone is exact (150x280mm). Outline and C/D are approximate.",
+    notes="Dimensions from the official USPSA diagram (inches).",
+)
+
+
+# -- IDPA ---------------------------------------------------------------------
+
+# Official IDPA target from the rule book (inches).
+# Overall 18 1/8" x 30 3/4", 3/8" border. Head box 6" x 6".
+# Head -0 circle is 4" diameter. Body -0 circle is 8" diameter.
+# Origin is the center of the overall bounding rectangle.
+_IDPA_W, _IDPA_H = 18.125, 30.75
+_IDPA_HEAD_W, _IDPA_HEAD_H = 6.0, 6.0
+_IDPA_HEAD_CY = _IDPA_H / 2 - _IDPA_HEAD_H / 2  # 12.375
+_IDPA_BODY0_R = 4.0
+_IDPA_BODY0_CY = 2.0
+
+IDPA = TargetSpec(
+    key="idpa",
+    name="IDPA Official",
+    width=_IDPA_W,
+    height=_IDPA_H,
+    primary_zone="-0",
+    zones=(
+        # Head circle is 0. Checked first so it wins over the square.
+        Zone("head", 0, "circle", 0.0, _IDPA_HEAD_CY, r=2.0),  # 4" diameter
+        # Rest of the head box (outside the circle) is -1.
+        Zone("head-1", -1, "rect", 0.0, _IDPA_HEAD_CY, _IDPA_HEAD_W, _IDPA_HEAD_H),
+        # Upper-body circle is also -0.
+        Zone("-0", 0, "circle", 0.0, _IDPA_BODY0_CY, r=_IDPA_BODY0_R),
+        # Broader body -1. Just outside body-0.
+        Zone("-1", -1, "rect", 0.0, 0.0, 9.0, 10.0),
+        # Outer edges -3. Just inside silhouette.
+        Zone("-3", -3, "rect", 0.0, -1.0, 16.0, 22.0),
+    ),
+    max_points=0,
+    notes="Official IDPA dimensions. Zones approximate from published diagram; measure your target.",
 )
 
 
@@ -146,7 +199,7 @@ B8 = TargetSpec(
 # Diameter of the black on a B-8, for "was it in the black" calls.
 B8_BLACK_DIAMETER = 5.54
 
-TARGETS: dict[str, TargetSpec] = {t.key: t for t in (USPSA_METRIC, B8)}
+TARGETS: dict[str, TargetSpec] = {t.key: t for t in (USPSA_METRIC, IDPA, B8)}
 
 
 # -- Scaling ------------------------------------------------------------------
@@ -168,6 +221,26 @@ class ScaledTarget:
     stand_distance_ft: float
 
     @property
+    def primary_center(self) -> tuple[float, float]:
+        zone = self.spec.zone(self.spec.primary_zone)
+        return zone.cx, zone.cy
+
+    def printed_to_definition(self, x: float, y: float) -> tuple[float, float]:
+        """Convert primary-zone-centered printed inches to full-scale target coordinates."""
+        cx, cy = self.primary_center
+        return x / self.scale + cx, y / self.scale + cy
+
+    def definition_to_printed(self, x: float, y: float) -> tuple[float, float]:
+        """Convert full-scale target coordinates to primary-zone-centered printed inches."""
+        cx, cy = self.primary_center
+        return (x - cx) * self.scale, (y - cy) * self.scale
+
+    def target_origin_to_printed(self, x: float, y: float) -> tuple[float, float]:
+        """Translate printed inches from the target-definition origin to the primary-zone origin."""
+        cx, cy = self.primary_center
+        return x - cx * self.scale, y - cy * self.scale
+
+    @property
     def sim_distance_yd(self) -> float:
         """Distance this setup simulates, in yards."""
         return (self.stand_distance_ft / 3.0) / self.scale
@@ -181,8 +254,8 @@ class ScaledTarget:
         return self.spec.height * self.scale
 
     def score(self, x_in: float, y_in: float) -> tuple[str, int]:
-        """Score a hit given *printed-target* inches; converts to full scale."""
-        return self.spec.score(x_in / self.scale, y_in / self.scale)
+        """Score primary-zone-centered *printed-target* inches."""
+        return self.spec.score(*self.printed_to_definition(x_in, y_in))
 
     def to_sim_inches(self, printed_inches: float) -> float:
         """Convert a distance measured on the printed target into the
@@ -321,3 +394,63 @@ def _point_in_poly(x: float, y: float, poly: tuple[tuple[float, float], ...]) ->
             if x < xint:
                 inside = not inside
     return inside
+
+
+def from_artwork(name: str, root: Path | None = None) -> TargetSpec | None:
+    """Build a scoring target from a saved artwork preset, if one exists.
+
+    Pixel shapes are converted to target-space inches using the preset's
+    dimension spans. Origin is the center of the reference image, +y up.
+    """
+    from . import artwork
+    try:
+        preset = artwork.load_preset(name, root)
+    except (OSError, ValueError):
+        return None
+    if not preset.geometry or preset.horizontal is None or preset.vertical is None:
+        return None
+    ppx = preset.horizontal.span_px / preset.horizontal.millimetres * 25.4
+    ppy = preset.vertical.span_px / preset.vertical.millimetres * 25.4
+    if ppx <= 0 or ppy <= 0:
+        return None
+    img_w, img_h = preset.image_size
+    cx_px, cy_px = img_w / 2, img_h / 2
+
+    def to_in(px, py):
+        return (px - cx_px) / ppx, (cy_px - py) / ppy
+
+    zones = []
+    for shape in preset.geometry:
+        if not shape.visible or shape.area_name.lower() in ("silhouette",):
+            continue
+        pts = [to_in(x, y) for x, y in shape.points_px]
+        name = shape.area_name or shape.key
+        pts_val = shape.default_arcade_points
+        if shape.kind == "circle" and len(pts) == 2:
+            (cx, cy), (ex, ey) = pts
+            zones.append(Zone(name, pts_val, "circle", cx, cy, r=math.hypot(ex - cx, ey - cy)))
+        elif shape.kind == "rect" and len(pts) == 2:
+            (x1, y1), (x2, y2) = pts
+            zones.append(Zone(name, pts_val, "rect", (x1 + x2) / 2, (y1 + y2) / 2,
+                              w=abs(x2 - x1), h=abs(y2 - y1)))
+        elif len(pts) >= 3:
+            zones.append(Zone(name, pts_val, "poly", poly=tuple(pts)))
+    if not zones:
+        return None
+    def area(z):
+        if z.kind == "circle":
+            return 3.14 * z.r * z.r
+        if z.kind == "rect":
+            return z.w * z.h
+        if z.poly:
+            xs = [p[0] for p in z.poly]
+            ys = [p[1] for p in z.poly]
+            return (max(xs) - min(xs)) * (max(ys) - min(ys))
+        return 1e9
+    zones.sort(key=area)
+    return TargetSpec(
+        key=name.lower(), name=preset.name,
+        width=preset.horizontal.millimetres / 25.4,
+        height=preset.vertical.millimetres / 25.4,
+        primary_zone=zones[0].name, zones=tuple(zones), max_points=5,
+    )

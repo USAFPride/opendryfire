@@ -1,0 +1,19 @@
+{
+  "camera_index": 6,
+  "backend": "default",
+  "width": 1280,
+  "height": 720,
+  "fps": 60,
+  "window_geometry": [
+    0,
+    0,
+    900,
+    600
+  ],
+  "target": "builtin:uspsa",
+  "camera_label": null,
+  "camera_stable_id": null,
+  "setup_confirmed": false,
+  "window_maximized": false,
+  "qt_device_id": null
+}

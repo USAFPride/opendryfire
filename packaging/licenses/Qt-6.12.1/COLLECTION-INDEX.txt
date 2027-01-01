@@ -1,0 +1,104 @@
+﻿Qt 6.12.1 source-module attribution collection
+Source archive: qt-everywhere-src-6.12.1.tar.xz
+Official URL: https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
+Source archive SHA-256: cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f (verified against Qt Project .meta4 per SOURCE-MANIFEST.txt)
+Collection includes qt_attribution.json and source-tree COPYRIGHT/COPYING/NOTICE records from requested module source trees only; examples and tests are excluded.
+This is source-module attribution coverage. It does not establish correspondence to any compiled artifact or prove which third-party code is present in a specific binary.
+qtsvg: no matching qt_attribution.json, SPDX/SBOM, or copyright/license record was present in the single filtered source-archive listing.
+PySide/Shiboken: no already-extracted attribution records were present in the previously collected local licensing materials; not claimed covered here.
+Files: 
+  qtbase/src/3rdparty/D3D12MemoryAllocator/qt_attribution.json | SHA-256 ad36f74f9d5bb4c2a5d7bce97507711452a2089c1f4f673473bf75d17851f381 | 693 bytes
+  qtbase/src/3rdparty/VulkanMemoryAllocator/qt_attribution.json | SHA-256 bdadb296dc4d3aadea5f9eb68f8f4abab2e6a9e135fec084d2914c030af5bab2 | 699 bytes
+  qtbase/src/3rdparty/android/qt_attribution.json | SHA-256 120710d661892ceb44a94556c56998795372334674c79710947282e8279ef415 | 373 bytes
+  qtbase/src/3rdparty/blake2/COPYING | SHA-256 4103f471877ed0bae500752c5fcd7ecca409d4a4a8dc2ad40437daba60f1a2bc | 17914 bytes
+  qtbase/src/3rdparty/blake2/qt_attribution.json | SHA-256 bab552307bdd03ed9a4cf7f8f1397c3d18d4dbee19ee576033284104785245be | 926 bytes
+  qtbase/src/3rdparty/double-conversion/qt_attribution.json | SHA-256 4d9c7505a7c12e4e6b57bbee63af926c861abb5515cdf802b8f3491e321146fe | 771 bytes
+  qtbase/src/3rdparty/easing/qt_attribution.json | SHA-256 77d67a1db5882bb0b9a1278b014885bee45a4c059d1da9f835b6da5bc4b9c93d | 471 bytes
+  qtbase/src/3rdparty/emoji-segmenter/qt_attribution.json | SHA-256 9a980fc0f9e478d2a7e9a571d4cd234c259aaf8e2ea3fb60a0a7cf02cc3c3700 | 682 bytes
+  qtbase/src/3rdparty/forkfd/qt_attribution.json | SHA-256 525fd890017a3966f542da42a9ff0ca2a0d71bc45f80a4871de3e0bd0f612612 | 493 bytes
+  qtbase/src/3rdparty/freetype/qt_attribution.json | SHA-256 d49145be8c43d24a944abfa21ca9d1cc22e1224c02c34e63faa19382d3289bfb | 5748 bytes
+  qtbase/src/3rdparty/gradle/qt_attribution.json | SHA-256 06ab470b6b136cbc3486068995ff3c6abf2b27a999031032121cd0f0602fc487 | 581 bytes
+  qtbase/src/3rdparty/harfbuzz-ng/COPYING | SHA-256 ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64 | 1971 bytes
+  qtbase/src/3rdparty/harfbuzz-ng/qt_attribution.json | SHA-256 7bf2643471b90e4b1b5ad3399331a63c6aca382bf83e39a631b779d738bfa9ff | 1646 bytes
+  qtbase/src/3rdparty/icc/qt_attribution.json | SHA-256 509da9bd2b3f769c730aa4627b1080d65f39b0ecd4130111c9e1122e13cd35b5 | 775 bytes
+  qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt | SHA-256 e5b349c6a98d997a8d0f5fcfe5cc900b1f76bbc32743674c52a70981498748c0 | 606 bytes
+  qtbase/src/3rdparty/libjpeg/qt_attribution.json | SHA-256 f7a0f336666111ec71a6485bf8d467424724205820c02c863df6088037e0e22f | 859 bytes
+  qtbase/src/3rdparty/libpng/qt_attribution.json | SHA-256 d7a1209c297b35d694bf2094dc79fd9f708e2ba741caf8efe8d1bccfc47d513e | 1763 bytes
+  qtbase/src/3rdparty/libpsl/qt_attribution.json | SHA-256 ae227b5f2cf40511fe1a84d4c752f4005917b7eeb44e7c4495b1403c27cc3647 | 2458 bytes
+  qtbase/src/3rdparty/md4/qt_attribution.json | SHA-256 34bda63a2fcc23c83f2e5364ccd394553b4baa505b1f79ded9cc2161c56a9b4c | 574 bytes
+  qtbase/src/3rdparty/md4c/qt_attribution.json | SHA-256 f5e9ca33ff2ca3e1bd7e8540255e1209f82b993bc7a3a57c1b2c8c5231e44d32 | 659 bytes
+  qtbase/src/3rdparty/md5/qt_attribution.json | SHA-256 20b0f1b17ccd1bd5e8d763b1cdca4b095b8f0c037644b5ee18154536b7d8425e | 446 bytes
+  qtbase/src/3rdparty/pcre2/qt_attribution.json | SHA-256 39060d984f780af9aa1a65001da05d516857d7f10265f0b0dffc0d7627450a55 | 1859 bytes
+  qtbase/src/3rdparty/pixman/qt_attribution.json | SHA-256 f1dc159b63bf84a4c9c367e8ff79aa748b63f5fc622d5080c0a7ddd98ddc7ac7 | 597 bytes
+  qtbase/src/3rdparty/rfc6234/qt_attribution.json | SHA-256 fa24413bdc5015fc7fc84297fa17d4c8a598f8f7c76b9495a6e6b26a77b4a324 | 660 bytes
+  qtbase/src/3rdparty/sha1/qt_attribution.json | SHA-256 53cab2c771f7f7ffbf6a58ff759e5846b746e91d98dfe467d5145edf8cd7d306 | 618 bytes
+  qtbase/src/3rdparty/sha3/qt_attribution.json | SHA-256 d904a6c21c150d9cac693c0806a469480306cb4e5879cc13c994fbadba71a56e | 2322 bytes
+  qtbase/src/3rdparty/siphash/qt_attribution.json | SHA-256 8614947dfc0ca1d21aad2f88b4400598262ab8c08aa87c4f7acc0c2de6e5619e | 793 bytes
+  qtbase/src/3rdparty/sqlite/qt_attribution.json | SHA-256 0558723080810af24a791aab595b8a0d94c8154cdbd56747fbaa5fc5d3c84fcb | 799 bytes
+  qtbase/src/3rdparty/tinycbor/qt_attribution.json | SHA-256 478f9baa379a9294439750f1e30b0f242a3e21b3a22b7794dc64b7f02d8ffd5f | 685 bytes
+  qtbase/src/3rdparty/wasm/qt_attribution.json | SHA-256 2019d37665bfb2ce7d4931d0bdf7427ea178919399cf37c0fef14a229144936b | 730 bytes
+  qtbase/src/3rdparty/wayland/protocols/appmenu/qt_attribution.json | SHA-256 b7200f7fdfd2223aaecbd9b2ec8e4145eebe4f0b376ffbcb3859154661fb1095 | 629 bytes
+  qtbase/src/3rdparty/wayland/protocols/color-management/qt_attribution.json | SHA-256 6081490578a0a5ff17e450a3f9a05a36a3433de0832f1b2b497ca3c8ec1f9ba9 | 885 bytes
+  qtbase/src/3rdparty/wayland/protocols/fractional-scale/qt_attribution.json | SHA-256 bf87b7dc5bf42e91c9d98ad2a109d197141aaebffe563ab247dd771e0b9b07c8 | 719 bytes
+  qtbase/src/3rdparty/wayland/protocols/fullscreen-shell/qt_attribution.json | SHA-256 24ebba6014034dcf2c9a23a5b1085dc9708eaa81c021dfe51ba3f6b51ba788a7 | 830 bytes
+  qtbase/src/3rdparty/wayland/protocols/linux-dmabuf/qt_attribution.json | SHA-256 6dd0dbdb4e0fba8ac2a17700e462f1f2df53e4fe14a5ac6168ca4bc2c594cea5 | 1536 bytes
+  qtbase/src/3rdparty/wayland/protocols/pointer-gestures/qt_attribution.json | SHA-256 3c85ce329ccb30c469aa3f3c71596eb915c9cccd645ac1192d94a8fe548556b7 | 720 bytes
+  qtbase/src/3rdparty/wayland/protocols/pointer-warp/qt_attribution.json | SHA-256 3eb309adae44fe120dab08dca8c4df57a34ac347ecf1764cafdd7542cd0a0a11 | 764 bytes
+  qtbase/src/3rdparty/wayland/protocols/presentation-time/qt_attribution.json | SHA-256 c3af7f51726c7584d5e8ad74a29813d66cac6a215a9675da7cfc9a42f15c2d0a | 742 bytes
+  qtbase/src/3rdparty/wayland/protocols/scaler/qt_attribution.json | SHA-256 8b7751412fc26d70f641d6bad9c6aadd406317cbf17359ffcc58651f58aa2fca | 718 bytes
+  qtbase/src/3rdparty/wayland/protocols/session-management/qt_attribution.json | SHA-256 23b07636c4bbaae01b94b11041d8664e8b7e21038a6a4860af0abed2ff2a4d8a | 854 bytes
+  qtbase/src/3rdparty/wayland/protocols/tablet/qt_attribution.json | SHA-256 a46626dbac8fc1f57d5b34eb077425fc402fc0767b75ec06578e1465502883b5 | 726 bytes
+  qtbase/src/3rdparty/wayland/protocols/text-input/v1/qt_attribution.json | SHA-256 882ac88020f0ecaea6d991f7e8d292542c9422592ede0396c4d217f040ef6a54 | 836 bytes
+  qtbase/src/3rdparty/wayland/protocols/text-input/v2/qt_attribution.json | SHA-256 197d9edcc6fb17d7bc2b230f7061ce0d2ef90fa4291c86e87ae2817e8f2809fe | 693 bytes
+  qtbase/src/3rdparty/wayland/protocols/text-input/v3/qt_attribution.json | SHA-256 476225d10cb5789d993c38335c6cc442fdc19a8d91f1ceb7a3ddb50414a8e68a | 927 bytes
+  qtbase/src/3rdparty/wayland/protocols/viewporter/qt_attribution.json | SHA-256 95139e441967bc289d174078f1ca0485363e8405bd8d06eb9946356c09c0a5e4 | 758 bytes
+  qtbase/src/3rdparty/wayland/protocols/wayland/qt_attribution.json | SHA-256 d2b263d97853d72128987f55fb912fc197f488de003a8e4bbc53cae2549d0e6e | 794 bytes
+  qtbase/src/3rdparty/wayland/protocols/wl-eglstream/qt_attribution.json | SHA-256 2432510e17446887decd1fc58770aeeef060aff5331a8bfec7fb668555f3b347 | 786 bytes
+  qtbase/src/3rdparty/wayland/protocols/wlr-data-control/qt_attribution.json | SHA-256 433a74149249d01d946d86aa0d88d30bc755523f1a978f640f6142e9c8fa1035 | 815 bytes
+  qtbase/src/3rdparty/wayland/protocols/wp-primary-selection/qt_attribution.json | SHA-256 14586c06e09439e9c2b7719766f68e219d0ff0231811e13e44f4587dabf52707 | 824 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-activation/qt_attribution.json | SHA-256 8f13cfd4c78a2f116d3e674c329d3d211b647d80190e7a95493528cd6dedbd89 | 865 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-decoration/qt_attribution.json | SHA-256 b8d9102ff3c7eccd840f7d5332d072e41e95eb055a8a9f2e3719a83005879c86 | 843 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-dialog/qt_attribution.json | SHA-256 c7918fb63ad5be29e9a95db3464a7832224c7d904d21617ccfc689e6b0ab04c0 | 566 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-foreign/qt_attribution.json | SHA-256 0ed6fbddba411b647bbe895b6e7a842c2a884905206888c0b4df6b6cd3bb9f79 | 729 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-output/qt_attribution.json | SHA-256 c5e4f132de8d08a75af02682bba3a9349a00f49b773e23ef5543648209b76658 | 813 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-shell/qt_attribution.json | SHA-256 e1367b44fe28fce2eee7656cda75203f4102662bb6aa370b3c9f3eb5a2cc3f82 | 990 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-system-bell/qt_attribution.json | SHA-256 43a10e6b73a26d9c75e99447f5e731d170047ed2e709878e61eb83f6453cb3da | 820 bytes
+  qtbase/src/3rdparty/wayland/protocols/xdg-toplevel-icon/qt_attribution.json | SHA-256 2e022951f22a56051a099b9045f4fb0c569daa896a218d23f47b0dac3e905c04 | 845 bytes
+  qtbase/src/3rdparty/wintab/qt_attribution.json | SHA-256 b879ea91b719531d45e1cfe33d2241d060a9260200bd91a09ada074b16063f9c | 602 bytes
+  qtbase/src/3rdparty/xcb/qt_attribution.json | SHA-256 8bae8861957bc0168d586d24da6e8e93edceb11796811c5f614d211f4674d437 | 825 bytes
+  qtbase/src/3rdparty/zlib/qt_attribution.json | SHA-256 b3e85ee159e0767e8b2307e54793bbb5958393f1a388fb4571349cc9f6a64d42 | 725 bytes
+  qtbase/src/corelib/global/qt_attribution.json | SHA-256 64698063a65a1502b986bd61163b5eb9c6bde87f93feb28e4eab43ff07a4f10a | 814 bytes
+  qtbase/src/corelib/kernel/qt_attribution.json | SHA-256 27bb1f28d336f1f8f6d44689f28cb650f0844cc82672e36ae168d0716783fad5 | 564 bytes
+  qtbase/src/corelib/mimetypes/3rdparty/qt_attribution.json | SHA-256 329652c93e6b47663115543cfd746cb56b96a98d774d540d58e64614bd9739eb | 1383 bytes
+  qtbase/src/corelib/text/qt_attribution.json | SHA-256 4e23736600be956e4214849ad8baaa955441656db7324713fab6353c1163b4f5 | 2170 bytes
+  qtbase/src/dbus/qt_attribution.json | SHA-256 346532e1fb3bf653bc949408834c305646fc93f96650a2af9b2171d141c107ee | 959 bytes
+  qtbase/src/gui/opengl/qt_attribution.json | SHA-256 d05626e02386f22186b385b3ce2cd5a6431b84e2fc552c68f7133e38da552fc1 | 1526 bytes
+  qtbase/src/gui/painting/qt_attribution.json | SHA-256 8cddd6c73a885f697261c4d6d60e5cd814a2544fcd407504b52a5eb9b7cc3600 | 2256 bytes
+  qtbase/src/gui/rhi/qt_attribution.json | SHA-256 59df3efb041ed346aa797602a76ef8d284e84c3cc6ace30967d6704fc65dbb47 | 782 bytes
+  qtbase/src/gui/text/qt_attribution.json | SHA-256 7960234e4078c69003e4d9de24c1bf36c9370cfae8a1797ceb1501c4eec81e5d | 837 bytes
+  qtbase/src/gui/util/qt_attribution.json | SHA-256 f22b3f1eea5eb1b4065168ee96e60a45bbdd370373b1a31a67a1d990d9cf29d1 | 786 bytes
+  qtbase/src/gui/vulkan/qt_attribution.json | SHA-256 b4beb6ac27b066a6a71408da116fea60131c06ac9799c9763fe9cef28a76e7b9 | 801 bytes
+  qtbase/src/plugins/platforms/cocoa/qt_attribution.json | SHA-256 27a435bfea96ca950f4a5ad6a82be7fe2a62bb4db0d8851e7a84fc5dce0c3ff3 | 720 bytes
+  qtdeclarative/src/3rdparty/masm/qt_attribution.json | SHA-256 99b383b3e1908b23be11ea197f0ad787112ea2ae36fb9b99ca7a79577c36da11 | 1395 bytes
+  qtdeclarative/src/3rdparty/yoga/qt_attribution.json | SHA-256 967cc4087ff57f293aa274b849acbf59d4095630b5b618c79991d383cc9ffef5 | 871 bytes
+  qtdeclarative/src/quickcontrols/material/qt_attribution.json | SHA-256 aa170ef963adf45260131dc4ce537a4d164d6c918044175b47f3c7746dfb9ca6 | 581 bytes
+  qtimageformats/src/3rdparty/libtiff/COPYRIGHT | SHA-256 fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7 | 1146 bytes
+  qtimageformats/src/3rdparty/libtiff/qt_attribution.json | SHA-256 db4ba26120260df0e74e41e8293af5ceb7c9caedeedaa397fff76c51a2140498 | 758 bytes
+  qtimageformats/src/3rdparty/libwebp/COPYING | SHA-256 5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf | 1496 bytes
+  qtimageformats/src/3rdparty/libwebp/qt_attribution.json | SHA-256 f6d3cead2ec8d7741e6c6bbb87599a50ef2f5fac8da432bb68c02d0332cfd1b8 | 880 bytes
+  qtmultimedia/src/3rdparty/dr_libs/qt_attribution.json | SHA-256 74fdd4b86f301e83ef6b0f5958070f0ba83945435d90609500c9e831e3769f0f | 731 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYING.APACHE | SHA-256 03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7 | 11362 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYING.BSD | SHA-256 51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb | 1517 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYING.MINPACK | SHA-256 c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0 | 2193 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYING.MPL2 | SHA-256 66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172 | 16727 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYING.README | SHA-256 db640ff2bd90c6abd6a4d3fbb351e0ee4d555417cf840492054d1cbb2ea85644 | 264 bytes
+  qtmultimedia/src/3rdparty/eigen/COPYRIGHTS | SHA-256 ebf65756959aabc5e321d98c04ddf528b80b6982ffec355f3c743ea24018d263 | 2985 bytes
+  qtmultimedia/src/3rdparty/eigen/qt_attribution.json | SHA-256 7a5bade6e97ea45b1bb76ac850488ac647ff7e24ea89e41f22e936d2593a7519 | 819 bytes
+  qtmultimedia/src/3rdparty/ffmpeg/qt_attribution.json | SHA-256 815a1bc597744458edd7eaa6a8421ca7726d79cc2b5d30ba3839b177da8eea16 | 3751 bytes
+  qtmultimedia/src/3rdparty/pffft/COPYRIGHTS | SHA-256 b522f821df94da3bad917e98ef04817b3af421c3b8c23e8247ae7e517b289934 | 134 bytes
+  qtmultimedia/src/3rdparty/pffft/qt_attribution.json | SHA-256 a0614229da92dd702764f09c7982335e7d1b5ff0cdd8e1aba19d0fdd372d9b93 | 676 bytes
+  qtmultimedia/src/3rdparty/resonance-audio/COPYRIGHTS | SHA-256 2513c5ad87ce9e7feed2c9a159d336f0a0d12ff93adcd411f7a15a1ab678f7ac | 43 bytes
+  qtmultimedia/src/3rdparty/resonance-audio/qt_attribution.json | SHA-256 0a223329da97d03e58410d9427a7a25253e2b111b4979a01f9bd9b32813e1878 | 745 bytes
+  qtmultimedia/src/3rdparty/signalsmith-stretch/qt_attribution.json | SHA-256 a4d58c7e9070e51be132457241433c1e15aad0d615e0b96e70cb39d318191f57 | 808 bytes
+  qtmultimedia/src/3rdparty/tlsf/qt_attribution.json | SHA-256 cba89fdee24263c863ae0e60c85f13a8bfc4b9585b5bc05b2b9a3b7594e7ec50 | 637 bytes
+SPDX/SBOM: no generated SPDX or SBOM document was present for these source modules in the filtered archive listing; Qt SBOM CMake helper sources were present but are not an SBOM artifact.
