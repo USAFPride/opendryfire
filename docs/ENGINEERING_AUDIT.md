@@ -1766,3 +1766,27 @@ and `mouseRelease` to drag the rectangle. Its position changed by `(40, 30)`
 under both `QT_QPA_PLATFORM=offscreen` and the normal Windows platform. Thus
 synthetic Qt dragging works in both environments and does not explain the
 application test failure. The application test remains unresolved.
+
+### Train event-accounting CI failure review
+
+Review of the four identified failures confirms that three finalization tests
+added in `f825c59` use a five-shot drill but provide fewer than five observed
+events. Commit `8cc156a` subsequently added explicit `-5` misses for required
+shots with no detected flash. Their exact hit-count and persisted-record-count
+expectations are therefore obsolete under the documented behavior. Their
+observed-event pixel/result association, flash/click pairing, and out-of-order
+timestamp-to-pixel association checks remain valuable independent regression
+coverage; this review does not establish that those assertions pass today.
+
+The enabled diagnostic test's exact event-ID set `{1, 2}` is also obsolete
+once `8cc156a` allocates IDs to synthesized missing-shot records. Commit
+`e4b7512` documents that these expected shots have unknown locations and are
+not plotted, while observed misses retain measured positions. These changes
+support distinguishing observed pixels from synthesized misses; they do not
+verify diagnostic emission for synthesized records.
+
+**Confirmed:** the three count expectations and diagnostic ID-set expectation
+conflict with the later missing-shot accounting. **Unverified:** whether
+synthesized misses emit `classified`, `finalized`, and `persisted` diagnostic
+records, and which IDs appear at each lifecycle stage. No successful
+qualification is claimed by this review.
