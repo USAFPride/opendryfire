@@ -164,6 +164,8 @@ jobs:
 
       - name: Run offscreen GUI tests
         if: ${{ !cancelled() && steps.qt_imports.outcome == 'success' }}
+        timeout-minutes: 10
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run --frozen --python 3.12 --extra gui pytest src/tests -q
+          PYTHONUNBUFFERED: '1'
+        run: uv run --frozen --python 3.12 --extra gui pytest src/tests -vv --tb=short -o faulthandler_timeout=120
