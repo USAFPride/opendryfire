@@ -19,6 +19,15 @@ artifact-specific native-binary inventory.
 | Qt Multimedia FFmpeg libraries | LGPL-2.1 and additional bundled-component notices; identify and include the terms for the exact DLLs collected. |
 | PyInstaller | GPL-2.0-or-later with the bootloader exception; generated output has its own application/dependency licensing. See [PyInstaller licensing](https://pyinstaller.org/en/stable/license.html). |
 
+The release team prefers the LGPLv3 route for Qt while retaining Apache-2.0
+for OpenDryFire. The selected PySide Essentials/Addons wheels and shiboken
+publish LGPLv3 as an available license option. No GPL-only Qt module was
+identified in the selected Essentials/Addons package metadata. However,
+package metadata does not establish the license of each collected Qt plugin or
+native dependency; Qt's module inventory and the final PyInstaller inventory
+must be checked before release. The current spec requests Qt Windows platform
+and Multimedia plugin groups, whose actual files must be reviewed individually.
+
 The current PySide wheel's `LicenseRef-Qt-Commercial.txt` is not itself proof
 that OpenDryFire has selected or complied with either Qt commercial terms or
 the open-source terms. Before distributing a Windows bundle, the release owner
@@ -27,6 +36,17 @@ notices. For an LGPL route, provide the corresponding Qt/PySide source or
 valid source offer, preserve users' rights to replace/relink the libraries,
 and document any applicable installation information. Verify those rights
 against the final PyInstaller layout and the actual distribution method.
+For LGPLv3, ship a copy of the LGPLv3 text, prominent Qt/PySide attribution
+and license notice, and version-matched corresponding source for the Qt,
+PySide, shiboken, and covered third-party library binaries, including OpenDryFire
+modifications (none are currently recorded). Qt's guidance says the source
+must be under the distributor's control; a bare upstream source link is not
+enough. The Windows onedir layout keeps DLLs separate and is a plausible
+replacement mechanism, but replacement and relaunch must be tested on the
+actual artifact. Provide instructions for replacing libraries and running the
+relinked application, plus installation information if required by the LGPL
+and the product's distribution circumstances. Preserve Apache-2.0 `LICENSE`
+and `NOTICE` unchanged.
 
 No third-party native binaries are included in this source notice index. The
 release's generated native inventory must map each shipped binary to its
