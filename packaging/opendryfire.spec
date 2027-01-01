@@ -1,0 +1,120 @@
+"""Windows x64 PyInstaller onedir bundle for the current application."""
+
+from importlib.util import find_spec
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_submodules
+from PySide6.QtCore import QLibraryInfo
+
+SPEC_DIR = Path(SPECPATH).resolve()
+ROOT = SPEC_DIR.parent
+PACKAGE_DIR = ROOT / "src" / "opendryfire"
+CLI_ENTRY = SPEC_DIR / "cli_entry.py"
+GUI_ENTRY = SPEC_DIR / "gui_entry.py"
+PLANS_DIR = PACKAGE_DIR / "plans"
+DATA_DIR = PACKAGE_DIR / "data"
+
+required_inputs = (
+    CLI_ENTRY,
+    GUI_ENTRY,
+    PLANS_DIR / "lean-track.toml",
+    DATA_DIR / "idpa.png",
+    DATA_DIR / "uspsa.png",
+)
+for required in required_inputs:
+    if not required.is_file():
+        raise FileNotFoundError(f"Required packaging input is missing: {required}")
+
+# These are the only non-code application inputs included in the bundle.
+# They are repository resources, never files from ~/.dryfire or a user profile.
+app_datas = [
+    (str(PLANS_DIR), "opendryfire/plans"),
+    (str(DATA_DIR), "opendryfire/data"),
+]
+
+pyside_spec = find_spec("PySide6")
+if pyside_spec is None or pyside_spec.origin is None:
+    raise RuntimeError("PySide6 is required; build with the gui extra")
+pyside_dir = Path(pyside_spec.origin).resolve().parent
+qt_plugins_dir = Path(
+    QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)
+).resolve()
+try:
+    plugin_relative_dir = qt_plugins_dir.relative_to(pyside_dir)
+except ValueError as exc:
+    raise RuntimeError(
+        f"Qt plugin directory is outside the installed PySide6 package: {qt_plugins_dir}"
+    ) from exc
+
+# PyInstaller's Qt hooks collect Qt libraries. Explicitly add the platform and
+# Multimedia plugin DLLs too, so the Windows widget platform and FFmpeg camera
+# backend are present in the portable directory.
+qt_plugin_binaries = []
+for plugin_group in ("platforms", "multimedia"):
+    plugin_dir = qt_plugins_dir / plugin_group
+    plugins = sorted(plugin_dir.glob("*.dll")) if plugin_dir.is_dir() else []
+    if not plugins:
+        raise RuntimeError(f"No Qt {plugin_group} plugin DLLs found in {plugin_dir}")
+    qt_plugin_binaries.extend(
+        (
+            str(plugin),
+            (Path("PySide6") / plugin_relative_dir / plugin_group).as_posix(),
+        )
+        for plugin in plugins
+    )
+
+qt_hiddenimports = collect_submodules("PySide6.QtMultimedia")
+application_hiddenimports = ["scipy._external.array_api_compat.numpy.fft"]
+
+cli_analysis = Analysis(
+    [str(CLI_ENTRY)],
+    pathex=[str(ROOT / "src")],
+    binaries=[],
+    datas=app_datas,
+    hiddenimports=application_hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "_pytest"],
+    noarchive=False,
+    optimize=0,
+)
+gui_analysis = Analysis(
+    [str(GUI_ENTRY)],
+    pathex=[str(ROOT / "src")],
+    binaries=qt_plugin_binaries,
+    datas=app_datas,
+    hiddenimports=qt_hiddenimports + application_hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "_pytest"],
+    noarchive=False,
+    optimize=0,
+)
+
+cli = EXE(
+    PYZ(cli_analysis.pure),
+    cli_analysis.scripts,
+    [],
+    exclude_binaries=True,
+    name="dryfire",
+    console=True,
+)
+gui = EXE(
+    PYZ(gui_analysis.pure),
+    gui_analysis.scripts,
+    [],
+    exclude_binaries=True,
+    name="dryfire-gui",
+    console=False,
+)
+COLLECT(
+    cli,
+    gui,
+    cli_analysis.binaries,
+    cli_analysis.datas,
+    gui_analysis.binaries,
+    gui_analysis.datas,
+    name="OpenDryFire",
+)

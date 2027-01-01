@@ -47,6 +47,9 @@ gui = ["PySide6-Essentials==6.12.1", "PySide6-Addons==6.12.1"]
 dev = [
     "pytest>=8.0",
 ]
+packaging = [
+    "pyinstaller==6.19.0",
+]
 
 [build-system]
 requires = ["hatchling"]
