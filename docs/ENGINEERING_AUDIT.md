@@ -1750,3 +1750,21 @@ passed **422 tests, 2 skipped**, with normal subprocess exit, versus the
 accepted 416-test baseline. These tests use synthetic devices and frames; the
 user will perform physical Windows Home/Play acceptance. `uv lock --check`,
 syntax checks and `git diff --check` passed.
+
+### Train artwork geometry panning regression follow-up
+
+The uncommitted `test_panning_keeps_geometry_in_source_coordinates` edit
+switches the drag start from a geometry vertex to the rectangle item's center.
+The focused application test still fails its assertion that dragging changes
+the stored source-coordinate points, including after mapping the scene points
+to viewport coordinates. This application-test-specific evidence does not
+establish whether the issue is item hit testing, selection, or drag state.
+
+A standalone Windows Qt reproduction created a `QGraphicsScene`, a movable
+rectangle, and a `QGraphicsView`, then used `QTest.mousePress`, `mouseMove`,
+and `mouseRelease` to drag the rectangle. Its position changed by `(40, 30)`
+under both `QT_QPA_PLATFORM=offscreen` and the normal Windows platform. Thus
+synthetic Qt dragging works in both environments and does not explain the
+application test failure. The focused application test remains unresolved;
+the test edit should be retained as investigation evidence, not considered a
+passing regression fix, until its target/interaction state is diagnosed.
