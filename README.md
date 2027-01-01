@@ -217,6 +217,17 @@ your striker click, and says so plainly if the two overlap.
   camera preview has been validated, but complete physical scoring accuracy
   and overlay alignment remain unaccepted. Raspberry Pi/Linux ARM64
   qualification is deferred.
+- **IDPA background artwork may not match its measured geometry.** The preset
+  keeps the imported 565 × 771 reference image unchanged. Its crop, perspective,
+  and proportions can differ from the physical target and the saved scoring
+  geometry. Do not resize or reposition the image to make the overlay look
+  aligned; verify measurements and projected alignment against the physical
+  target. Software preview alone does not establish physical accuracy.
+- **Legacy Results replay has incomplete position data.** Older saved runs may
+  lack the artwork snapshot or scale needed to reproduce their original shot
+  marker positions. Older miss records without a measured location cannot be
+  reconstructed, so replay may omit those markers or use the current target
+  artwork. New runs retain an artwork snapshot and location-known status.
 
 ## Troubleshooting
 
