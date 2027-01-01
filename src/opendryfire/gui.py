@@ -1073,20 +1073,50 @@ class _TargetReplay(QWidget):
         super().__init__(parent)
         self._hits: list[dict] = []
         self._target = "idpa"
+        self._target_scale = 1.0
+        self._preset_snapshot: dict | None = None
         self.setMinimumWidth(220)
 
     def set_run(self, record: dict) -> None:
         self._hits = list(record.get("hits") or [])
         self._target = record.get("target", "idpa")
+        self._target_scale = record.get("target_scale", 1.0)
+        self._preset_snapshot = record.get("target_preset")
         self.update()
+
+    @staticmethod
+    def _hit_source_point(preset, x: float, y: float, target_scale: float) -> tuple[float, float]:
+        """Map saved primary-zone-centered inches into preset source pixels."""
+        ppx = preset.horizontal.span_px / preset.horizontal.millimetres * 25.4
+        ppy = preset.vertical.span_px / preset.vertical.millimetres * 25.4
+        zones = [s for s in preset.geometry
+                 if s.visible and s.area_name.lower() != "silhouette"]
+        def area(shape):
+            pts = shape.points_px
+            if shape.kind == "circle" and len(pts) == 2:
+                radius = math.hypot((pts[1][0] - pts[0][0]) / ppx,
+                                    (pts[1][1] - pts[0][1]) / ppy)
+                return math.pi * radius * radius
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            return (max(xs) - min(xs)) / ppx * (max(ys) - min(ys)) / ppy
+        primary = min(zones, key=area)
+        if primary.kind == "circle":
+            primary_x, primary_y = primary.points_px[0]
+        else:
+            primary_x = sum(p[0] for p in primary.points_px) / len(primary.points_px)
+            primary_y = sum(p[1] for p in primary.points_px) / len(primary.points_px)
+        return (primary_x + x / target_scale * ppx,
+                primary_y - y / target_scale * ppy)
 
     def paintEvent(self, event) -> None:  # noqa: ANN001
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        from .artwork import load_preset
+        from .artwork import ArtworkPreset, load_preset
         try:
-            preset = load_preset(self._target.upper() if self._target else "IDPA")
+            snapshot = getattr(self, "_preset_snapshot", None)
+            preset = (ArtworkPreset.from_dict(snapshot) if snapshot else
+                      load_preset(self._target.upper() if self._target else "IDPA"))
             shapes = list(preset.geometry) if preset else []
         except Exception:
             shapes = []
@@ -1109,7 +1139,6 @@ class _TargetReplay(QWidget):
 
         painter.setPen(QPen(QColor(100, 160, 160), 1))
         painter.setBrush(QColor(160, 200, 200, 40))
-        body_cx, body_cy, body_ppi = None, None, 10.0
         for s in shapes:
             pts = s.points_px
             if len(pts) < 2:
@@ -1119,27 +1148,34 @@ class _TargetReplay(QWidget):
                 cx, cy = mapped[0]
                 r = ((mapped[1][0] - cx)**2 + (mapped[1][1] - cy)**2) ** 0.5
                 painter.drawEllipse(QPointF(cx, cy), r, r)
-                if s.key == "body-0":
-                    body_cx, body_cy = cx, cy
-                    raw_r = ((pts[1][0] - pts[0][0])**2 + (pts[1][1] - pts[0][1])**2) ** 0.5
-                    body_ppi = raw_r / 4.0 if raw_r else 10.0
             elif s.kind == "rect":
                 x1, y1, x2, y2 = mapped[0][0], mapped[0][1], mapped[1][0], mapped[1][1]
                 painter.drawRect(QRectF(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)))
             elif len(mapped) >= 3:
                 painter.drawPolygon([QPointF(x, y) for x, y in mapped])
 
-        if body_cx is None:
-            body_cx, body_cy = left + box_w / 2, top + box_h * 0.45
-        scale = (box_w / span_x) * body_ppi
+        # Saved x/y are printed inches, centered on the scoring primary zone.
+        # Convert through the preset's measured source-pixel rates, then use the
+        # same source-pixel-to-box transform as the artwork above.
+        try:
+            scale = float(getattr(self, "_target_scale", 1.0) or 1.0)
+            ppx = preset.horizontal.span_px / preset.horizontal.millimetres * 25.4
+            ppy = preset.vertical.span_px / preset.vertical.millimetres * 25.4
+        except (AttributeError, ValueError, ZeroDivisionError):
+            painter.end()
+            return
         painter.setPen(QPen(QColor(220, 40, 40), 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for i, hit in enumerate(self._hits, 1):
-            px = body_cx + hit.get("x", 0.0) * scale
-            py = body_cy - hit.get("y", 0.0) * scale
-            # Keep visible.
-            px = max(left + 10, min(left + box_w - 10, px))
-            py = max(top + 10, min(top + box_h - 10, py))
+            if hit.get("location_known") is False or (
+                "location_known" not in hit and hit.get("zone") == "miss"
+                and hit.get("x", 0.0) == 0.0 and hit.get("y", 0.0) == 0.0
+            ):
+                continue
+            source_x, source_y = self._hit_source_point(
+                preset, hit.get("x", 0.0), hit.get("y", 0.0), scale
+            )
+            px, py = to_box(source_x, source_y)
             painter.drawEllipse(QPointF(px, py), 6, 6)
             painter.drawText(QRectF(px + 8, py - 8, 20, 14), str(i))
         painter.end()

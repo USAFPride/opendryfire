@@ -1134,6 +1134,14 @@ execution is implied by the artwork editor.
 
 ### Dimensioned raster artwork presets
 
+Train run replay stores hit positions in primary-zone-centered printed inches.
+The Results replay converts those coordinates back to source artwork pixels
+using the saved run scale and the same primary zone used by scoring. Each new
+run stores its validated artwork preset snapshot so later Target Library edits
+do not move historical shot markers. Observed misses keep their measured target
+coordinates and can render outside the target outline; expected shots with no
+detected location are explicitly marked location-unknown and are not plotted.
+
 The Target Library artwork editor accepts PNG, JPEG, BMP and GIF reference
 drawings. The canvas keeps source pixel coordinates through zoom and pan.
 Source validation rejects invalid dimensions, sources above 40 megapixels and

@@ -655,9 +655,14 @@ class SimpleTrainController:
             "points": total_pts,
             "combined": round(total_time + abs(total_pts), 3),
             "target": self.target_key,
+            "target_scale": self.scale,
+            # Keep the exact artwork used by this run. Results must not silently
+            # move old marks when the operator edits a preset later.
+            "target_preset": self._result_preset_snapshot(),
             "hits": [
                 {"zone": h.zone, "points": h.points, "time_s": round(h.time_s, 3),
                  "x": round(h.x, 2), "y": round(h.y, 2), "accepted": h.accepted,
+                 "location_known": i < len(self.state.shot_pixels),
                  "px": round(self.state.shot_pixels[i][0], 1) if i < len(self.state.shot_pixels) else None,
                  "py": round(self.state.shot_pixels[i][1], 1) if i < len(self.state.shot_pixels) else None}
                 for i, h in enumerate(self.state.hits)
@@ -674,6 +679,17 @@ class SimpleTrainController:
                     hit.event_id, path.name, index, hit.zone, hit.points,
                     hit.accepted, pixel[0], pixel[1],
                 )
+
+    def _result_preset_snapshot(self) -> dict | None:
+        """Return the validated artwork snapshot used to score this run."""
+        try:
+            from .artwork import load_preset
+            preset_name = {"idpa": "IDPA", "uspsa": "USPSA"}.get(
+                self.target_key, self.target_key.upper()
+            )
+            return load_preset(preset_name, self.root).to_dict()
+        except (OSError, ValueError):
+            return None
 
     def draw_overlay(self, frame):
         """Draw the locked target zones onto the camera frame so alignment is visible.
@@ -875,12 +891,13 @@ class SimpleTrainController:
         # A miss spends the current ordered slot.
         if progress.drill.ordered:
             progress.accept("-5")
+        x_in, y_in = self.state.lock.frame.to_target(x_px, y_px)
         beep = self.state.beep_wall or t
         self.state.miss_pixels.append((x_px, y_px))
         self.state.shot_pixels.append((x_px, y_px))
         self._event_sequence += 1
         miss = TrainHit(
-            zone="miss", x=0.0, y=0.0, accepted=False, reason="miss (-5)",
+            zone="miss", x=x_in, y=y_in, accepted=False, reason="miss (-5)",
             time_s=t - beep, points=-5, event_id=self._event_sequence,
         )
         if self._event_diagnostics:

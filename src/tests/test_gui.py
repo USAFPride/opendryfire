@@ -2048,7 +2048,7 @@ def test_simple_train_final_rows_markers_and_saved_events_stay_aligned(app, tmp_
         def to_image(self, x, y):
             return (x, y)
 
-    controller.state.drill = parse_drill("5 body", ordered=False, target_key="idpa")
+    controller.state.drill = parse_drill("4 body", ordered=False, target_key="idpa")
     controller.state.drill.limited = False
     controller.state.progress = DrillProgress(controller.state.drill)
     controller.state.lock = SimpleNamespace(frame=TargetFrame())
@@ -2107,16 +2107,40 @@ def test_simple_train_final_rows_markers_and_saved_events_stay_aligned(app, tmp_
     assert window.preview._markers == tuple(controller.state.shot_pixels)
 
     record = json.loads((root / "results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert record["target_scale"] == controller.scale
+    assert record["target_preset"]["name"] == "IDPA"
     assert len(record["hits"]) == len(events)
     for index, ((kind, pixel), result, saved) in enumerate(
         zip(events, controller.state.hits, record["hits"])
     ):
         assert (saved["px"], saved["py"]) == pytest.approx(pixel)
+        assert saved["location_known"] is True
         assert saved["zone"] == result.zone
         assert saved["points"] == result.points
+        assert (saved["x"], saved["y"]) == pytest.approx((0.0, -10.0))
         assert (result.zone == "miss") == (kind == "miss")
         assert table.item(index, 0).text() == saved["zone"]
     window.close()
+
+
+def test_results_replay_maps_primary_origin_and_scaled_hits_to_artwork(app, tmp_path):
+    from opendryfire.artwork import load_preset, seed_idpa_preset
+    from opendryfire.gui import _TargetReplay
+
+    root = tmp_path / "dryfire"
+    seed_idpa_preset(root)
+    preset = load_preset("IDPA", root)
+    primary = next(s for s in preset.geometry if s.area_name == "head-0")
+    center = primary.points_px[0]
+
+    # Saved coordinates are centered on head-0 and use printed inches. At
+    # 1:5 scale, a 1 printed inch displacement is five full-size inches.
+    assert _TargetReplay._hit_source_point(preset, 0.0, 0.0, 0.2) == pytest.approx(center)
+    ppx = preset.horizontal.span_px / preset.horizontal.millimetres * 25.4
+    ppy = preset.vertical.span_px / preset.vertical.millimetres * 25.4
+    assert _TargetReplay._hit_source_point(preset, 0.2, -0.4, 0.2) == pytest.approx(
+        (center[0] + ppx, center[1] + 2 * ppy)
+    )
 
 
 def test_preview_reports_worker_error(app):
