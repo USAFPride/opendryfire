@@ -44,12 +44,25 @@ it does. That is entirely on you, every single time.
 
 ## Install
 
-Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+### Windows 10/11 x64
+
+The supported source workflow requires 64-bit Windows 10 or 11, Python 3.12+
+and [uv](https://docs.astral.sh/uv/). A camera and microphone are needed for
+live training; CLI help, plans, saved reports, and artwork editing can be
+explored without starting a capture session. Allow Windows camera and
+microphone access when prompted. The application cannot verify that a firearm
+is unloaded; follow the safety instructions above every time.
+
+Clone and sync the locked base dependencies:
 
 ```bash
 git clone https://github.com/aysark/opendryfire && cd opendryfire
 uv sync
 ```
+
+To run the synthetic suite, use `uv run --frozen pytest src/tests -q`. The
+suite does not qualify camera, microphone, printer, or physical target
+accuracy. Raspberry Pi/Linux ARM64 qualification is deferred.
 
 The optional desktop shell uses PySide6-Essentials (widgets only; it does not
 install Qt PDF or WebEngine modules). Install and launch it with:
@@ -201,8 +214,40 @@ your striker click, and says so plainly if the two overlap.
   cameras. Compensated with red-dominance testing and a target-plane mask.
 - **Platform validation remains hardware-limited.** CI runs synthetic tests on
   macOS and Linux, plus base and offscreen GUI tests on Windows. Windows C922
-  camera preview has been validated, but a complete dry-fire session and Linux
-  ARM64 camera behavior still need hardware validation.
+  camera preview has been validated, but complete physical scoring accuracy
+  and overlay alignment remain unaccepted. Raspberry Pi/Linux ARM64
+  qualification is deferred.
+
+## Troubleshooting
+
+- **No camera or an unsupported format:** close other camera applications,
+  check Windows camera privacy permissions, reconnect the device, and use the
+  Diagnostics page to compare requested and delivered dimensions/FPS. Stop
+  preview before changing camera settings. If DirectShow fails format
+  negotiation, return to the default backend.
+- **Dark or unstable preview:** compare the same camera and lighting with one
+  application open at a time. Windows camera controls vary by device and
+  driver; OpenDryFire does not promise identical exposure behavior across
+  backends.
+- **Laser flashes are missed:** use `dryfire probe`, `dryfire autocal`, and
+  `dryfire spike` diagnostics. Very short pulses, glare, reflections, focus,
+  exposure, and camera frame rate can prevent reliable capture. A successful
+  synthetic test does not establish physical detection accuracy.
+- **Audio timing fails:** close applications holding the microphone, check
+  Windows microphone permission and selected input device, then rerun
+  `dryfire audiocal`. Timing requires flash and click association; acoustically
+  noisy rooms can prevent usable pairing.
+- **Target Library preset does not load:** verify the preset JSON is UTF-8
+  without a byte-order mark and that its referenced image path exists. Keep a
+  backup before changing saved artwork or calibration.
+- **GUI preferences or calibration appear missing:** confirm the active
+  Windows user profile and its `.dryfire` directory. Do not copy personal
+  calibration or artwork into a release bundle. Preserve saved data before
+  repairing or replacing files.
+- **A saved overlay looks wrong after re-locking:** stop and inspect the saved
+  artwork/calibration compatibility diagnostics. Physical overlay sizing after
+  re-locking remains an unresolved operator observation; do not infer physical
+  accuracy from software tests alone.
 
 ## Development
 

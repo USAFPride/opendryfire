@@ -51,3 +51,64 @@ and `NOTICE` unchanged.
 No third-party native binaries are included in this source notice index. The
 release's generated native inventory must map each shipped binary to its
 component and license materials before distribution.
+
+## Windows x64 artifact follow-up
+
+The reviewed artifact does contain native Qt and third-party binaries. The
+source-level table above must be reconciled against the generated inventory
+for each release; it is not a complete artifact bill of materials. Verified
+copied license texts and their provenance are indexed in
+[`packaging/licenses/PROVENANCE-MANIFEST.txt`](../packaging/licenses/PROVENANCE-MANIFEST.txt).
+That manifest records matches to collected Qt/PySide license texts and
+installed OpenCV/SciPy wheel files. Exact binary-to-source correspondence is
+still unverified.
+
+The reviewed artifact inventory contains Qt 6.12.1 Virtual Keyboard library
+and plugin files. Qt documents Virtual Keyboard under commercial terms or
+GPLv3, not LGPLv3. The LGPLv3 route therefore does not cover those files. The
+review did not establish a commercial license or GPLv3 distribution basis, so
+their inclusion remains a distribution blocker. A future bundle must either
+exclude them with a package-content check and runtime validation, or establish
+and satisfy a valid license path.
+
+The exclusion check must cover both `Qt6VirtualKeyboard.dll` and
+`plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll`, plus any
+VirtualKeyboard Python extension, QML module, translation, resource, or
+transitive native dependency that the final inventory associates with this
+module. The recorded application source has no VirtualKeyboard import or QML
+use. This supports treating the module as unnecessary to application source,
+but the prior analysis included it through Qt/PyInstaller collection; a clean
+replacement analysis must prove the exclusion and GUI startup must still be
+validated. Do not describe exclusion as complete until that artifact check is
+done.
+
+Before distribution, map every shipped Qt/PySide module and plugin, FFmpeg
+library, OpenCV component, Python runtime, numerical native library, audio
+library, and Microsoft runtime to its exact license and notices. The aggregate
+notice currently in the reviewed artifact does not substitute for applicable
+full license texts and copyright notices. FFmpeg build options and precise
+binary provenance remain unresolved, so its applicable license and
+corresponding-source set are not fully established.
+
+For LGPL-covered libraries, provide the applicable license text, notices, and
+corresponding source (including distributor patches) or a compliant source
+offer. Preserve recipients' ability to replace/relink libraries. Provide
+installation information where the applicable LGPL terms and distribution
+circumstances require it. Test replacement and relaunch using a copy of the
+final Windows onedir bundle. These obligations are distinct from Virtual
+Keyboard's GPL/commercial issue.
+
+## Corresponding-source availability
+
+The compliance collection contains version-named Qt 6.12.1, PySide 6.12.1,
+FFmpeg 9.0.2, OpenCV Python 5.1.0.95, and SciPy 1.18.0 source archives. The
+Qt/PySide archive checksums and source provenance are in the external
+`C:\Users\usafp\Documents\OpenDryFire-Compliance\windows-x64\SOURCE-MANIFEST.txt`;
+the copied license-text hashes are in the repository provenance manifest.
+Version agreement does not establish that the reviewed DLLs/wheels came from
+those exact commits or patches. Qt/PySide wheel build revisions, downstream
+patches, and Qt Multimedia FFmpeg configuration remain unavailable. The
+OpenCV and SciPy license files match installed wheel files, but those matches
+do not independently prove native binary build correspondence. Preserve and
+offer source for distributor changes if any are made; none are recorded in
+this source checkpoint.
