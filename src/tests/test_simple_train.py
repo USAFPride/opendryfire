@@ -155,6 +155,33 @@ def test_finalization_replays_retained_miss_before_ordered_flashes(tmp_path):
     )
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_session_event_diagnostics_are_opt_in_and_correlated(tmp_path, monkeypatch, caplog, enabled):
+    import logging
+
+    if enabled:
+        monkeypatch.setenv("OPENDRYFIRE_EVENT_DIAGNOSTICS", "1")
+        caplog.set_level(logging.INFO, logger="opendryfire.simple_train")
+    else:
+        monkeypatch.delenv("OPENDRYFIRE_EVENT_DIAGNOSTICS", raising=False)
+
+    _run_events(tmp_path, ["miss", "hit"])
+    lines = [record.message for record in caplog.records if "session_event" in record.message]
+    if not enabled:
+        assert lines == []
+        return
+
+    assert any("stage=classified" in line for line in lines)
+    assert any("stage=finalized" in line for line in lines)
+    assert any("stage=persisted" in line for line in lines)
+    event_ids = {
+        line.split("event_id=", 1)[1].split()[0]
+        for line in lines
+        if "event_id=" in line
+    }
+    assert event_ids == {"1", "2"}
+
+
 def test_artwork_change_during_collection_defers_new_geometry_until_session_finishes(tmp_path):
     seed_idpa_preset(tmp_path)
     controller = SimpleTrainController(root=tmp_path, target_key="idpa")

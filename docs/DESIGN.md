@@ -1610,3 +1610,33 @@ synthetic automated tests. The 2026-12-30 record documents one successful
 physical overlay reproduction, but the earlier intermittent overlay visibility
 failure remains unresolved; this passing run does not establish that the
 intermittent failure is fixed.
+
+### Session progression and diagnostic acceptance follow-up
+
+The operator reports that the session-progression correction was verified
+during later physical acceptance. The diagnostic build also reported matching
+event identifiers at classification, finalization, and persistence for the
+events it logged. These reports confirm event tracing and progression behavior
+for the observed runs; they do not establish that every camera event was
+detected or recorded.
+
+The later seven-session evidence index records the operator's session 01
+statement that event 1 should score -3; its lifecycle excerpt instead records
+`miss / -5`, while events 2 and 3 are accepted. This confirms a reported
+classification discrepancy, not the correct physical classification. Session
+02 follows five accepted re-lock calibration clicks; the operator reports
+scoring correct and the overlay oversized. That overlay symptom remains
+unresolved. Sessions 06 and 07 contain two and one logged events respectively;
+the operator reports two misses not recorded but shown in the final paired
+runs. The supplied excerpts do not independently establish expected event
+counts or which run contained the reported events. The lifecycle diagnostics
+show matching IDs for events that reached logging, but cannot establish whether
+unlogged detections were missed, filtered, or lost later. Preserve the supplied
+acceptance evidence and runtime logs for follow-up.
+
+Test-isolation incident: the disposable test home unexpectedly contained a
+`Malwarebytes\Logs\MBAMSI.log` file. The test directory was therefore not
+exclusive to pytest artifacts. Cleanup was attempted before this was
+recognized; whether that Malwarebytes log was removed with the temporary
+directory could not be confirmed. Future cleanup must inspect the entire
+disposable home and preserve files created by host software.

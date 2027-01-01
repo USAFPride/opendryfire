@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -54,6 +55,7 @@ class TrainHit:
     reason: str
     time_s: float = 0.0
     points: int = 0
+    event_id: int | None = None
 
 
 @dataclass
@@ -111,7 +113,10 @@ class SimpleTrainController:
         self._detector: LaserDetector | None = None
         self._flashes: list[tuple[float, float, float, float, int]] = []
         self._flash_pixels: list[tuple[float, float]] = []
+        self._flash_event_ids: list[int] = []
         self._miss_events: list[tuple[float, TrainHit, tuple[float, float]]] = []
+        self._event_diagnostics = os.environ.get("OPENDRYFIRE_EVENT_DIAGNOSTICS") == "1"
+        self._event_sequence = 0
         self._beep_wall: float | None = None
         self._timer_thread: threading.Thread | None = None
         self._timed_rep = None
@@ -535,7 +540,9 @@ class SimpleTrainController:
         self.state.progress = DrillProgress(self.state.drill)
         self._flashes.clear()
         self._flash_pixels.clear()
+        self._flash_event_ids.clear()
         self._miss_events.clear()
+        self._event_sequence = 0
         self._timed_rep = None
         self._beep_wall = None
         self._delay_deadline = time.perf_counter() + delay
@@ -597,7 +604,9 @@ class SimpleTrainController:
         self._detector = self._load_detector()
         self._flashes.clear()
         self._flash_pixels.clear()
+        self._flash_event_ids.clear()
         self._miss_events.clear()
+        self._event_sequence = 0
         self.state.hit_pixels = []
         self.state.miss_pixels = []
         self.state.shot_pixels = []
@@ -653,6 +662,15 @@ class SimpleTrainController:
         }
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
+        if self._event_diagnostics:
+            for index, hit in enumerate(self.state.hits):
+                pixel = self.state.shot_pixels[index] if index < len(self.state.shot_pixels) else (None, None)
+                _LOG.info(
+                    "session_event stage=persisted event_id=%s record=%s index=%s "
+                    "zone=%s points=%s accepted=%s pixel=(%s,%s)",
+                    hit.event_id, path.name, index, hit.zone, hit.points,
+                    hit.accepted, pixel[0], pixel[1],
+                )
 
     def draw_overlay(self, frame):
         """Draw the locked target zones onto the camera frame so alignment is visible.
@@ -853,10 +871,18 @@ class SimpleTrainController:
         beep = self.state.beep_wall or t
         self.state.miss_pixels.append((x_px, y_px))
         self.state.shot_pixels.append((x_px, y_px))
+        self._event_sequence += 1
         miss = TrainHit(
             zone="miss", x=0.0, y=0.0, accepted=False, reason="miss (-5)",
-            time_s=t - beep, points=-5,
+            time_s=t - beep, points=-5, event_id=self._event_sequence,
         )
+        if self._event_diagnostics:
+            _LOG.info(
+                "session_event stage=classified event_id=%s kind=miss wall_time=%.6f "
+                "pixel=(%.2f,%.2f) zone=%s points=%d accepted=%s reason=%s",
+                miss.event_id, t, x_px, y_px, miss.zone, miss.points,
+                miss.accepted, miss.reason,
+            )
         self.state.hits.append(miss)
         self._miss_events.append((t, miss, (x_px, y_px)))
         self.state.last_hit_wall = time.time()
@@ -876,6 +902,8 @@ class SimpleTrainController:
         self._flash_pixels.append((x_px, y_px))
         self.state.last_hit_wall = time.time()
         zone, _pts = self.target().score(x_in, y_in)
+        self._event_sequence += 1
+        event_id = self._event_sequence
         if zone == "-5":
             self.state.miss_pixels.append((x_px, y_px))
         else:
@@ -886,6 +914,13 @@ class SimpleTrainController:
             f"Seen {zone} ({x_in:+.1f},{y_in:+.1f}) — "
             f"{self.state.progress.status_line()}"
         )
+        if self._event_diagnostics:
+            _LOG.info(
+                "session_event stage=classified event_id=%s kind=flash wall_time=%.6f "
+                "pixel=(%.2f,%.2f) target=(%.4f,%.4f) zone=%s",
+                event_id, t, x_px, y_px, x_in, y_in, zone,
+            )
+        self._flash_event_ids.append(event_id)
         self._emit()
 
     def _finish_collect(self) -> None:
@@ -910,7 +945,7 @@ class SimpleTrainController:
         assert self.state.drill is not None
         progress = DrillProgress(self.state.drill)
         flash_events = sorted(
-            zip(self._flashes, self._flash_pixels),
+            zip(self._flashes, self._flash_pixels, self._flash_event_ids),
             key=lambda event: event[0][0],
         )
         hits_with_pixels: list[tuple[float, TrainHit, tuple[float, float]]] = []
@@ -922,13 +957,13 @@ class SimpleTrainController:
         # Rapid trainers (SIRT) want laser-only; real laser cartridges should keep
         # click fusion as confirmation.
         pairs = pair_events(
-            [flash for flash, _pixel in flash_events], clicks_wall, window=0.25
+            [flash for flash, _pixel, _event_id in flash_events], clicks_wall, window=0.25
         )
         # pair_events returns one pair per flash in timestamp order, followed by
         # unmatched click-only pairs. Keep the parallel pixel association with
         # each flash rather than indexing into the chronological marker list.
         flash_pairs = [pair for pair in pairs if pair[0] is not None]
-        for ((t, x_in, y_in, _d, _f), pixel), (_flash, _click) in zip(
+        for ((t, x_in, y_in, _d, _f), pixel, event_id), (_flash, _click) in zip(
             flash_events, flash_pairs
         ):
             zone, pts = self.target().score(x_in, y_in)
@@ -950,7 +985,7 @@ class SimpleTrainController:
                     t,
                     TrainHit(
                         zone=zone, x=x_in, y=y_in, accepted=False, reason="pending finalization",
-                        time_s=t - beep, points=pts,
+                        time_s=t - beep, points=pts, event_id=event_id,
                     ),
                     pixel,
                 )
@@ -978,6 +1013,13 @@ class SimpleTrainController:
                 hit.accepted = False
                 hit.reason = "miss (-5)"
                 hit.points = -5
+                if self._event_diagnostics:
+                    _LOG.info(
+                        "session_event stage=finalized event_id=%s zone=%s points=%d "
+                        "accepted=%s reason=%s pixel=(%.2f,%.2f)",
+                        hit.event_id, hit.zone, hit.points, hit.accepted, hit.reason,
+                        _pixel[0], _pixel[1],
+                    )
                 continue
             drill_zone = hit.zone
             low = hit.zone.lower()
@@ -992,6 +1034,13 @@ class SimpleTrainController:
             hit.reason = reason if ok else "miss (-5): " + reason
             if not ok:
                 hit.points = -5
+            if self._event_diagnostics:
+                _LOG.info(
+                    "session_event stage=finalized event_id=%s zone=%s points=%d "
+                    "accepted=%s reason=%s pixel=(%.2f,%.2f) target=(%.4f,%.4f)",
+                    hit.event_id, hit.zone, hit.points, hit.accepted, hit.reason,
+                    _pixel[0], _pixel[1], hit.x, hit.y,
+                )
         self.state.hits = [hit for _t, hit, _pixel in ordered_events]
         self.state.shot_pixels = [pixel for _t, _hit, pixel in ordered_events]
         self.state.progress = progress
