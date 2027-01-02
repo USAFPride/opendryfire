@@ -1822,7 +1822,32 @@ Qt thread-wrapper inspection from the direct-connected `QThread.finished`
 diagnostic logger. The logger retains Python and native thread identifiers;
 the receiver-side completion path continues to verify main-thread completion.
 
-This is source qualification evidence only. Windows portable artifact
-qualification, final-bundle license and corresponding-source deliverables,
-redistribution authorization, and artifact-specific security verification
-remain pending and are not cleared by these results.
+The final portable artifact compatibility results are recorded below; those
+results do not waive remaining distribution concerns.
+
+### Final Windows x64 portable artifact compatibility (2027-01-01)
+
+Artifact: OpenDryFire v0.1.0 Windows x64 portable, built from commit
+`6bc5b049c89cd5347d2884e24adfd465735b97ce`. Final licensing materials were
+incorporated in documentation commit `8586ca5`.
+
+Functional compatibility passed on both clean Windows 11 and clean Windows
+10 systems. Windows 11 ran without reported issues. On Windows 10, Microsoft
+Defender initially detected `Trojan:Win32/Bearfoos.B!ml` and quarantined
+`dryfire-gui.exe`. Defender remediation reported success; the owner then
+allowed the executable and the application ran. The original GUI executable's
+SHA-256 matched the recorded build hash. A Windows 11 Defender custom scan
+reported no detections.
+
+The Windows 10 detection remains an unresolved distribution concern.
+Microsoft malware classification has not been confirmed, so this record does
+not classify the detection as a false positive. The Windows 10 functional pass
+is conditional on the owner allowing the executable after Defender's alert;
+do not advise recipients to create antivirus exclusions. Retain the detection,
+quarantine, remediation, and hash-match evidence for Microsoft classification
+follow-up.
+
+The completed source qualification and licensing documentation remain in
+force. The clean-host functional results do not resolve the Defender
+classification concern or independently clear other artifact-specific
+distribution requirements.
