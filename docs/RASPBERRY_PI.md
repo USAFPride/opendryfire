@@ -16,7 +16,7 @@ sudo apt install -y libgl1 libglib2.0-0 libportaudio2 libegl1 libva2 libpulse0 \
   libxkbcommon-x11-0 libxcb-cursor0 v4l-utils alsa-utils
 curl -LsSf https://astral.sh/uv/install.sh | sh
 . "$HOME/.local/bin/env"
-git clone https://github.com/USAFPride/opendryfire.git
+git clone --branch feature/rpi5-arm64 https://github.com/USAFPride/opendryfire.git
 cd opendryfire
 uv sync --frozen --extra gui
 uv pip check
