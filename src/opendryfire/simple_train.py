@@ -18,7 +18,7 @@ from typing import Callable
 
 from .audio import ShotTimer
 from .detect import DetectorConfig, LaserDetector
-from .geometry import TargetFrame, calibrate_from_head_box, signature
+from .geometry import calibrate_from_head_box, signature
 from .session import pair_events
 from .simple_drill import DrillProgress, SimpleDrill, parse_drill
 from .target_lock import (
@@ -1163,12 +1163,9 @@ def build_train_panel(parent):
     from PySide6.QtCore import QTimer, Qt as _Qt
     from PySide6.QtWidgets import (
         QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-        QVBoxLayout, QWidget, QSlider, QComboBox, QToolButton,
-        QMenu, QWidgetAction, QTableWidget, QTableWidgetItem,
+        QVBoxLayout, QWidget, QSlider, QComboBox, QTableWidget, QTableWidgetItem,
         QHeaderView, QGroupBox,
     )
-    from .simple_drill import IDPA_5X5, MOZAMBIQUE
-
 
     panel = QWidget(parent)
     panel.setMaximumWidth(340)

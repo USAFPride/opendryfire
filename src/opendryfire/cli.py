@@ -66,7 +66,6 @@ from .geometry import (
 from .plans import PlanError, bundled_plans, load_plan
 from .session import Rep, Session, ShotRecord, calibration_path, sessions_dir
 from .storage import atomic_write_json
-from .targets import TARGETS, group_stats
 from .ui import click_calibration, draw_overlay, scoreboard
 from .vault import VaultPaths, append_to_tracker, session_note
 
@@ -362,7 +361,6 @@ def cmd_use_camera(args) -> int:  # noqa: ANN001
 
 def _crop_around(frame: np.ndarray, x: float, y: float, half: int = 60):
     """A square crop centred on a detection, clamped to the frame."""
-    h, w = frame.shape[:2]
     cx, cy = int(x), int(y)
     return frame[max(0, cy - half): cy + half, max(0, cx - half): cx + half]
 

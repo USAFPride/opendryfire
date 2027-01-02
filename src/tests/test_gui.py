@@ -21,7 +21,7 @@ def isolated_gui_state(monkeypatch, tmp_path):
     from opendryfire import devices
     from opendryfire import gui
     from opendryfire import artwork
-    from opendryfire import simple_train, cli, cli_mvp, game_config
+    from opendryfire import simple_train, cli
     monkeypatch.setattr(artwork.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(devices, "list_devices", lambda: [])
     monkeypatch.setattr(gui, "gui_prefs_path", lambda: tmp_path / "gui.json")
@@ -29,8 +29,6 @@ def isolated_gui_state(monkeypatch, tmp_path):
     monkeypatch.setattr(artwork, "presets_dir", lambda root=None: tmp_path / "artwork-presets")
     monkeypatch.setattr(simple_train, "ROOT", tmp_path / ".dryfire")
     monkeypatch.setattr(cli, "ROOT", tmp_path / ".dryfire")
-    monkeypatch.setattr(cli_mvp, "ROOT", tmp_path / ".dryfire")
-    monkeypatch.setattr(game_config, "games_dir", lambda root=None: tmp_path / ".dryfire" / "games")
 
 
 @pytest.fixture(scope="module")
@@ -981,16 +979,43 @@ def test_input_event_worker_propagates_source_errors_and_still_cleans_up(app):
 
 
 
-def test_live_events_reject_invalid_event_and_clean_up_source(app):
+@pytest.mark.parametrize("invalid", [{"kind": "bad"}, InputEvent("bad", float("nan"))])
+def test_input_event_worker_rejects_invalid_events_and_cleans_up(app, invalid):
+    """The retained event-source interface rejects bad records at its boundary."""
+    import threading
+    from opendryfire.gui import InputEventWorker
+
+    closed = threading.Event()
+
+    class InvalidProducer:
+        def initialize(self):
+            pass
+
+        def read_events(self, timeout):
+            return [invalid]
+
+        def close(self):
+            closed.set()
+
+    worker = InputEventWorker(InvalidProducer())
+    worker.start()
+    assert worker.wait(1000)
+    assert "ValueError" in worker.error
+    assert worker.latest_events() == []
+    assert closed.is_set()
+
+
+def test_retired_pages_and_generic_result_widgets_are_not_constructed(app):
     window = MainWindow()
-    with pytest.raises(TypeError, match="InputEvent"):
-        window.record_input_event({"kind": "bad"})
-    with pytest.raises(ValueError, match="timestamp"):
-        window.record_input_event(InputEvent("bad", float("nan")))
-    assert window._live_event_count == 0
+    assert tuple(window.navigation.item(i).text() for i in range(window.navigation.count())) == (
+        "Train", "Target Library", "Drills", "Results", "Settings"
+    )
+    assert window.results_tabs.count() == 1
+    assert window.results_tabs.tabText(0) == "Train runs"
+    assert not hasattr(window, "generic_results_group")
+    assert not hasattr(window, "play_preview_host")
+    assert not hasattr(window, "game_editor")
     window.close()
-
-
 
 
 def test_recent_gui_logs_are_bounded():

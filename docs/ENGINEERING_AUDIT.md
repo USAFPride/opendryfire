@@ -1862,3 +1862,69 @@ Final qualification CI passed at commit `62baca1` on the qualification branch.
 The archive records the completed source and licensing evidence and the
 reported platform results; the earlier Defender alert remains part of the
 distribution history.
+
+### Source cleanup after Windows x64 qualification (2027-01-01)
+
+Scope: independent checkout of `release/windows-x64-qualification` at
+`9db7dc3c3527778bc64a7ae8eba0b4e7884289a6`. The qualified source and portable
+archive are not modified. The cleanup branch is a new candidate, not a claim
+that the previous artifact qualification applies to these changes.
+
+The audit covered first-party application, packaging, tests and developer
+tools, using syntax-tree name discovery plus repository-wide reference,
+entry-point, page-registry, documentation and test review. A name with no
+static call is not by itself evidence of dead code (Qt event overrides,
+re-exports, dynamic callbacks and independently callable tools are examples).
+
+Confirmed removals:
+
+- `cli_mvp.py`: the obsolete prototype handlers were never wired into
+  `dryfire`'s parser; the only Python import was a fixture monkeypatch.
+  The original CLI parser, shared target-lock and Simple Train modules remain.
+- `game_editor.py`, obsolete Game Library and Play UI construction, and
+  orphaned MainWindow event polling/session timers and callbacks: neither page
+  appears in the current fixed navigation registry. The generic results widget
+  was constructed but never installed as a tab. The separately callable,
+  tested game metadata, generic session records, event worker and clock
+  remain. Existing saved CLI session reading and reporting are retained.
+- Never-installed Qt layouts, duplicate hidden zoom controls, the uncalled
+  preview live-marker setter and inert rendering branch, unused imports and
+  calculations. Detection, timing, target definitions, image/preset data,
+  lock validation and scoring calculations were not changed.
+- `test_game_gui.py` was a fixture/helper-only file with zero collected
+  tests. The old MainWindow invalid-event test was migrated to two cases at
+  the remaining event-worker boundary, and a navigation/retired-widget test
+  was added.
+- The mixed UTF-8/UTF-16 `.gitignore` was repaired to ignore future additions
+  under `.qtmm-env/` and `.pytest-run/`. The 5,361 tracked environment
+  files and 592 tracked test-output files were left unchanged because their
+  disposition belongs to a separate qualification-evidence review.
+
+Remaining candidates requiring an explicit API/compatibility decision:
+unreferenced public helpers `calibrate_from_outer_corners`,
+`calibrate_from_aruco`, `ShotRecord.sim_offset`, `config_path` and
+`current_week`. The geometry helpers especially should not be removed
+without confirming the intended external calibration and marker workflows.
+The independently tested generic game/session model and legacy session
+reader are also retained rather than assuming future or externally used
+functionality is unnecessary.
+
+Verification on Debian 13 x86_64, Python 3.12.16, locked GUI extra, disposable
+HOME/USERPROFILE, offscreen Qt and unique pytest temp roots:
+
+- Baseline: **442 passed, 1 failed** in 36.83s.
+- Cleaned candidate: **444 passed, 1 failed** in 36.60s; zero new failures
+  observed. The same `test_idpa_fifth_click_overlay_reaches_preview_pixmap`
+  failed at the yellow marker pixel-count assertion before and after the
+  cleanup. Its cause is not established; no assertion, geometry or artwork
+  adjustment was made to hide it.
+- Frozen dependency sync, `uv lock --check`, `uv pip check`, CLI help, plan
+  and targets, six separate Qt Multimedia probe tests, Python AST parsing and
+  `git diff --check` passed. PortAudio was extracted from verified Debian
+  packages into a temporary library directory for these Linux runs; no
+  project dependency change was made.
+
+Windows x64 regression, physical target/overlay acceptance, and portable
+bundle rebuild remain separate gates. No new hardware or distribution
+qualification is claimed. All licensing, source correspondence and original
+release evidence remain unchanged.

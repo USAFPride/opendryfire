@@ -17,7 +17,6 @@ overwrites a line a human wrote.
 from __future__ import annotations
 
 import ntpath
-import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path

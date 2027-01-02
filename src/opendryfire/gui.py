@@ -22,7 +22,6 @@ from PySide6.QtCore import QFileSystemWatcher, QPoint, QPointF, QRect, QRectF, Q
 from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QPen, QPixmap, QPolygonF
 
 from PySide6.QtWidgets import (
-    QCheckBox,
     QApplication,
     QComboBox,
     QDoubleSpinBox,
@@ -31,7 +30,6 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLayout,
     QListWidget,
     QListWidgetItem,
     QListView,
@@ -40,7 +38,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QPlainTextEdit,
-    QRadioButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -59,13 +56,10 @@ from .gui_preferences import (
     restore_gui_preferences, save_gui_preferences,
 )
 from .geometry import TargetFrame, build_homography, frame_size_problem
-from .detect import LaserDetector
 from .session import Session, calibration_path, sessions_dir
 from .storage import atomic_write_json
 from . import artwork
 from .artwork_editor import ArtworkEditor
-from .game_editor import GameEditor
-from . import game_config, generic_session
 from .simple_train import build_train_panel
 from .targets import TARGETS
 
@@ -442,7 +436,6 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self.source_size: tuple[int, int] | None = None
         self._source_frame: np.ndarray | None = None
         self._markers: tuple[tuple[float, float], ...] = ()
-        self._laser: tuple[float, float] | None = None
         self._marker_source_size: tuple[int, int] | None = None
         self.zoom = 1.0
         self.pan_center = (0.5, 0.5)
@@ -519,13 +512,8 @@ class CalibrationPreview(_MeasuredPreviewLabel):
         self._marker_source_size = source_size or self.source_size
         self._redraw()
 
-    def set_laser(self, point: tuple[float, float] | None) -> None:
-        self._laser = point
-        self._redraw()
-
     def clear_feedback(self) -> None:
         self._markers = ()
-        self._laser = None
         self._marker_source_size = None
         self._redraw()
 
@@ -543,8 +531,7 @@ class CalibrationPreview(_MeasuredPreviewLabel):
             self.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        has_laser = getattr(self, "_laser", None) is not None
-        if self._markers or has_laser:
+        if self._markers:
             painter = QPainter(pixmap)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(QColor(255, 220, 0), 1))
@@ -564,15 +551,6 @@ class CalibrationPreview(_MeasuredPreviewLabel):
                 cy = round((frame_y - top) * pixmap.height() / view_height)
                 painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
                 painter.drawText(cx + radius, cy - radius, str(number))
-            # Live laser: circle only, no number, so it never shifts shot numbers.
-            if getattr(self, "_laser", None) is not None:
-                lx, ly = self._laser
-                frame_x = lx * self.source_size[0] / marker_width
-                frame_y = ly * self.source_size[1] / marker_height
-                if left <= frame_x < left + view_width and top <= frame_y < top + view_height:
-                    cx = round((frame_x - left) * pixmap.width() / view_width)
-                    cy = round((frame_y - top) * pixmap.height() / view_height)
-                    painter.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
             painter.end()
         self.setPixmap(pixmap)
 
@@ -901,7 +879,7 @@ def _thread_identity() -> str:
 PAGES = (
     ("Train", "Lock the target and shoot the drill."),
     ("Target Library", "Create and edit artwork presets. Calibration profiles are in Settings."),
-    ("Drills", "Configure neutral arcade objectives using existing artwork."),
+    ("Drills", "Configure and save training drills."),
     ("Results", "Browse saved session records."),
     ("Settings", "Camera options, preferences and diagnostics."),
 )
@@ -1259,7 +1237,7 @@ class MainWindow(QMainWindow):
             self.navigation.item(self.navigation.count() - 1).setSizeHint(QSize(118, 32))
             page = QWidget(self.pages)
             page_layout = QVBoxLayout(page)
-            if title in {"Home", "Play", "Settings"}:
+            if title == "Settings":
                 scroll = QScrollArea(page)
                 scroll.setWidgetResizable(True)
                 scroll.setHorizontalScrollBarPolicy(
@@ -1270,8 +1248,6 @@ class MainWindow(QMainWindow):
                 content.setSizePolicy(
                     QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
                 content_layout = QVBoxLayout(content)
-                if title in {"Home", "Play"}:
-                    content_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
                 scroll.setWidget(content)
                 page_layout.addWidget(scroll)
                 self.page_scroll_areas[title] = scroll
@@ -1283,9 +1259,6 @@ class MainWindow(QMainWindow):
                 self.home_reference.currentIndexChanged.connect(self._home_reference_changed)
                 self.home_reference_status = QLabel("Select a target.", page)
                 self.home_reference_status.setWordWrap(True)
-                target_controls = QHBoxLayout()
-                target_controls.addWidget(self.home_reference, 1)
-                pass  # page_layout.addLayout(target_controls)
                 self.camera_choice = QComboBox(page)
                 self.camera_choice.setObjectName("previewCamera")
                 self.camera_choice.setAccessibleName("Camera selection")
@@ -1305,30 +1278,17 @@ class MainWindow(QMainWindow):
                     lambda: self.camera_index.setEnabled(
                         self._worker is None and self.backend_selector.currentData() != _QT_FFMPEG
                         and self.camera_choice.currentData() in (None, "missing")))
-                device_controls = QVBoxLayout()
-                device_select = QHBoxLayout()
-                device_select.addWidget(self.camera_choice, 1)
-                device_select.addWidget(self.refresh_cameras_button)
-                device_actions = QHBoxLayout()
-                device_actions.setSpacing(0)
-                device_controls.addLayout(device_select)
-                device_controls.addLayout(device_actions)
                 self.capture_status = QLabel("Camera: Idle", page)
                 self.capture_status.setObjectName("captureStatus")
                 self.capture_status.setWordWrap(True)
                 self.capture_status.setSizePolicy(
                     QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-                pass  # page_layout.addWidget(self.capture_status)
                 self.setup_guide = QLabel(page)
                 self.setup_guide.setObjectName("setupGuide")
                 self.setup_guide.setWordWrap(True)
                 self.configuration_status = QLabel("Configuration: no calibration profile loaded.", page)
                 self.configuration_status.setObjectName("configurationStatus")
                 self.configuration_status.setWordWrap(True)
-                pass  # page_layout.addWidget(self.configuration_status)
-                camera_controls_position = page_layout.count()
-                pass  # page_layout.addLayout(device_controls)
-                format_controls = QHBoxLayout()
                 self.resolution_selector = QComboBox(page)
                 self.resolution_selector.setObjectName("previewResolution")
                 for width, height in ((640, 480), (1280, 720), (1920, 1080)):
@@ -1339,13 +1299,9 @@ class MainWindow(QMainWindow):
                 for fps in (30, 60):
                     self.fps_selector.addItem(f"{fps} FPS", fps)
                 self.fps_selector.setCurrentIndex(1)
-                format_controls.addWidget(self.resolution_selector)
-                format_controls.addWidget(self.fps_selector)
                 self.delivered_format = QLabel("Delivered: waiting for frames", page)
                 self.delivered_format.setObjectName("deliveredFormat")
                 self.delivered_format.setWordWrap(True)
-                pass  # page_layout.addWidget(self.home_reference_status)
-                pass  # page_layout.addWidget(self.setup_guide)
                 self.preview_interaction_status = QLabel("No preview selection active.", page)
                 self.preview_interaction_status.setObjectName("previewInteractionStatus")
                 self.preview_interaction_status.setWordWrap(True)
@@ -1356,17 +1312,10 @@ class MainWindow(QMainWindow):
                 self.preview_interaction_status.hide()
                 self.cancel_preview_selection_button.clicked.connect(
                     self.cancel_preview_selection)
-                pass  # page_layout.addWidget(self.preview_interaction_status)
-                pass  # page_layout.addWidget(self.cancel_preview_selection_button)
                 self.preview_interaction_status.hide()
                 self.cancel_preview_selection_button.hide()
                 self.preview = CalibrationPreview(page)
                 self.live_preview = self.preview  # compatibility alias; one persistent widget
-                if hasattr(self, "train_zoom_in"):
-                    self.train_zoom_in.clicked.connect(lambda: self.preview.zoom_by(1.25))
-                    self.train_zoom_out.clicked.connect(lambda: self.preview.zoom_by(0.8))
-                    self.train_zoom_reset.clicked.connect(self.preview.reset_view)
-                    self.train_pan.toggled.connect(self.preview.set_pan_mode)
                 self.preview.setText(description)
                 self.preview.setObjectName("cameraPreview")
                 self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1392,136 +1341,22 @@ class MainWindow(QMainWindow):
                 self.stop_button.setEnabled(False)
                 self.verify_preview_button = QPushButton("Confirm image and save", page)
                 self.verify_preview_button.setEnabled(False)
-                device_actions.addWidget(self.start_button)
-                device_actions.addWidget(self.stop_button)
-                self.home_preview_host = QWidget(page)
-                self.home_preview_host.setSizePolicy(
-                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-                home_preview_layout = QVBoxLayout(self.home_preview_host)
-                home_preview_layout.setContentsMargins(0, 0, 0, 0)
-                home_preview_layout.addWidget(self.preview)
-                None and page_layout.insertWidget(camera_controls_position + 1,
-                                         self.home_preview_host, 3)
-                zoom_controls = QHBoxLayout()
-                zoom_controls.setSpacing(0)
-                self.zoom_in_button = QPushButton("Zoom +", page)
-                self.zoom_out_button = QPushButton("Zoom -", page)
-                self.zoom_reset_button = QPushButton("Reset", page)
                 self.pan_mode_button = QPushButton("Pan", page)
                 self.pan_mode_button.setCheckable(True)
                 self.pan_mode_button.setAccessibleName("Pan preview with left drag")
-                self.zoom_in_button.setAccessibleName("Zoom in")
-                self.zoom_out_button.setAccessibleName("Zoom out")
-                self.zoom_reset_button.setAccessibleName("Reset preview view")
-                for control in (self.zoom_in_button, self.zoom_out_button,
-                                self.pan_mode_button, self.zoom_reset_button):
-                    zoom_controls.addWidget(control)
-                zoom_controls.addStretch(1)
-                self.zoom_in_button.clicked.connect(lambda: self.preview.zoom_by(1.25))
-                self.zoom_out_button.clicked.connect(lambda: self.preview.zoom_by(0.8))
-                self.zoom_reset_button.clicked.connect(self.preview.reset_view)
                 self.pan_mode_button.toggled.connect(self.preview.set_pan_mode)
-                pass  # zoom_controls stays off the train page
-                pass  # page_layout.addWidget(self.verify_preview_button)
                 self.start_button.clicked.connect(self.start_preview)
                 self.stop_button.clicked.connect(self.stop_preview)
                 self.verify_preview_button.clicked.connect(self.confirm_setup)
                 self._preview_timer = QTimer(self)
                 self._preview_timer.setInterval(33)
                 self._preview_timer.timeout.connect(self._consume_frame)
-            elif title == "Play":
-                self.play_preview_host = QWidget(page)
-                self.play_preview_host.setSizePolicy(
-                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-                play_preview_layout = QVBoxLayout(self.play_preview_host)
-                play_preview_layout.setContentsMargins(0, 0, 0, 0)
-                record_controls = QHBoxLayout()
-                page_layout.addLayout(record_controls)
-                self.live_event_status = QLabel("Events stopped.", page)
-                self.live_event_status.setWordWrap(True)
-                self.live_event_count = QLabel("Event count: 0", page)
-                self.session_clock_status = QLabel("Session: idle | Elapsed: 0.0 s | Events: 0", page)
-                self.session_clock_status.setWordWrap(True)
-                self.session_result = QLabel("No completed session.", page)
-                self.session_result.setObjectName("sessionResult")
-                self.session_result.setWordWrap(True)
-                self.live_event_history = QPlainTextEdit(page)
-                self.live_event_history.setObjectName("liveEventHistory")
-                self.live_event_history.setReadOnly(True)
-                event_controls = QGridLayout()
-                self.live_events_start_button = QPushButton("Record", page)
-                self.live_events_start_button.setAccessibleName("Start recording events")
-                self.home_start_recording_button = self.live_events_start_button
-                self.live_events_start_button.clicked.connect(self._start_home_recording)
-                self.live_events_stop_button = QPushButton("Stop recording", page)
-                self.live_events_stop_button.setEnabled(False)
-                self.live_events_clear_button = QPushButton("Clear", page)
-                self.live_events_clear_button.setAccessibleName("Clear event history")
-                self.session_start_button = QPushButton("Start session", page)
-                self.session_pause_button = QPushButton("Pause", page)
-                self.session_resume_button = QPushButton("Resume", page)
-                self.session_finish_button = QPushButton("Finish", page)
-                self.session_cancel_button = QPushButton("Cancel", page)
-                self.session_reset_button = QPushButton("Reset", page)
-                self.session_copy_button = QPushButton("Copy result", page)
-                self.session_copy_button.setAccessibleName("Copy session summary")
-                self.session_copy_button.setEnabled(False)
-                self.session_pause_button.setEnabled(False)
-                self.session_resume_button.setEnabled(False)
-                self.session_finish_button.setEnabled(False)
-                self.session_cancel_button.setEnabled(False)
-                self.session_reset_button.setEnabled(False)
-                event_buttons = (
-                    self.live_events_clear_button, self.session_start_button,
-                    self.session_pause_button, self.session_resume_button,
-                    self.session_finish_button, self.session_cancel_button,
-                    self.session_reset_button, self.session_copy_button,
-                )
-                for index, button in enumerate(event_buttons):
-                    event_controls.addWidget(button, index // 2, index % 2)
-                record_controls.addWidget(self.live_events_start_button)
-                record_controls.addWidget(self.live_events_stop_button)
-                page_layout.addWidget(self.live_event_status)
-                page_layout.addWidget(self.live_event_count)
-                page_layout.addWidget(self.session_clock_status)
-                page_layout.addWidget(self.session_result)
-                page_layout.addWidget(self.play_preview_host, 3)
-                page_layout.addLayout(event_controls)
-                page_layout.addWidget(self.live_event_history, 1)
-                self.live_events_stop_button.clicked.connect(self.stop_live_events)
-                self.live_events_clear_button.clicked.connect(self.clear_live_events)
-                self.session_start_button.clicked.connect(self.start_general_session)
-                self.session_pause_button.clicked.connect(self.pause_general_session)
-                self.session_resume_button.clicked.connect(self.resume_general_session)
-                self.session_finish_button.clicked.connect(self.finish_general_session)
-                self.session_cancel_button.clicked.connect(self.cancel_general_session)
-                self.session_reset_button.clicked.connect(self.reset_general_session)
-                self.session_copy_button.clicked.connect(self.copy_session_summary)
             elif title != "Train":
                 label = QLabel(description, page)
                 label.setObjectName("pageDescription")
                 label.setWordWrap(True)
                 page_layout.addWidget(label)
-                if title == "Game Library":
-                    self.game_editor = GameEditor(page)
-                    self.game_editor.games_changed.connect(self.refresh_generic_games)
-                    page_layout.addWidget(self.game_editor, 1)
-                    self.generic_group = QGroupBox("Generic session lifecycle (event input pending)", page)
-                    generic_layout = QGridLayout(self.generic_group)
-                    self.generic_game = QComboBox(self.generic_group)
-                    self.generic_start = QPushButton("Start round", self.generic_group)
-                    self.generic_stop = QPushButton("Stop and save", self.generic_group)
-                    self.generic_reset = QPushButton("Reset", self.generic_group)
-                    self.generic_status = QLabel("No generic session active.", self.generic_group)
-                    for index, control in enumerate((self.generic_game, self.generic_start,
-                                                     self.generic_stop, self.generic_reset)):
-                        generic_layout.addWidget(control, index // 3, index % 3)
-                    generic_layout.addWidget(self.generic_status, 2, 0, 1, 3)
-                    page_layout.addWidget(self.generic_group)
-                    self.generic_start.clicked.connect(self.start_generic_session)
-                    self.generic_stop.clicked.connect(self.stop_generic_session)
-                    self.generic_reset.clicked.connect(self.reset_generic_session)
-                elif title == "Target Library":
+                if title == "Target Library":
                     self.artwork_editor = ArtworkEditor(parent=page)
                     self.artwork_editor.setObjectName("artworkEditor")
                     self.artwork_editor.presets_changed.connect(self._artwork_library_changed)
@@ -1858,48 +1693,6 @@ class MainWindow(QMainWindow):
                 elif title == "Results":
                     self.results_tabs = QTabWidget(page)
                     page_layout.addWidget(self.results_tabs, 1)
-                    self.generic_results_group = QWidget(self.results_tabs)
-                    generic_results_layout = QVBoxLayout(self.generic_results_group)
-                    results_splitter = QSplitter(Qt.Orientation.Horizontal, self.generic_results_group)
-                    history_panel = QWidget(results_splitter)
-                    history_layout = QVBoxLayout(history_panel)
-                    history_layout.addWidget(QLabel("Session history", history_panel))
-                    self.generic_results = QListWidget(history_panel)
-                    self.generic_results.setObjectName("genericResults")
-                    history_layout.addWidget(self.generic_results, 1)
-                    results_splitter.addWidget(history_panel)
-                    detail_panel = QWidget(results_splitter)
-                    detail_layout = QVBoxLayout(detail_panel)
-                    detail_layout.addWidget(QLabel("Selected session", detail_panel))
-                    self.generic_result_detail = QLabel("Select a generic session.", detail_panel)
-                    self.generic_result_detail.setWordWrap(True)
-                    detail_layout.addWidget(self.generic_result_detail)
-                    detail_layout.addWidget(QLabel("Rounds", detail_panel))
-                    self.generic_rounds = QTableWidget(0, 3, detail_panel)
-                    self.generic_rounds.setObjectName("genericRoundDetails")
-                    self.generic_rounds.setHorizontalHeaderLabels(("Round", "Elapsed", "Events"))
-                    self.generic_rounds.verticalHeader().hide()
-                    self.generic_rounds.horizontalHeader().setSectionResizeMode(
-                        QHeaderView.ResizeMode.Stretch)
-                    self.generic_rounds.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-                    detail_layout.addWidget(self.generic_rounds, 1)
-                    results_splitter.addWidget(detail_panel)
-                    results_splitter.setStretchFactor(0, 2)
-                    results_splitter.setStretchFactor(1, 3)
-                    generic_results_layout.addWidget(results_splitter, 1)
-                    generic_actions = QHBoxLayout()
-                    self.generic_result_refresh = QPushButton("Refresh generic results", self.generic_results_group)
-                    self.generic_result_delete = QPushButton("Delete selected", self.generic_results_group)
-                    self.generic_result_export = QPushButton("Export CSV", self.generic_results_group)
-                    for control in (self.generic_result_refresh, self.generic_result_delete,
-                                    self.generic_result_export):
-                        generic_actions.addWidget(control)
-                    generic_results_layout.addLayout(generic_actions)
-                    pass  # generic sessions removed
-                    self.generic_results.currentItemChanged.connect(self.open_generic_result)
-                    self.generic_result_refresh.clicked.connect(self.refresh_generic_results)
-                    self.generic_result_delete.clicked.connect(self.delete_generic_result)
-                    self.generic_result_export.clicked.connect(self.export_generic_results)
                     training_page = QWidget(self.results_tabs)
                     training_layout = QVBoxLayout(training_page)
                     self.session_list = QListWidget(training_page)
@@ -1922,7 +1715,6 @@ class MainWindow(QMainWindow):
                     training_layout.addLayout(session_controls)
                     training_layout.addWidget(self.session_detail, 2)
                     training_layout.addWidget(self.session_report, 1)
-                    pass  # training sessions removed
                     runs_page = QWidget(self.results_tabs)
                     runs_layout = QVBoxLayout(runs_page)
                     self.train_runs_table = QTableWidget(0, 6, runs_page)
@@ -1969,7 +1761,6 @@ class MainWindow(QMainWindow):
                     self.train_runs_table.cellClicked.connect(self._show_train_run)
                     self.results_tabs.addTab(runs_page, "Train runs")
                     self.refresh_train_runs()
-                    self.generic_results_group.hide()
                     training_page.hide()
                     self.refresh_sessions_button.clicked.connect(self.refresh_sessions)
                     self.open_session_button.clicked.connect(self.open_selected_session)
@@ -2013,9 +1804,6 @@ class MainWindow(QMainWindow):
                     getattr(self, "refresh_cameras_button", None),
                     getattr(self, "start_button", None),
                     getattr(self, "stop_button", None),
-                    getattr(self, "zoom_in_button", None),
-                    getattr(self, "zoom_out_button", None),
-                    getattr(self, "zoom_reset_button", None),
                     getattr(self, "pan_mode_button", None),
                     getattr(self, "verify_preview_button", None),
                     getattr(self, "capture_status", None),
@@ -2051,8 +1839,6 @@ class MainWindow(QMainWindow):
         self._illumination = IlluminationAnalyzer()
         self._illumination_failures_seen = 0
         self._illumination_session_active = False
-        self._input_event_source: InputEventSource = InputEventSource()
-        self._input_event_worker: InputEventWorker | None = None
         self._loaded_calibration: TargetFrame | None = None
         self._loaded_calibration_profile: str | None = None
         self._calibration_points: list[tuple[float, float]] = []
@@ -2064,23 +1850,6 @@ class MainWindow(QMainWindow):
         self._verification_capture_active = False
         self._verification_results: list[
             tuple[float, float, float, float, float, float, float]] = []
-        self._optical_detector: LaserDetector | None = None
-        self._live_events_active = False
-        self._live_events_stopping = False
-        self._live_events_owns_preview = False
-        self._live_event_count = 0
-        self._live_event_history: deque[str] = deque(maxlen=200)
-        self._live_event_timer = QTimer(self)
-        self._live_event_timer.setInterval(40)
-        self._live_event_timer.timeout.connect(self._poll_live_events)
-        self._session_clock = SessionClock()
-        self._generic_session: generic_session.GenericSession | None = None
-        self._generic_timer = QTimer(self)
-        self._generic_timer.setInterval(100)
-        self._generic_timer.timeout.connect(self._tick_generic_session)
-        self._session_display_timer = QTimer(self)
-        self._session_display_timer.setInterval(100)
-        self._session_display_timer.timeout.connect(self._refresh_session_clock)
         self._capture_state = "Idle"
         self._set_capture_state("Idle")
         self._setup_frame_seen = False
@@ -2097,10 +1866,6 @@ class MainWindow(QMainWindow):
             self._train_binder(self)
         self._load_camera_selection()
         self.refresh_sessions()
-        if hasattr(self, "generic_game"):
-            self.refresh_generic_games()
-        if hasattr(self, "generic_results"):
-            self.refresh_generic_results()
         self.refresh_calibration_profiles()
         if hasattr(self, "home_reference"):
             self.refresh_home_references(restore=True)
@@ -2114,7 +1879,6 @@ class MainWindow(QMainWindow):
         self.camera_choice.currentIndexChanged.connect(self._save_camera_selection)
         self.camera_index.valueChanged.connect(self._numeric_camera_changed)
         self.camera_index.valueChanged.connect(self._save_camera_selection)
-        self.navigation.currentRowChanged.connect(self._home_page_changed)
 
     def navigate(self, page_id: str) -> None:
         self.navigation.setCurrentRow(PAGE_IDS[page_id])
@@ -2189,20 +1953,6 @@ class MainWindow(QMainWindow):
         prefs = self._selected_preferences()
         save_gui_preferences(gui_prefs_path(), prefs)
         self._gui_preferences = prefs
-
-    def _home_page_changed(self, row: int) -> None:
-        if "home" in PAGE_IDS and row == PAGE_IDS["home"]:
-            self.refresh_home_references()
-
-    def _start_home_recording(self) -> None:
-        if (not self._setup_frame_seen or self._worker is None or
-                not self._worker.isRunning() or self._capture_state != "Capturing"):
-            message = ("Start the camera preview on Home and confirm the live image "
-                       "before recording. Keep the preview running during Play.")
-            self.preview_interaction_status.setText(message)
-            self.live_event_status.setText(message)
-            return
-        self.start_live_events()
 
     def _reference_choice_path(self) -> Path:
         return gui_prefs_path().with_name("reference-choice.json")
@@ -2442,10 +2192,6 @@ class MainWindow(QMainWindow):
         current = self.home_reference.currentData()
         if event == "deleted" and previous == f"preset:{name}" and current != previous:
             self._home_reference_changed(self.home_reference.currentIndex())
-        if hasattr(self, "game_editor"):
-            self.game_editor.refresh_artworks()
-            if self.game_editor.current is not None:
-                self.game_editor.load_selected(self.game_editor.current.name)
 
     def _refresh_artwork_watch_paths(self) -> None:
         watched = set(self._artwork_revision_watcher.directories())
@@ -2635,141 +2381,6 @@ class MainWindow(QMainWindow):
                      f"maximum error {max(errors):.4f} profile units | "
                      f"outside grid bounds: {outside_count}")
         self.verification_results.setPlainText("\n".join(lines))
-
-    def refresh_generic_games(self) -> None:
-        if not hasattr(self, "generic_game"):
-            return
-        choice = self.generic_game.currentText()
-        self.generic_game.clear()
-        self.generic_game.addItems(game_config.list_games())
-        index = self.generic_game.findText(choice)
-        if index >= 0:
-            self.generic_game.setCurrentIndex(index)
-
-    def start_generic_session(self) -> None:
-        name = self.generic_game.currentText()
-        try:
-            config = game_config.load_game(name)
-            config.validate()
-            session = generic_session.GenericSession(
-                config.name, config.round_duration_s, config.repeat_delay_s)
-            session.start()
-        except (OSError, ValueError) as exc:
-            self.generic_status.setText(f"Cannot start generic session: {exc}")
-            return
-        self._generic_session = session
-        self._generic_timer.start()
-        self._tick_generic_session()
-
-    def add_generic_event(self) -> None:
-        if self._generic_session is not None:
-            self._generic_session.add_event()
-            self._tick_generic_session()
-
-    def _tick_generic_session(self) -> None:
-        session = self._generic_session
-        if session is None:
-            return
-        session.tick()
-        self.generic_status.setText(
-            f"{session.state} | {session.elapsed_s:.1f} s | "
-            f"Rounds: {len(session.rounds)} | Events: "
-            f"{sum(item.event_count for item in session.rounds) + session.round_events}")
-
-    def stop_generic_session(self) -> None:
-        if self._generic_session is None:
-            return
-        try:
-            record = self._generic_session.stop()
-            generic_session.save_record(record)
-        except (OSError, ValueError) as exc:
-            self.generic_status.setText(f"Could not save generic result: {exc}")
-            return
-        self._generic_timer.stop()
-        self._tick_generic_session()
-        self.refresh_generic_results(record.id)
-
-    def reset_generic_session(self) -> None:
-        self._generic_timer.stop()
-        self._generic_session = None
-        self.generic_status.setText("No generic session active.")
-
-    def refresh_generic_results(self, selected: str | None = None) -> None:
-        if not hasattr(self, "generic_results"):
-            return
-        choice = selected or (self.generic_results.currentItem().data(Qt.ItemDataRole.UserRole)
-                              if self.generic_results.currentItem() else None)
-        self.generic_results.clear()
-        for identifier in generic_session.list_records():
-            try:
-                record = generic_session.load_record(identifier)
-                label = (f"{record.started[:16]}  |  {record.game_name}  |  "
-                         f"{len(record.rounds)} rounds  |  {record.event_count} events")
-            except (OSError, ValueError):
-                label = f"Unreadable record  |  {identifier}"
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, identifier)
-            self.generic_results.addItem(item)
-            if identifier == choice:
-                self.generic_results.setCurrentItem(item)
-        if not self.generic_results.currentItem():
-            self.generic_result_detail.setText("Select a generic session.")
-            self.generic_rounds.setRowCount(0)
-
-    def open_generic_result(self, item, _previous=None) -> None:
-        if item is None:
-            return
-        try:
-            record = generic_session.load_record(item.data(Qt.ItemDataRole.UserRole))
-        except (OSError, ValueError) as exc:
-            self.generic_result_detail.setText(f"Could not open generic result: {exc}")
-            self.generic_rounds.setRowCount(0)
-            return
-        self.generic_result_detail.setText(
-            f"{record.game_name} | Started {record.started} | "
-            f"Elapsed {record.elapsed_s:.1f} s | "
-            f"{len(record.rounds)} rounds | {record.event_count} events")
-        self.generic_rounds.setRowCount(len(record.rounds))
-        for row, round_record in enumerate(record.rounds):
-            for column, value in enumerate((str(row + 1),
-                                             f"{round_record.elapsed_s:.1f} s",
-                                             str(round_record.event_count))):
-                self.generic_rounds.setItem(row, column, QTableWidgetItem(value))
-
-    def delete_generic_result(self) -> None:
-        item = self.generic_results.currentItem()
-        if item is None:
-            return
-        identifier = item.data(Qt.ItemDataRole.UserRole)
-        if QMessageBox.question(self, "Delete generic result", f"Delete result {identifier}?",
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            generic_session.delete_record(identifier)
-        except OSError as exc:
-            self.generic_result_detail.setText(f"Could not delete generic result: {exc}")
-            return
-        self.refresh_generic_results()
-
-    def export_generic_results(self) -> None:
-        filename, _ = QFileDialog.getSaveFileName(self, "Export generic results", "", "CSV (*.csv)")
-        if not filename:
-            return
-        records = []
-        for identifier in generic_session.list_records():
-            try:
-                records.append(generic_session.load_record(identifier))
-            except (OSError, ValueError) as exc:
-                self.generic_result_detail.setText(f"Skipped malformed result {identifier}: {exc}")
-        try:
-            generic_session.export_csv(records, Path(filename))
-        except (OSError, ValueError) as exc:
-            self.generic_result_detail.setText(f"Could not export generic results: {exc}")
-            return
-        self.generic_result_detail.setText(f"Exported {len(records)} generic results.")
-
-
 
     def _show_train_run(self, row: int, _col: int) -> None:
         import json
@@ -3084,219 +2695,6 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
         self.calibration_status.setText("Calibration draft cancelled; saved profile is unchanged.")
 
-    def start_live_events(self) -> None:
-        """Start the existing asynchronous preview and generic event source."""
-        if self._live_events_active:
-            return
-        self._live_events_active = True
-        if self._preview_metrics is not None:
-            self._preview_metrics.set_phase("recording")
-        self._live_events_stopping = False
-        self._live_events_owns_preview = self._worker is None
-        self._optical_detector = LaserDetector()
-        self.live_events_start_button.setEnabled(False)
-        self.live_events_stop_button.setEnabled(True)
-        self.live_event_status.setText("Starting: waiting for camera and event source.")
-        self._live_event_timer.start()
-        event_worker = InputEventWorker(self._input_event_source, self)
-        self._input_event_worker = event_worker
-        event_worker.finished.connect(self._input_event_worker_finished)
-        event_worker.start()
-        if self._worker is None:
-            self.start_preview()
-        else:
-            if not self._preview_timer.isActive():
-                self._preview_timer.start()
-            state = "Running" if self._capture_state == "Capturing" else "Starting"
-            self.live_event_status.setText(f"{state}: reusing the active camera preview.")
-        if self._worker is None:
-            self._live_events_active = False
-            self._live_event_timer.stop()
-            event_worker.stop()
-            self._live_events_owns_preview = False
-            self.live_event_status.setText(
-                "Error: camera preview could not start; check the selected settings.")
-            self.live_events_start_button.setEnabled(True)
-            self.live_events_stop_button.setEnabled(False)
-            self._finish_live_event_shutdown_if_ready()
-
-    def stop_live_events(self) -> None:
-        """Stop polling immediately and defer control restoration until release."""
-        if not self._live_events_active and self._worker is None:
-            self.live_events_start_button.setEnabled(True)
-            self.live_events_stop_button.setEnabled(False)
-            return
-        self._live_events_active = False
-        if self._preview_metrics is not None:
-            self._preview_metrics.set_phase("idle")
-        self._live_events_stopping = True
-        self._live_event_timer.stop()
-        try:
-            event_worker = self._input_event_worker
-            if event_worker is not None and event_worker.isRunning():
-                event_worker.stop()
-        except RuntimeError:
-            self.live_event_status.setText("Input event source shutdown failed.")
-        self.live_events_start_button.setEnabled(False)
-        self.live_events_stop_button.setEnabled(False)
-        self.live_event_status.setText("Stopping live events; waiting for camera release.")
-        if self._live_events_owns_preview:
-            self.stop_preview()
-        self._finish_live_event_shutdown_if_ready()
-
-    def clear_live_events(self) -> None:
-        self._live_event_history.clear()
-        self._live_event_count = 0
-        self.live_event_history.clear()
-        self.live_event_count.setText("Event count: 0")
-
-    def start_general_session(self) -> None:
-        self._session_clock.start()
-        self.session_result.setText("Session running; no completed result yet.")
-        self.session_copy_button.setEnabled(False)
-        self._session_display_timer.start()
-        self._refresh_session_clock()
-
-    def pause_general_session(self) -> None:
-        self._session_clock.pause()
-        self._refresh_session_clock()
-
-    def resume_general_session(self) -> None:
-        self._session_clock.resume()
-        self._session_display_timer.start()
-        self._refresh_session_clock()
-
-    def finish_general_session(self) -> None:
-        self._session_clock.finish()
-        self._session_display_timer.stop()
-        self._refresh_session_clock()
-        self._present_session_result()
-
-    def cancel_general_session(self) -> None:
-        self._session_clock.cancel()
-        self._session_display_timer.stop()
-        self._refresh_session_clock()
-        self._present_session_result()
-
-    def reset_general_session(self) -> None:
-        if self._session_clock.state in {"running", "paused"}:
-            self._session_clock.cancel()
-        self._session_clock = SessionClock()
-        self._session_display_timer.stop()
-        self.session_result.setText("No completed session.")
-        self.session_copy_button.setEnabled(False)
-        self._refresh_session_clock()
-
-    def _present_session_result(self) -> None:
-        summary = self._session_clock.result_summary
-        if summary is None:
-            self.session_result.setText("No completed session.")
-            self.session_copy_button.setEnabled(False)
-        else:
-            self.session_result.setText(summary)
-            self.session_copy_button.setEnabled(True)
-
-    def copy_session_summary(self) -> None:
-        summary = self._session_clock.result_summary
-        if summary is None:
-            return
-        QApplication.clipboard().setText(summary)
-
-    def _refresh_session_clock(self) -> None:
-        clock = self._session_clock
-        self.session_clock_status.setText(
-            f"Session: {clock.state} | Elapsed: {clock.elapsed:.1f} s | Events: {clock.event_count}")
-        active = clock.state in {"running", "paused"}
-        self.session_start_button.setEnabled(not active)
-        self.session_pause_button.setEnabled(clock.state == "running")
-        self.session_resume_button.setEnabled(clock.state == "paused")
-        self.session_finish_button.setEnabled(active)
-        self.session_cancel_button.setEnabled(active)
-        self.session_reset_button.setEnabled(clock.state != "idle")
-
-    def record_input_event(self, event: InputEvent) -> None:
-        """Append a generic synthetic/source event to bounded GUI history."""
-        if not isinstance(event, InputEvent):
-            raise TypeError("event source must return InputEvent records")
-        if not math.isfinite(event.timestamp):
-            raise ValueError("event timestamp must be finite")
-        stamp = f"{event.timestamp:.3f}"
-        detail = " ".join(str(event.detail).split())[:160]
-        line = f"{stamp} | {event.kind[:48]}" + (f" | {detail}" if detail else "")
-        self._live_event_history.append(line)
-        self._live_event_count += 1
-        self._session_clock.add_event()
-        self.live_event_history.setPlainText("\n".join(self._live_event_history))
-        self.live_event_count.setText(f"Event count: {self._live_event_count}")
-
-    def _poll_live_events(self) -> None:
-        if not self._live_events_active:
-            return
-        try:
-            event_worker = self._input_event_worker
-            events = event_worker.latest_events(25) if event_worker is not None else []
-            for event in events:
-                self.record_input_event(event)
-            if event_worker is not None and event_worker.error:
-                self.live_event_status.setText(event_worker.error)
-                self.stop_live_events()
-        except (TypeError, ValueError):
-            self.live_event_status.setText("Input event source returned invalid event data.")
-            self.stop_live_events()
-
-        worker = self._worker
-        if worker is None:
-            self.live_event_status.setText("Starting: camera worker is initializing.")
-        elif worker.error:
-            self.live_event_status.setText(f"Error: {worker.error}")
-            self.stop_live_events()
-        elif self._capture_state == "Capturing":
-            self.live_event_status.setText("Running: camera and event source active.")
-
-    def _process_optical_frame(self, frame: np.ndarray, timestamp: float) -> None:
-        detector = self._optical_detector
-        if detector is None:
-            return
-        optical = detector.push(frame, timestamp)
-        if optical is None:
-            return
-        target_point = (self._loaded_calibration.to_target(optical.x, optical.y)
-                        if self._loaded_calibration is not None
-                        and self._calibration_compatible else None)
-        detail = f"pixel=({optical.x:.1f},{optical.y:.1f})"
-        if target_point is not None:
-            detail += f" playfield=({target_point[0]:.2f},{target_point[1]:.2f}) in"
-        self.record_input_event(InputEvent("optical_flash", optical.t_first, detail))
-
-    def _input_event_worker_finished(self) -> None:
-        worker = self._input_event_worker
-        if worker is None:
-            return
-        for event in worker.latest_events(100):
-            self.record_input_event(event)
-        if worker.error:
-            self.live_event_status.setText(worker.error)
-            if self._live_events_active:
-                self.stop_live_events()
-        if not self._live_events_active:
-            self._input_event_worker = None
-            self._finish_live_event_shutdown_if_ready()
-
-    def _finish_live_event_shutdown_if_ready(self) -> None:
-        event_worker = self._input_event_worker
-        if self._live_events_active or (self._live_events_owns_preview and self._worker is not None):
-            return
-        if event_worker is not None and event_worker.isRunning():
-            return
-        if event_worker is not None:
-            self._input_event_worker = None
-        self._live_events_stopping = False
-        self._live_events_owns_preview = False
-        self.live_events_start_button.setEnabled(True)
-        self.live_events_stop_button.setEnabled(False)
-        if self.live_event_status.text().startswith("Stopping"):
-            self.live_event_status.setText("Live events stopped.")
-
     def open_selected_session(self, *_args) -> None:
         item = self.session_list.currentItem()
         if item is None:
@@ -3434,8 +2832,6 @@ class MainWindow(QMainWindow):
                 identity = (f"{selection}; runtime identity unverified "
                             f"(camera opened by index {index})")
             self._preview_metrics = PreviewMetrics(identity)
-            if self._live_events_active:
-                self._preview_metrics.set_phase("recording")
         self.preview.metrics = self._preview_metrics
 
     def _refresh_diagnostics(self) -> None:
@@ -3900,12 +3296,7 @@ class MainWindow(QMainWindow):
             display_frame, markers,
             self._calibration_source_size if markers else None,
         )
-        if self._live_events_active:
-            if metrics is not None:
-                gui_prepared = time.perf_counter()
-            self.live_event_status.setText("Running: camera and event source active.")
-            self._process_optical_frame(frame, time.monotonic())
-        elif metrics is not None:
+        if metrics is not None:
             gui_prepared = time.perf_counter()
         if self._capture_state == "Starting":
             self._set_capture_state("Capturing")
@@ -3971,23 +3362,6 @@ class MainWindow(QMainWindow):
         self._snapshot_capture_diagnostics()
         self._worker = None
         self._clear_delivered_frame_size()
-        if self._live_events_active or self._live_events_stopping:
-            if error:
-                self.live_event_status.setText(f"Error: {error}")
-            elif self._live_events_active:
-                self.live_event_status.setText("Stopping: camera preview ended.")
-            self._live_events_active = False
-            self._live_events_stopping = True
-            self._live_event_timer.stop()
-            try:
-                event_worker = self._input_event_worker
-                if event_worker is not None and event_worker.isRunning():
-                    event_worker.stop()
-                elif event_worker is not None:
-                    self._input_event_worker = None
-            except RuntimeError:
-                self.live_event_status.setText("Input event source shutdown failed.")
-            self._finish_live_event_shutdown_if_ready()
         self._refresh_diagnostics()
         _LOG.debug("completion cleared worker reference")
         if self._closing:
@@ -4026,26 +3400,14 @@ class MainWindow(QMainWindow):
                   self.start_button.isEnabled(), self.stop_button.isEnabled())
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
-        self._session_display_timer.stop()
-        self._generic_timer.stop()
-        if self._session_clock.state in {"running", "paused"}:
-            self._session_clock.cancel()
-        if getattr(self, "_live_events_active", False):
-            self.stop_live_events()
         worker = self._worker
         if worker is not None and worker.isRunning():
             self._closing = True
             self.stop_preview()
             event.ignore()
             return
-        event_worker = getattr(self, "_input_event_worker", None)
-        if event_worker is not None and event_worker.isRunning():
-            event_worker.stop()
-            event_worker.wait(1000)
-        self._input_event_worker = None
         self.stop_preview()
         self._diagnostics_timer.stop()
-        self._live_event_timer.stop()
         event.accept()
 
 

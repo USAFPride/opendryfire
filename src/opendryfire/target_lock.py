@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import hashlib
 from dataclasses import asdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .geometry import TargetFrame, drift_score, frame_size_problem, signature

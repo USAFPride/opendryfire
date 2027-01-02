@@ -30,7 +30,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 # The outline is reconstructed from published overall dimensions rather than

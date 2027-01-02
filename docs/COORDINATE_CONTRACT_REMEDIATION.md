@@ -98,7 +98,7 @@ ArUco references, and non-USPSA keys. Do not alter `~/.dryfire` during tests.
 |---|---|---|
 | Definitions and conversion | `src/opendryfire/targets.py` | Keep official/custom target-definition coordinates; add central conversion helpers around scoring. Preserve dimensions and zone ordering. |
 | Homography, calibration, masks, persistence | `src/opendryfire/geometry.py` | Generate primary-zone-centered corners including the zone center; version and validate coordinate metadata; make mask corners and round trips use the same frame. |
-| Main CLI calibration and scoring | `src/opendryfire/cli.py`, `src/opendryfire/cli_mvp.py` | Calibration, shot scoring, preview masks and calibration reload must share the contract. |
+| Main CLI calibration and scoring | `src/opendryfire/cli.py` | Calibration, shot scoring, preview masks and calibration reload must share the contract. (The unregistered `cli_mvp.py` prototype was subsequently retired.) |
 | GUI MVP scoring and overlays | `src/opendryfire/simple_train.py`, `src/opendryfire/ui.py` | Zone centers, hit coordinates, labels, origin-offset controls and overlays must be transformed consistently. |
 | Artwork mapping | `src/opendryfire/artwork.py`, `src/opendryfire/artwork_editor.py` | Keep preset pixels intact; audit projection/mapping to target frame and custom-zone center semantics. |
 | Locks and saved sessions | `src/opendryfire/target_lock.py`, `src/opendryfire/session.py`, `src/opendryfire/generic_session.py` | Confirm lock-embedded frames and persisted shot coordinates carry or inherit the right frame identity. Do not reinterpret historical records. |

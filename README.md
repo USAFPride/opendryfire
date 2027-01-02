@@ -64,17 +64,17 @@ To run the synthetic suite, use `uv run --frozen pytest src/tests -q`. The
 suite does not qualify camera, microphone, printer, or physical target
 accuracy. Raspberry Pi/Linux ARM64 qualification is deferred.
 
-The optional desktop shell uses PySide6-Essentials (widgets only; it does not
-install Qt PDF or WebEngine modules). Install and launch it with:
+The optional desktop application uses matching PySide6 Essentials and Addons
+for widgets and the Qt Multimedia camera backend. Install and launch it with:
 
 ```bash
 uv sync --frozen --extra gui
 uv run --frozen --extra gui dryfire-gui
 ```
 
-The existing `dryfire` CLI remains available and unchanged. The GUI provides
-camera preview, guided first-run device setup, preferences and a read-only
-Diagnostics page; it does not run drills or score shots.
+The existing `dryfire` CLI remains available. The desktop application has
+Train, Target Library, Drills, Results and Settings pages. Settings includes
+camera preferences and read-only diagnostics.
 
 For the Target Library workflow, see the [Target Library guide](docs/TARGET_LIBRARY.md).
 On Windows, the generic camera preview offers a backend selector. The default
@@ -95,10 +95,9 @@ geometry to `~/.dryfire/gui.json`; it does not alter CLI `config.json`. Restore
 Defaults resets the GUI controls and window size in memory; click Save to keep
 those defaults for the next launch. Invalid GUI preferences are ignored with a
 visible message and the original file is left available for repair.
-On first run, Home and Settings guide camera and format selection. Start preview, check the image and delivered format, then
-Stop and select **Confirm preview and save setup**. A failed or unrendered
-preview cannot complete this guided step. Camera errors remain visible while
-the worker releases the device; retry after the controls return.
+On first run, use Settings for camera and format selection and Train for
+preview. Camera errors remain visible while the worker releases the device;
+retry after the controls return.
 Preferences also offers **Back up saved preferences** and **Restore from
 backup**. Backup exports the saved `gui.json` settings to a chosen JSON file.
 Restore validates the file and platform before atomically replacing GUI
@@ -107,7 +106,7 @@ These actions are unavailable while the camera is active or stopping.
 Diagnostics shows application and library versions, the active camera backend,
 capture status, requested and delivered frame sizes and FPS, startup time to
 the first captured frame, cumulative read failures and recent GUI log messages.
-It refreshes while the Diagnostics page is selected and keeps final session
+It refreshes while Settings is selected and keeps final session
 statistics after Stop. Logs are bounded in memory, with camera identifiers and
 exception details excluded. The page does not save frames or change camera
 controls. Requested FPS may differ from measured FPS as lighting changes.
