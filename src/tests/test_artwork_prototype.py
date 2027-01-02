@@ -93,16 +93,24 @@ def test_opacity_steps_mouse_and_keyboard_and_pan_cursor(editor):
 
 def test_panning_keeps_geometry_in_source_coordinates(editor):
     window, _, _ = editor
+    existing_keys = {shape.key for shape in window._geometry}
     window.draw_rect_button.click()
-    _click(window, 80, 80)
-    _click(window, 200, 160)
-    original = window._geometry[0].points_px
+    # The neutral preset already contains shapes around the canvas center.
+    # Place this regression rectangle in an exposed area so another item
+    # cannot intercept the drag after zooming and panning.
+    _click(window, 420, 260)
+    _click(window, 500, 340)
+    drawn = next(shape for shape in window._geometry if shape.key not in existing_keys)
+    drawn_key = drawn.key
+    original = drawn.points_px
     window.view.zoom(2.5)
     window.pan_button.click()
     assert window.view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
     _drag(window, (150, 120), (180, 140))
     window.pan_button.click()
-    assert window._geometry[0].points_px == original
-    start = window._geometry[0].points_px[0]
+    drawn = next(shape for shape in window._geometry if shape.key == drawn_key)
+    assert drawn.points_px == original
+    start = drawn.points_px[0]
     _drag(window, start, (start[0] + 12, start[1] + 8))
-    assert window._geometry[0].points_px != original
+    drawn = next(shape for shape in window._geometry if shape.key == drawn_key)
+    assert drawn.points_px != original

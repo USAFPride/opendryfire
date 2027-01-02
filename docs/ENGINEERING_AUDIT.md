@@ -1790,3 +1790,75 @@ conflict with the later missing-shot accounting. **Unverified:** whether
 synthesized misses emit `classified`, `finalized`, and `persisted` diagnostic
 records, and which IDs appear at each lifecycle stage. No successful
 qualification is claimed by this review.
+
+### Windows qualification baseline (`b340a1c`) — superseded at `b6d69fe`
+
+The qualification worktree was clean at the start of this baseline. Regression
+commits `289e750`, `8cc156a` and `e4b7512` were verified present. On Python
+3.12.16, frozen dependency installation and all 22 package compatibility
+checks passed.
+
+At this baseline, the full local suite reported 436 passed, 5 failed, 2
+skipped and 13 warnings. A separate elevated security test run reported 37
+passed with no skips. Combined coverage reconciled with CI at 438 passed and 5
+failed. The five failures listed then are resolved in the final source
+qualification below.
+
+### Final Windows x64 source qualification (`b6d69fe`)
+
+The final source qualification was completed at commit `b6d69fe` on the
+Windows x64 qualification branch. The local regression suite passed **443
+tests, zero failures, zero skips**, with 13 existing warnings, in 46.62
+seconds. Manual acceptance passed **5/5**. GitHub Actions run
+[53229978720](https://github.com/USAFPride/opendryfire/actions/runs/53229978720)
+passed all three checks.
+
+The previously recorded automated regression blockers are resolved. This
+includes the artwork panning regression, whose test now identifies the newly
+drawn geometry rather than assuming it is first in preset order, and the
+finalization assertions updated for synthesized missing-shot records. The
+intermittent Windows offscreen worker shutdown hang was addressed by removing
+Qt thread-wrapper inspection from the direct-connected `QThread.finished`
+diagnostic logger. The logger retains Python and native thread identifiers;
+the receiver-side completion path continues to verify main-thread completion.
+
+The final portable artifact compatibility results are recorded below; those
+results do not waive remaining distribution concerns.
+
+### Final Windows x64 portable artifact compatibility (2027-01-01)
+
+Artifact: OpenDryFire v0.1.0 Windows x64 portable, built from commit
+`6bc5b049c89cd5347d2884e24adfd465735b97ce`. Final licensing materials were
+incorporated in documentation commit `8586ca5`.
+
+Functional compatibility passed on both clean Windows 11 and clean Windows
+10 systems. Windows 11 ran without reported issues. On Windows 10, Microsoft
+Defender initially detected `Trojan:Win32/Bearfoos.B!ml` and quarantined
+`dryfire-gui.exe`. Defender remediation reported success; the owner then
+allowed the executable and the application ran. The original GUI executable's
+SHA-256 matched the recorded build hash. A Windows 11 Defender custom scan
+reported no detections.
+
+The Windows 10 detection history is preserved: Microsoft Defender initially
+detected `Trojan:Win32/Bearfoos.B!ml` and quarantined the GUI executable;
+remediation reported success and the owner allowed it for the functional test.
+The owner subsequently reports that Microsoft's submission process reported
+no issues with the executable. This is owner-confirmed submission feedback;
+it does not erase the prior detection history or establish an independent
+Microsoft malware classification. Do not advise recipients to create
+antivirus exclusions.
+
+### Final qualification archive (2027-01-01)
+
+The final archive is
+`OpenDryFire-0.1.0-6bc5b049c89c-docs8586ca5-20270101-215257.zip`, size
+157,218,329 bytes, SHA-256
+`9DDAFCDA7CF2E4CB33806FEA80D8F818E62D730EB78BA8AC8016B98578D70C03`.
+It includes the final licensing materials. Original executable checksums
+were unchanged. Functional compatibility passed on Windows 10 and Windows 11,
+with the Windows 10 Defender detection history above retained.
+
+Final qualification CI passed at commit `62baca1` on the qualification branch.
+The archive records the completed source and licensing evidence and the
+reported platform results; the earlier Defender alert remains part of the
+distribution history.
