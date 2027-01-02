@@ -1791,15 +1791,38 @@ synthesized misses emit `classified`, `finalized`, and `persisted` diagnostic
 records, and which IDs appear at each lifecycle stage. No successful
 qualification is claimed by this review.
 
-### Windows qualification baseline (`b340a1c`)
+### Windows qualification baseline (`b340a1c`) — superseded at `b6d69fe`
 
 The qualification worktree was clean at the start of this baseline. Regression
 commits `289e750`, `8cc156a` and `e4b7512` were verified present. On Python
 3.12.16, frozen dependency installation and all 22 package compatibility
 checks passed.
 
-The full local suite reported 436 passed, 5 failed, 2 skipped and 13 warnings.
-A separate elevated security test run reported 37 passed with no skips.
-Combined coverage reconciles with CI at 438 passed and 5 failed. No newly
-identified failures were found. The existing five failures remain unresolved
-release blockers.
+At this baseline, the full local suite reported 436 passed, 5 failed, 2
+skipped and 13 warnings. A separate elevated security test run reported 37
+passed with no skips. Combined coverage reconciled with CI at 438 passed and 5
+failed. The five failures listed then are resolved in the final source
+qualification below.
+
+### Final Windows x64 source qualification (`b6d69fe`)
+
+The final source qualification was completed at commit `b6d69fe` on the
+Windows x64 qualification branch. The local regression suite passed **443
+tests, zero failures, zero skips**, with 13 existing warnings, in 46.62
+seconds. Manual acceptance passed **5/5**. GitHub Actions run
+[53229978720](https://github.com/USAFPride/opendryfire/actions/runs/53229978720)
+passed all three checks.
+
+The previously recorded automated regression blockers are resolved. This
+includes the artwork panning regression, whose test now identifies the newly
+drawn geometry rather than assuming it is first in preset order, and the
+finalization assertions updated for synthesized missing-shot records. The
+intermittent Windows offscreen worker shutdown hang was addressed by removing
+Qt thread-wrapper inspection from the direct-connected `QThread.finished`
+diagnostic logger. The logger retains Python and native thread identifiers;
+the receiver-side completion path continues to verify main-thread completion.
+
+This is source qualification evidence only. Windows portable artifact
+qualification, final-bundle license and corresponding-source deliverables,
+redistribution authorization, and artifact-specific security verification
+remain pending and are not cleared by these results.
