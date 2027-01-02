@@ -80,9 +80,9 @@ not a `dryfire` subcommand.
   wiring `drill` and `lock-status`, but neither is registered by current
   `cli.py:1160-1264`. The referenced handlers remain in
   `src/opendryfire/cli_mvp.py:42-72`; current CLI source does not import them.
-  That module is potentially obsolete for the CLI path, but related GUI drill
-  functionality and tests mean its broader removal status is not established.
-  No command or module was removed in this review.
+  At this historical checkpoint no command or module was removed. The later
+  source cleanup removed the disconnected prototype; the current CLI parser,
+  Train controller, shared lock and drill modules remain.
 
 ### Isolation and remaining verification
 

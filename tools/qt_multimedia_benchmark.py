@@ -8,7 +8,6 @@ The result reports callback delivery separately from actual rendered frames.
 from __future__ import annotations
 
 import argparse
-from collections import deque
 import json
 import os
 import statistics
@@ -16,7 +15,7 @@ import threading
 import time
 
 import cv2
-from PySide6.QtCore import QTimer, Qt, qVersion
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtMultimedia import QCamera, QMediaCaptureSession, QMediaDevices, QVideoSink
 from PySide6.QtWidgets import QApplication, QLabel

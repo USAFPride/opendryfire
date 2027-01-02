@@ -4,7 +4,7 @@ import json
 import math
 import re
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from . import artwork
 from .storage import atomic_write_json

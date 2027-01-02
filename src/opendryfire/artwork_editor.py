@@ -139,8 +139,6 @@ class GeometryHandle(QGraphicsPathItem):
             path.addRect(-5, -5, 10, 10)
         self.setPath(path)
         self.setPos(x, y)
-        owner_colors = ("#136fbb", "#7a39a8", "#b54b24", "#267754")
-        owner_color = QColor(owner_colors[sum(key.encode("utf-8")) % len(owner_colors)])
         self.setBrush(QColor(0, 0, 0, 0))
         self.setPen(QPen(QColor(255, 60, 0, 230), 2))
         self.setFlag(self.GraphicsItemFlag.ItemIsMovable, True)
@@ -1040,9 +1038,6 @@ class ArtworkEditor(QWidget):
                 rect = QRectF(QPointF(*a), QPointF(*b)).normalized()
                 vertices = ((rect.left(), rect.top()), (rect.right(), rect.top()),
                             (rect.right(), rect.bottom()), (rect.left(), rect.bottom()))
-            elif shape.kind == "circle":
-                center, edge = points
-                vertices = points
             else:
                 vertices = points
             item = self.scene.addPath(path, pen)

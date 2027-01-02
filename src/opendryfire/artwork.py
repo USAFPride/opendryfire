@@ -267,7 +267,6 @@ class ArtworkPreset:
     def from_dict(cls, data: object) -> "ArtworkPreset":
         base = {"version", "name", "source_path", "fingerprint", "image_size", "not_to_scale", "horizontal", "vertical"}
         extra = {"horizontal_points", "vertical_points", "geometry"}
-        current_extra = extra | {"feature_checks", "scale_mode"}
         if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, 2, SCHEMA_VERSION):
             raise ValueError("Preset version is unsupported.")
         allowed = base | (extra if data["version"] >= 2 else set())
