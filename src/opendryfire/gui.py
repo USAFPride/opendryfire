@@ -934,9 +934,13 @@ class WebcamCaptureWorker(QThread):
 
     @Slot()
     def _log_finished_emission(self) -> None:
+        # This slot is deliberately direct-connected so it records the
+        # emitting thread. During QThread teardown, querying Qt's current
+        # thread wrapper here can block the worker's finished signal.
+        emitter = f"python_thread={threading.get_ident()} native_thread={threading.get_native_id()}"
         _LOG.debug(
             "QThread.finished emitted worker=%#x %s pending_frames=%d error=%s stop_requested=%s",
-            id(self), _thread_identity(), self.frames.qsize(), bool(self.error),
+            id(self), emitter, self.frames.qsize(), bool(self.error),
             self._stop_event.is_set(),
         )
 

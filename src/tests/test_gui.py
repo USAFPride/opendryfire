@@ -2336,7 +2336,8 @@ def test_stop_with_frame_arriving_during_shutdown_restores_controls(app, monkeyp
         assert emission.levelname == delivery.levelname == "DEBUG"
         assert emission.thread != threading.get_ident()
         assert delivery.thread == threading.get_ident()
-        assert "qt_main_thread=False" in emission.message
+        assert f"python_thread={emission.thread}" in emission.message
+        assert "native_thread=" in emission.message
         assert "qt_main_thread=True" in delivery.message
         assert window.start_button.isEnabled()
         assert not window.stop_button.isEnabled()
