@@ -18,8 +18,13 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-# AVFoundation on macOS, else let OpenCV choose.
-_BACKEND = cv2.CAP_AVFOUNDATION if platform.system() == "Darwin" else cv2.CAP_ANY
+# Select the native capture backend for each supported desktop platform.
+if platform.system() == "Darwin":
+    _BACKEND = cv2.CAP_AVFOUNDATION
+elif platform.system() == "Linux":
+    _BACKEND = cv2.CAP_V4L2
+else:
+    _BACKEND = cv2.CAP_ANY
 
 # How many times to re-apply the format before accepting what we are given.
 # The re-application is opportunistic — the failure is intermittent and has not

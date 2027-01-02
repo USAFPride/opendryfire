@@ -13,6 +13,7 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3.12",
     "Topic :: Multimedia :: Video :: Capture",
     "Topic :: Scientific/Engineering :: Image Recognition",
@@ -21,7 +22,7 @@ dependencies = [
     "numpy>=2.5.2",
     # OpenCV 5.1 wheels move macOS support to 15. Keep the earlier Darwin
     # wheel range until the minimum supported macOS version is decided; use
-    # the FFmpeg 9 fixed wheel on Windows and Linux.
+    # the FFmpeg 9 fixed wheel on Windows and Linux, including aarch64.
     "opencv-python>=5.1.0.95; sys_platform != 'darwin'",
     "opencv-python>=5.0.0.93,<5.1.0.95; sys_platform == 'darwin'",
     # macOS only. Used for camera enumeration by name and for reading/

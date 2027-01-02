@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/rpi5-arm64]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -78,6 +78,42 @@ jobs:
       # A plan that does not load is shipped breakage, and the CLI is the only
       # surface most people touch. Both are cheap to check.
       - name: Check the bundled plan and CLI entry point
+        run: |
+          uv run --frozen --python 3.12 dryfire --help
+          uv run --frozen --python 3.12 dryfire plan
+          uv run --frozen --python 3.12 dryfire targets
+
+  linux-arm64:
+    name: Linux ARM64 full regression and GUI
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Install native camera, audio and Qt libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libglib2.0-0 libportaudio2 libegl1 libxkbcommon-x11-0 libxcb-cursor0
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: '3.12'
+          version: '0.14.0'
+      - name: Verify ARM64 and locked dependency compatibility
+        run: |
+          test "$(uname -m)" = aarch64
+          uv lock --check
+          uv sync --frozen --python 3.12 --extra gui
+          uv pip check --python .venv/bin/python
+          uv run --frozen --python 3.12 --extra gui python -c "import cv2, numpy, scipy, sounddevice; from PySide6.QtWidgets import QApplication; print('ARM64 GUI/runtime imports passed')"
+      - name: Run full ARM64 regression suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: '1'
+        run: uv run --frozen --python 3.12 --extra gui pytest src/tests -q
+      - name: Check ARM64 CLI entry points
         run: |
           uv run --frozen --python 3.12 dryfire --help
           uv run --frozen --python 3.12 dryfire plan

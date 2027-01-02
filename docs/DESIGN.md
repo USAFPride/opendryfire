@@ -202,14 +202,16 @@ device. Unknown mappings must never be presented as verified.
 
 The current macOS AVFoundation ordering, format-based identity check,
 `system_profiler` fallback and Continuity Camera effects remain intact. Windows
-Linux native enumeration remains deferred to a separate batch. Windows Batch
+Linux discovery enumerates `/sys/class/video4linux` and records numeric V4L2
+node indices for OpenCV `CAP_V4L2`. `/dev/v4l/by-id` links are retained as
+optional metadata, but do not prove that OpenCV index ordering matches the
+device identity; Linux records therefore remain `unverified`. Windows Batch
 20B uses the OS-provided SetupAPI camera-interface list, with friendly name or
 device-description text and the interface path as an optional stable ID. This
 requires no new Python package. SetupAPI enumeration order is not OpenCV's
 DirectShow order, so every Windows record is `unverified`; names are useful for
 display and selection diagnostics but do not prove which OpenCV index they
-address. Numeric index selection remains the explicit fallback. Linux should
-evaluate V4L2 stable paths such as `/dev/v4l/by-id`. Any future optional
+address. Numeric index selection remains explicit. Any future optional
 executable or library must receive a separate redistribution and license
 review.
 
@@ -1497,8 +1499,13 @@ FFmpeg and plugin notices and LGPL replacement rights. Its ARM64 Linux wheel
 requires glibc 2.39; current Raspberry Pi OS Trixie uses Debian 13 (glibc
 2.41), while legacy Bookworm (glibc 2.36) cannot use that wheel. Pi camera
 enumeration, GStreamer/FFmpeg backend availability and hardware performance
-remain untested. The isolated tool is the continuation point; it does not
-imply an ARM64 port or a change to existing capture.
+remain untested. Linux ARM64 uses the existing OpenCV capture path with its
+native V4L2 backend and numeric node discovery. CSI sensors are usable only when the
+OS exposes a V4L2 node OpenCV can open; Picamera2/libcamera integration is
+not present. ARM64 CI covers locked dependency installation and synthetic
+regressions. Physical Raspberry Pi camera, audio, performance and full-session
+qualification remain open. Installation and hardware checks are in
+`docs/RASPBERRY_PI.md`.
 
 To repeat the isolated Windows probe without touching the production virtual
 environment or lockfile:
@@ -1711,10 +1718,10 @@ isolated Windows suite passed (433 passed, 2 symlink-capability skips,
 13 existing NumPy/sounddevice deprecation warnings). CLI help, plan and targets
 checks also passed. Validation ran on a 64-bit Windows 10 Pro host; CI's
 Windows job uses Windows Server 2022. Windows 11 was not separately tested.
-Hashes for all 13 original profile files matched before and after. The Linux
-ARM64 dependency CI job was removed from qualification;
-Raspberry Pi and Linux ARM64 are outside this Windows-only checkpoint and have
-no current CI or hardware qualification claim.
+Hashes for all 13 original profile files matched before and after. This
+Windows-only checkpoint predates Raspberry Pi 5 support. Current ARM64 CI
+and hardware qualification status are recorded in the
+platform support changes and `docs/RASPBERRY_PI.md`.
 
 The complete package-level and native redistribution inventory is in
 [`THIRD_PARTY_REDISTRIBUTION.md`](THIRD_PARTY_REDISTRIBUTION.md). The source

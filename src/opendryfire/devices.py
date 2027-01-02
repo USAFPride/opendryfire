@@ -30,6 +30,7 @@ Three fallbacks, in order:
 from __future__ import annotations
 
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -119,7 +120,55 @@ def list_devices() -> list[VideoDevice]:
             raise
         except Exception:  # pragma: no cover - defensive against OS API failures
             return []
+    if platform.system() == "Linux":
+        return _list_linux_v4l2()
     return []
+
+
+def _list_linux_v4l2(
+    sys_class: str = "/sys/class/video4linux",
+    by_id: str = "/dev/v4l/by-id",
+) -> list[VideoDevice]:
+    """List V4L2 nodes without claiming kernel/OpenCV index identity."""
+    if not os.path.isdir(sys_class):
+        return []
+    stable_by_node: dict[str, str] = {}
+    try:
+        with os.scandir(by_id) as entries:
+            for entry in entries:
+                target = os.path.basename(os.path.realpath(entry.path))
+                if target.startswith("video") and target[5:].isdigit():
+                    stable_by_node[target] = entry.path
+    except OSError:
+        pass
+    try:
+        with os.scandir(sys_class) as entries:
+            nodes = sorted(
+                (
+                    entry.name for entry in entries
+                    if entry.name.startswith("video") and entry.name[5:].isdigit()
+                ),
+                key=lambda node: int(node[5:]),
+            )
+    except OSError:
+        return []
+    records: list[VideoDevice] = []
+    for node in nodes:
+        try:
+            with open(
+                os.path.join(sys_class, node, "name"), encoding="utf-8"
+            ) as stream:
+                name = stream.read().strip()
+        except OSError:
+            continue
+        records.append(
+            VideoDevice(
+                index=int(node[5:]), name=name or f"V4L2 camera {node}",
+                backend_hint="v4l2", stable_id=stable_by_node.get(node),
+                identity_status=IdentityStatus.UNVERIFIED,
+            )
+        )
+    return records
 
 
 def _list_windows() -> list[VideoDevice]:  # pragma: no cover - Windows only

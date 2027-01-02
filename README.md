@@ -44,6 +44,14 @@ it does. That is entirely on you, every single time.
 
 ## Install
 
+### Raspberry Pi 5 / Raspberry Pi OS 64-bit
+
+Install on current 64-bit Raspberry Pi OS Trixie. The GUI Qt wheels require
+glibc 2.39 or newer; Bookworm's system glibc is below that wheel floor. See
+[Raspberry Pi installation and hardware testing](docs/RASPBERRY_PI.md) for
+system packages, USB webcam setup, audio checks, CSI limitations and hardware
+acceptance commands.
+
 ### Windows 10/11 x64
 
 The supported source workflow requires 64-bit Windows 10 or 11, Python 3.12+
@@ -62,7 +70,10 @@ uv sync
 
 To run the synthetic suite, use `uv run --frozen pytest src/tests -q`. The
 suite does not qualify camera, microphone, printer, or physical target
-accuracy. Raspberry Pi/Linux ARM64 qualification is deferred.
+accuracy. Raspberry Pi 5 with 64-bit Raspberry Pi OS supports USB V4L2
+webcams; CSI camera support is limited as described in the [Raspberry Pi
+guide](docs/RASPBERRY_PI.md). Physical hardware behavior still requires
+user verification.
 
 The optional desktop shell uses PySide6-Essentials (widgets only; it does not
 install Qt PDF or WebEngine modules). Install and launch it with:

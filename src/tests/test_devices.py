@@ -287,3 +287,31 @@ def test_windows_setupapi_uses_pointer_sized_handle_return_type():
     from ctypes import wintypes
 
     assert ctypes.sizeof(wintypes.HANDLE) == ctypes.sizeof(ctypes.c_void_p)
+
+
+def test_linux_v4l2_discovery_lists_numeric_nodes_as_unverified(tmp_path, monkeypatch):
+    from opendryfire import devices
+
+    sys_class = tmp_path / "sys" / "class" / "video4linux"
+    for node, name in (
+        ("video0", "USB Webcam"),
+        ("video2", "CSI bridge"),
+        ("video10", "Second USB Webcam"),
+    ):
+        path = sys_class / node
+        path.mkdir(parents=True)
+        (path / "name").write_text(name, encoding="utf-8")
+    monkeypatch.setattr(devices.platform, "system", lambda: "Linux")
+    original = devices._list_linux_v4l2
+    monkeypatch.setattr(devices, "_list_linux_v4l2", lambda: original(
+        sys_class=str(sys_class), by_id=str(tmp_path / "dev" / "v4l" / "by-id")
+    ))
+
+    found = devices.list_devices()
+
+    assert [(item.index, item.name) for item in found] == [
+        (0, "USB Webcam"), (2, "CSI bridge"), (10, "Second USB Webcam")
+    ]
+    assert all(item.backend_hint == "v4l2" for item in found)
+    assert all(item.identity_status == IdentityStatus.UNVERIFIED for item in found)
+    assert resolve("Second", found) == 10

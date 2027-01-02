@@ -78,10 +78,10 @@ wrong shape. Prefer an error the user can act on.
 
 ## Things that would genuinely help
 
-- **Linux ARM64 camera support.** Windows camera discovery and C922 preview have
-  been validated, but broader Windows hardware and complete dry-fire sessions
-  still need testing. Linux ARM64 has dependency coverage only; native camera
-  discovery and Raspberry Pi hardware validation remain open.
+- **Raspberry Pi hardware validation.** Linux ARM64 now has V4L2 camera-node
+  discovery and automated software coverage. Raspberry Pi camera, audio,
+  performance and complete dry-fire sessions still need physical hardware
+  validation; see [`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md).
 - **Cartridge compatibility data.** Development used a red 635nm unit with a
   ~100ms pulse. Other makers, green lasers, and short-pulse cartridges are
   unexplored. If you own one, `dryfire spike` output plus your `autocal` numbers
