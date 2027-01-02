@@ -69,14 +69,16 @@ def test_finalization_retains_events_and_associates_each_result_with_its_marker(
 
     assert controller.state.phase == TrainPhase.DONE
     assert controller.state.shot_pixels == [pixel for _, _, pixel in ordered_events]
-    assert len(controller.state.hits) == len(kinds)
+    assert len(controller.state.hits) == max(5, len(kinds))
     assert len(records) == 1
     saved_hits = records[0]["hits"]
-    assert len(saved_hits) == len(kinds)
+    assert len(saved_hits) == max(5, len(kinds))
+    observed_saved = [hit for hit in saved_hits if hit["px"] is not None]
+    assert len(observed_saved) == len(kinds)
 
     for index, (_, kind, pixel) in enumerate(ordered_events):
         result = controller.state.hits[index]
-        saved = saved_hits[index]
+        saved = observed_saved[index]
         assert (saved["px"], saved["py"]) == pytest.approx(pixel)
         assert saved["zone"] == result.zone
         assert saved["points"] == result.points
@@ -97,9 +99,11 @@ def test_finalization_preserves_existing_event_pairing_behavior(tmp_path):
     assert len(records) == 1
     # One flash is paired and one is laser-only; the unrelated click-only event
     # is ignored, preserving the existing trainer behavior.
-    assert len(controller.state.hits) == 2
-    assert all(hit.accepted for hit in controller.state.hits)
-    assert len(records[0]["hits"]) == 2
+    assert len(controller.state.hits) == 5
+    assert all(hit.accepted for hit in controller.state.hits[:2])
+    assert all(not hit.accepted for hit in controller.state.hits[2:])
+    assert len(records[0]["hits"]) == 5
+    assert sum(hit["px"] is not None for hit in records[0]["hits"]) == 2
 
 
 def test_finalization_keeps_pixels_with_flashes_when_timestamps_arrive_out_of_order(tmp_path):
@@ -108,10 +112,13 @@ def test_finalization_keeps_pixels_with_flashes_when_timestamps_arrive_out_of_or
     )
 
     assert controller.state.shot_pixels == [pixel for _, _, pixel in ordered_events]
-    assert [hit.time_s for hit in controller.state.hits] == pytest.approx([1.0, 2.0, 3.0])
+    assert [hit.time_s for hit in controller.state.hits[:3]] == pytest.approx([1.0, 2.0, 3.0])
+    observed_saved = [hit for hit in records[0]["hits"] if hit["px"] is not None]
     assert [
-        (hit["px"], hit["py"]) for hit in records[0]["hits"]
+        (hit["px"], hit["py"]) for hit in observed_saved
     ] == pytest.approx([pixel for _, _, pixel in ordered_events])
+    assert len(records[0]["hits"]) == 5
+    assert sum(hit["px"] is None for hit in records[0]["hits"]) == 2
 
 
 def test_finalization_replays_retained_miss_before_ordered_flashes(tmp_path):
@@ -204,7 +211,7 @@ def test_session_event_diagnostics_are_opt_in_and_correlated(tmp_path, monkeypat
         for line in lines
         if "event_id=" in line
     }
-    assert event_ids == {"1", "2"}
+    assert event_ids == {"1", "2", "3", "4", "5"}
 
 
 def test_artwork_change_during_collection_defers_new_geometry_until_session_finishes(tmp_path):
