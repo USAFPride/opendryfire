@@ -1839,15 +1839,26 @@ allowed the executable and the application ran. The original GUI executable's
 SHA-256 matched the recorded build hash. A Windows 11 Defender custom scan
 reported no detections.
 
-The Windows 10 detection remains an unresolved distribution concern.
-Microsoft malware classification has not been confirmed, so this record does
-not classify the detection as a false positive. The Windows 10 functional pass
-is conditional on the owner allowing the executable after Defender's alert;
-do not advise recipients to create antivirus exclusions. Retain the detection,
-quarantine, remediation, and hash-match evidence for Microsoft classification
-follow-up.
+The Windows 10 detection history is preserved: Microsoft Defender initially
+detected `Trojan:Win32/Bearfoos.B!ml` and quarantined the GUI executable;
+remediation reported success and the owner allowed it for the functional test.
+The owner subsequently reports that Microsoft's submission process reported
+no issues with the executable. This is owner-confirmed submission feedback;
+it does not erase the prior detection history or establish an independent
+Microsoft malware classification. Do not advise recipients to create
+antivirus exclusions.
 
-The completed source qualification and licensing documentation remain in
-force. The clean-host functional results do not resolve the Defender
-classification concern or independently clear other artifact-specific
-distribution requirements.
+### Final qualification archive (2027-01-01)
+
+The final archive is
+`OpenDryFire-0.1.0-6bc5b049c89c-docs8586ca5-20270101-215257.zip`, size
+157,218,329 bytes, SHA-256
+`9DDAFCDA7CF2E4CB33806FEA80D8F818E62D730EB78BA8AC8016B98578D70C03`.
+It includes the final licensing materials. Original executable checksums
+were unchanged. Functional compatibility passed on Windows 10 and Windows 11,
+with the Windows 10 Defender detection history above retained.
+
+Final qualification CI passed at commit `62baca1` on the qualification branch.
+The archive records the completed source and licensing evidence and the
+reported platform results; the earlier Defender alert remains part of the
+distribution history.
