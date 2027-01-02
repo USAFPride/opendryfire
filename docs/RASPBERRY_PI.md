@@ -12,7 +12,7 @@ not a claim that every Pi camera or audio device has been physically qualified.
 
 ```bash
 sudo apt update
-sudo apt install -y libgl1 libglib2.0-0 libportaudio2 libegl1 \
+sudo apt install -y libgl1 libglib2.0-0 libportaudio2 libegl1 libva2 \
   libxkbcommon-x11-0 libxcb-cursor0 v4l-utils alsa-utils
 curl -LsSf https://astral.sh/uv/install.sh | sh
 . "$HOME/.local/bin/env"
